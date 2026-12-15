@@ -99,6 +99,8 @@ public static class Program
         "debug.xml" => DebugXml.ToXml(p.Str("file"), p.Str("outFile")),
         "debug.ydd" => DebugYdd.Info(p.Str("file")),
         "debug.yddDiff" => DebugYddDiff.Compare(p.Str("a"), p.Str("b")),
+        "debug.harvestShaders" => ShaderUpgrade.Harvest(p.Str("gtaPath"), p.Str("outFile"), p.Int("minutes", 20)),
+        "debug.texMips" => DebugTexMips.Stats(p.Str("file"), p.Str("name")),
         "debug.yftXml" => DebugYftXml.Dump(p.Str("file"), p.Str("outFile"), p.Str("backFile")),
         "map.build" => MapView.Build(p.Str("gtaPath"), p.Str("outFile")),
         "mlo.doorList" => MloCreate.DoorList(p.Str("propsCache")),

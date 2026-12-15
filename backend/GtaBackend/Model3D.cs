@@ -23,6 +23,7 @@ public static class Model3D
 
     static uint H(string s) => JenkHash.GenHash(s.ToLowerInvariant());
     static readonly uint DiffuseSampler = H("DiffuseSampler");
+    static readonly uint BumpSamplerH = H("BumpSampler"), SpecSamplerH = H("SpecSampler");
     static readonly uint PlateBgSampler = H("platebgsampler");
     static readonly HashSet<uint> PaintShaders = new(new[] {
         "vehicle_paint1", "vehicle_paint1_enveff", "vehicle_paint2", "vehicle_paint2_enveff", "vehicle_paint3", "vehicle_paint3_enveff",
@@ -50,6 +51,8 @@ public static class Model3D
         public string Name;
         public int Texture = -1;   // Index in Images
         public int TexCoord = 0;   // UV-Kanal der Textur (Folie: 1)
+        public int Normal = -1;    // Normal-Map (Index in Images)
+        public int Rough = -1;     // aus der GTA-Glanz-Map erzeugte Roughness-Textur
         public float[] Color = { 0.8f, 0.8f, 0.8f, 1f };
         public string Alpha = "OPAQUE";
         public float Metallic = 0f, Roughness = 0.6f;
@@ -724,6 +727,15 @@ public static class Model3D
         {
             mat.Color = new[] { 0.3f, 0.3f, 0.32f, mat.Color[3] };
         }
+        // Normal- und Glanz-Map für die Vorschau
+        if (kind != "glass" && ps != null && hs != null)
+            for (int i = 0; i < ps.Length && i < hs.Length; i++)
+            {
+                if (ps[i].Data is not TextureBase mt || string.IsNullOrEmpty(mt.Name)) continue;
+                if ((uint)hs[i] == BumpSamplerH) mat.Normal = MapImageFor(b, mt.Name, true);
+                else if ((uint)hs[i] == SpecSamplerH && kind != "paint" && !string.Equals(mt.Name, texName, StringComparison.OrdinalIgnoreCase))
+                    mat.Rough = MapImageFor(b, mt.Name, false);
+            }
         mi = b.Mats.Count;
         b.Mats.Add(mat);
         b.MatIndex[key] = mi;
@@ -760,6 +772,48 @@ public static class Model3D
             catch (Exception ex) { Program.Log($"3D-Textur {name}: {ex.Message}"); }
         }
         b.ImgIndex[name] = idx;
+        return idx;
+    }
+
+    /// <summary>GTA-Normal-Map (DirectX, evtl. nur R/G) bzw. Glanz-Map (R = Stärke, A = Glätte) als glTF-Textur.</summary>
+    static int MapImageFor(Builder b, string name, bool normal)
+    {
+        var key = name + (normal ? "|n" : "|s");
+        if (b.ImgIndex.TryGetValue(key, out var i)) return i;
+        int idx = -1;
+        if (b.TexByName.TryGetValue(name, out var t))
+        {
+            try
+            {
+                var (px, w, h) = Textures.PixelsMax(t, TextureLimit);
+                if (px != null && px.Length >= w * h * 4)
+                {
+                    var o = new byte[w * h * 4];
+                    for (int p = 0; p < w * h * 4; p += 4)
+                    {
+                        if (normal)
+                        {
+                            double x = px[p + 2] / 255.0 * 2 - 1, y = px[p + 1] / 255.0 * 2 - 1;
+                            double z = Math.Sqrt(Math.Max(0, 1 - x * x - y * y));
+                            o[p + 2] = (byte)Math.Round((x + 1) * 127.5);
+                            o[p + 1] = (byte)Math.Round((-y + 1) * 127.5); // DirectX → OpenGL (glTF)
+                            o[p] = (byte)Math.Round((z + 1) * 127.5);
+                        }
+                        else
+                        {
+                            double inten = px[p + 2] / 255.0, gloss = px[p + 3] / 255.0;
+                            double rough = Math.Clamp(1 - inten * (0.4 + 0.6 * gloss), 0.05, 1);
+                            o[p + 2] = 0; o[p + 1] = (byte)Math.Round(rough * 255); o[p] = 0; // G = Roughness, B = Metall
+                        }
+                        o[p + 3] = 255;
+                    }
+                    idx = b.Images.Count;
+                    b.Images.Add(Png.EncodeBgra(o, w, h));
+                }
+            }
+            catch (Exception ex) { Program.Log($"3D-Map {name}: {ex.Message}"); }
+        }
+        b.ImgIndex[key] = idx;
         return idx;
     }
 
@@ -825,7 +879,9 @@ public static class Model3D
                 ["baseColorFactor"] = m.Color, ["metallicFactor"] = m.Metallic, ["roughnessFactor"] = m.Roughness,
             };
             if (m.Texture >= 0) pbr["baseColorTexture"] = new Dictionary<string, object> { ["index"] = m.Texture, ["texCoord"] = m.TexCoord };
+            if (m.Rough >= 0) { pbr["metallicRoughnessTexture"] = new Dictionary<string, object> { ["index"] = m.Rough }; pbr["roughnessFactor"] = 1f; pbr["metallicFactor"] = 0f; }
             var md = new Dictionary<string, object> { ["name"] = m.Name, ["pbrMetallicRoughness"] = pbr, ["alphaMode"] = m.Alpha, ["doubleSided"] = m.DoubleSided };
+            if (m.Normal >= 0) md["normalTexture"] = new Dictionary<string, object> { ["index"] = m.Normal };
             if (m.Alpha == "MASK") md["alphaCutoff"] = 0.3f;
             return (object)md;
         }).ToList();

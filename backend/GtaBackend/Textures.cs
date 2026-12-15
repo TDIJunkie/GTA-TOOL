@@ -142,7 +142,7 @@ public static class Textures
         while (mip < t.Levels - 1 && Math.Max(t.Width >> mip, t.Height >> mip) > maxSize) mip++;
         int w = Math.Max(1, t.Width >> mip), h = Math.Max(1, t.Height >> mip);
         byte[] px = null;
-        try { px = DDSIO.GetPixels(t, mip); } catch { }
+        if (!NeedsTexconv(t)) try { px = DDSIO.GetPixels(t, mip); } catch { }
         if (px != null && px.Length >= w * h * 4)
         {
             if (Math.Max(w, h) > maxSize) (px, w, h) = Downscale(px, w, h, maxSize);
@@ -160,6 +160,29 @@ public static class Textures
             Texconv(new[] { "-ft", "png", "-f", "R8G8B8A8_UNORM", "-m", "1", "-w", tw.ToString(), "-h", th.ToString(), "-y", "-o", tmp, "--", dds });
             var png = Path.ChangeExtension(dds, ".png");
             return File.Exists(png) ? "data:image/png;base64," + Convert.ToBase64String(File.ReadAllBytes(png)) : null;
+        }
+        finally { TryDelete(tmp); }
+    }
+
+    /// <summary>Formate, die CodeWalker nicht richtig entpackt (BC5-Normal-Maps, BC7) – dann über texconv.</summary>
+    internal static bool NeedsTexconv(Texture t) => t.Format == TextureFormat.D3DFMT_ATI2 || t.Format == TextureFormat.D3DFMT_BC7;
+
+    /// <summary>Pixel (BGRA) einer Textur, höchstens maxSize groß.</summary>
+    internal static (byte[] px, int w, int h) PixelsMax(Texture t, int maxSize)
+    {
+        int mip = 0;
+        while (mip < t.Levels - 1 && Math.Max(t.Width >> mip, t.Height >> mip) > maxSize) mip++;
+        int w = Math.Max(1, t.Width >> mip), h = Math.Max(1, t.Height >> mip);
+        if (!NeedsTexconv(t))
+        {
+            try { var px = DDSIO.GetPixels(t, mip); if (px != null && px.Length >= w * h * 4) return (px, w, h); } catch { }
+        }
+        var tmp = TempDir();
+        try
+        {
+            var dds = Path.Combine(tmp, "src.dds");
+            File.WriteAllBytes(dds, DDSIO.GetDDSFile(t));
+            return TextureMaps.LoadPixels(dds, tmp, w, h);
         }
         finally { TryDelete(tmp); }
     }
@@ -321,7 +344,7 @@ public static class Textures
     internal static byte[] FullPixels(Texture t, string tmp)
     {
         int w = t.Width, h = t.Height;
-        try { var px = DDSIO.GetPixels(t, 0); if (px != null && px.Length >= w * h * 4) return px; } catch { }
+        if (!NeedsTexconv(t)) try { var px = DDSIO.GetPixels(t, 0); if (px != null && px.Length >= w * h * 4) return px; } catch { }
         var dir = Path.Combine(tmp, "raw_" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(dir);
         var dds = Path.Combine(dir, "t.dds");

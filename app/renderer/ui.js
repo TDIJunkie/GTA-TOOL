@@ -161,6 +161,7 @@ const UI = (() => {
               const w = (r.warnings || []);
               toast(`✓ ${r.created.length ? r.created.join(', ') : 'Maps'} eingebaut${r.materials ? ` · ${r.materials} Material(ien) angepasst` : ''}.`, 'ok', 8000);
               for (const x of w) toast(x, 'info', 14000);
+              if (r.shaders && r.shaders.length) toast(`Material umgestellt: ${r.shaders.join(' · ')}`, 'info', 12000);
               return false;
             },
           },

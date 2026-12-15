@@ -259,3 +259,25 @@ public static class DebugYftXml
         return new { outFile, length = xml.Length, back };
     }
 }
+
+public static class DebugTexMips
+{
+    public static object Stats(string file, string name)
+    {
+        var c = Textures.Open(file);
+        var t = Textures.TexList(c).First(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
+        var res = new List<string>();
+        for (int m = 0; m < t.Levels; m++)
+        {
+            try
+            {
+                var px = CodeWalker.Utils.DDSIO.GetPixels(t, m);
+                double r = 0, g = 0, b = 0, a = 0; int n = px.Length / 4;
+                for (int i = 0; i < px.Length; i += 4) { b += px[i]; g += px[i + 1]; r += px[i + 2]; a += px[i + 3]; }
+                res.Add($"mip{m}: R{r / n:0} G{g / n:0} B{b / n:0} A{a / n:0}");
+            }
+            catch (Exception ex) { res.Add($"mip{m}: {ex.Message}"); }
+        }
+        return new { format = t.Format.ToString(), levels = t.Levels, res };
+    }
+}

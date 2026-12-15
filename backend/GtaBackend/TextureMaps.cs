@@ -30,7 +30,10 @@ public static class TextureMaps
     }
 
     public static object Add(string file, string name, Dictionary<string, string> maps, bool flipGreen,
-        List<string> models, bool mapsInModel, string backupDir)
+        List<string> models, bool mapsInModel, string backupDir) => Add(file, name, maps, flipGreen, models, mapsInModel, backupDir, null);
+
+    static object Add(string file, string name, Dictionary<string, string> maps, bool flipGreen,
+        List<string> models, bool mapsInModel, string backupDir, List<string> upgraded)
     {
         var given = maps.Where(kv => !string.IsNullOrWhiteSpace(kv.Value)).ToDictionary(kv => kv.Key, kv => kv.Value);
         if (given.Count == 0) throw new UserError("Bitte mindestens eine Map auswählen.");
@@ -88,6 +91,36 @@ public static class TextureMaps
                 foreach (var sg in c.ShaderGroups)
                     foreach (var sh in sg.Shaders?.data_items ?? Array.Empty<ShaderFX>())
                         if (!hits.Any(x => ReferenceEquals(x.Shader, sh))) CollectMapRefs(sh, foreignRefs);
+
+            // ---- Materialien ohne Platz für die gewählten Maps auf einen passenden GTA-Shader umstellen (einmalig, dann neu einlesen)
+            if (upgraded == null)
+            {
+                var need = new HashSet<uint>();
+                if (given.ContainsKey("normal")) need.Add(NormalKind.Sampler);
+                if (given.ContainsKey("specular") || given.ContainsKey("roughness") || given.ContainsKey("metallic")) need.Add(SpecKind.Sampler);
+                if (given.ContainsKey("height")) need.Add(HeightKind.Sampler);
+                var byFile = hits.Where(x => need.Any(n => Param(x.Shader, n) == null)).GroupBy(x => x.C.File, StringComparer.OrdinalIgnoreCase).ToList();
+                if (byFile.Count > 0)
+                {
+                    var done = new List<string>();
+                    foreach (var g in byFile)
+                    {
+                        Program.Progress($"Material wird umgestellt ({Path.GetFileName(g.Key)}) …", 30);
+                        // Normal-Map-Shader brauchen fast immer auch eine Glanz-Map → mit anfordern, damit ein normal_spec-Shader gewählt wird
+                        var n2 = new HashSet<uint>(need);
+                        if (n2.Contains(NormalKind.Sampler) || n2.Contains(HeightKind.Sampler)) n2.Add(SpecKind.Sampler);
+                        var (ch, fail) = ShaderUpgrade.Upgrade(g.Key, g.Select(x => x.DiffName).Distinct(StringComparer.OrdinalIgnoreCase).ToList(), n2, backupDir);
+                        if (ch.Count == 0 && n2.Count > need.Count) (ch, fail) = ShaderUpgrade.Upgrade(g.Key, g.Select(x => x.DiffName).Distinct(StringComparer.OrdinalIgnoreCase).ToList(), need, backupDir);
+                        done.AddRange(ch);
+                    }
+                    if (done.Count > 0)
+                    {
+                        Textures.TryDelete(tmp);
+                        return Add(file, name, maps, flipGreen, models, mapsInModel, backupDir, done);
+                    }
+                    upgraded = new List<string>();
+                }
+            }
 
             if (hits.Count == 0)
                 warnings.Add("Kein Modell gefunden, das diese Textur benutzt – die Maps wurden nur in die Texturdatei gelegt.");
@@ -148,6 +181,21 @@ public static class TextureMaps
                 var (px, w, h) = LoadPixels(hImg, tmp, 0, 0);
                 for (int i = 0; i < px.Length; i += 4) { var l = Lum(px, i); px[i] = px[i + 1] = px[i + 2] = l; px[i + 3] = 255; }
                 pngs[HeightKind] = SavePng(tmp, "height", px, w, h);
+            }
+
+            // Plätze, die nach dem Umstellen leer sind, bekommen eine neutrale Map (flach / wenig Glanz)
+            foreach (var k in new[] { NormalKind, SpecKind, HeightKind })
+            {
+                if (pngs.ContainsKey(k)) continue;
+                if (!hits.Any(x => Param(x.Shader, k.Sampler) is { } pp && pp.Data == null)) continue;
+                var px = new byte[4 * 4 * 4];
+                for (int i = 0; i < px.Length; i += 4)
+                {
+                    if (k == NormalKind) { px[i] = 255; px[i + 1] = 128; px[i + 2] = 128; px[i + 3] = 255; }      // BGRA: flach
+                    else if (k == SpecKind) { px[i] = px[i + 1] = px[i + 2] = 40; px[i + 3] = 100; }          // wenig Glanz
+                    else { px[i] = px[i + 1] = px[i + 2] = 128; px[i + 3] = 255; }
+                }
+                pngs[k] = SavePng(tmp, "flat" + k.Suffix, px, 4, 4);
             }
 
             // ---- Opacity → Alpha der Farbtextur
@@ -220,9 +268,8 @@ public static class TextureMaps
                 }
                 if (hits.Count == 0) Make(name + kind.Suffix);
                 if (noSlot.Count > 0)
-                    warnings.Add($"{kind.Label}: Das Material „{string.Join("“, „", noSlot)}“ hat keinen Platz dafür (Shader ohne {(kind == NormalKind ? "Normal-Map" : kind == SpecKind ? "Glanz-Map" : "Parallax/Höhe")}). " +
-                        "Die Map liegt in der Texturdatei – damit sie wirkt, in Blender (Sollumz) einen passenden Shader wählen" +
-                        (kind == HeightKind ? " (z. B. normal_spec_pxm)." : " (z. B. normal_spec)."));
+                    warnings.Add($"{kind.Label}: Für das Material „{string.Join("“, „", noSlot)}“ gibt es keinen passenden GTA-Shader mit diesem Platz. " +
+                        "Die Map liegt in der Texturdatei, wirkt im Spiel aber nicht.");
             }
 
             // ---- Speichern
@@ -245,6 +292,7 @@ public static class TextureMaps
             return new
             {
                 created = created.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+                shaders = upgraded ?? new List<string>(),
                 materials = hits.Count,
                 files,
                 warnings,
@@ -318,7 +366,7 @@ public static class TextureMaps
     // ------------------------------------------------------------- Bild-Hilfen
 
     /// <summary>Bild (PNG/JPG/TGA/DDS …) als BGRA-Pixel laden, optional auf w×h skalieren.</summary>
-    static (byte[] px, int w, int h) LoadPixels(string image, string tmp, int w, int h)
+    internal static (byte[] px, int w, int h) LoadPixels(string image, string tmp, int w, int h)
     {
         var dir = Path.Combine(tmp, "img_" + Guid.NewGuid().ToString("N")[..8]);
         var outDir = Path.Combine(dir, "out");
