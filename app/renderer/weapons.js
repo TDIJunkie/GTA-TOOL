@@ -422,12 +422,30 @@ const WeaponStudio = (() => {
             },
           }, 'Datei …'),
           h('button.btn', { onclick: async () => { const r = await call('tex:export', { file, names: [tx.name], format: 'png' }, { busyText: 'Wird exportiert …' }); if (r) toast(`Exportiert nach ${r.outDir}`); } }, 'Export'),
-          h('button.btn.danger', {
-            disabled: info.textures.length < 2 || null,
+          UI.isMapName(tx.name) ? null : h('button.btn', {
+            title: 'Normal-, Specular-, Roughness-, Metallic-, Displacement- oder Opacity-Map hinzufügen',
             onclick: async () => {
-              if (!await UI.confirm('Textur löschen?', `„${tx.name}“ aus ${base(file)} entfernen? Das Modell zeigt sie dann nicht mehr an.`, 'Löschen', { danger: true })) return;
-              const r = await call('tex:remove', { file, names: [tx.name] }, { busyText: 'Wird gelöscht …' });
+              let maps = null;
+              const r = await UI.mapsDialog({ file, name: tx.name });
               if (!r) return;
+              // Partner-Datei (+hi) bekommt dieselben Maps – die Bilder liefert die gerade bearbeitete Datei
+              const sib = hiSibling(file);
+              if (sib && await siblingHas(sib, tx.name)) {
+                const names = [tx.name, ...r.created.map((n) => n.replace(/ \(.*\)$/, ''))].filter((n, i, a) => a.indexOf(n) === i);
+                for (const n of names) await call('tex:copyTo', { file, name: n, target: sib }, { quiet: true, busyText: `Wird auch in ${base(sib)} übernommen …` });
+                delete S.texCache[sib];
+                maps = sib;
+              }
+              S.texCache = {};
+              if (maps) toast(`Maps auch in ${base(maps)} übernommen.`);
+              refresh();
+            },
+          }, '🧱 Maps …'),
+          h('button.btn.danger', {
+            disabled: (!info.embedded && info.textures.length < 2) || null,
+            title: !info.embedded && info.textures.length < 2 ? 'Die letzte Textur einer .ytd kann nicht gelöscht werden' : 'Textur löschen',
+            onclick: async () => {
+              if (!await UI.deleteTextures(file, tx.name)) return;
               const sib = hiSibling(file);
               if (sib && await siblingHas(sib, tx.name)) {
                 const r2 = await call('tex:remove', { file: sib, names: [tx.name] }, { busyText: 'Wird auch in der Partner-Datei gelöscht …' });

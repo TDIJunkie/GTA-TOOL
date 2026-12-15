@@ -219,3 +219,43 @@ public static class DebugYdd
         }).Take(5).ToList();
     }
 }
+
+public static class DebugYddDiff
+{
+    /// <summary>Vergleicht die Punkte zweier .ydd (nächster Nachbar, Zentimeter) – Test der Blender-freien Umwandlung.</summary>
+    public static object Compare(string a, string b)
+    {
+        List<SharpDX.Vector3> Pts(string f)
+        {
+            var y = new CodeWalker.GameFiles.YddFile(); y.Load(File.ReadAllBytes(f));
+            var l = new List<SharpDX.Vector3>();
+            foreach (var d in y.Drawables)
+                foreach (var m in d.DrawableModels?.High ?? Array.Empty<CodeWalker.GameFiles.DrawableModel>())
+                    foreach (var g in m.Geometries) for (int v = 0; v < g.VertexData.VertexCount; v++) l.Add(g.VertexData.GetVector3(v, 0));
+            return l;
+        }
+        var pa = Pts(a); var pb = Pts(b);
+        var d = pa.Select(p => pb.Min(q => SharpDX.Vector3.Distance(p, q)) * 100).OrderBy(x => x).ToList();
+        return new { a = pa.Count, b = pb.Count, meanCm = d.Average(), p95Cm = d[(int)(d.Count * 0.95)], maxCm = d[^1] };
+    }
+}
+
+public static class DebugYftXml
+{
+    /// <summary>YFT → CodeWalker-XML (Texturen in outFolder) und optional zurück (Rundweg-Test).</summary>
+    public static object Dump(string file, string outFile, string backFile)
+    {
+        var y = new CodeWalker.GameFiles.YftFile(); y.Load(File.ReadAllBytes(file));
+        var dir = Path.GetDirectoryName(outFile)!;
+        Directory.CreateDirectory(dir);
+        var xml = CodeWalker.GameFiles.YftXml.GetXml(y, dir);
+        File.WriteAllText(outFile, xml);
+        long back = 0;
+        if (!string.IsNullOrEmpty(backFile))
+        {
+            var y2 = CodeWalker.GameFiles.XmlYft.GetYft(xml, dir);
+            var b = y2.Save(); File.WriteAllBytes(backFile, b); back = b.Length;
+        }
+        return new { outFile, length = xml.Length, back };
+    }
+}

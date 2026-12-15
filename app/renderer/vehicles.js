@@ -16,6 +16,7 @@ const VehicleStudio = (() => {
     equip: {},            // Fahrzeug -> Blaulicht/Extras-Info aus dem Backend
     equipForm: {},        // Fahrzeug -> Formularstand (noch nicht übernommen)
     hiddenExtras: {},     // Fahrzeug -> Set der in der Vorschau ausgeblendeten Extras
+    sirenPick: {},        // Fahrzeug -> { active, mirror, points } neue Blaulicht-Punkte (noch nicht eingebaut)
     place: {},            // Fahrzeug -> { parts: [{ id, file, name, ytds, pos, rot, always }], sel, mode }  (Teile platzieren)
   };
 
@@ -310,7 +311,7 @@ const VehicleStudio = (() => {
         !v.hasMeta
           ? action('🔁', 'In Addon umwandeln', 'Eigener Spawn-Name, Anzeigename, Marke', () => convertDialog(v))
           : action('✏', 'Namen ändern', 'Spawn-Name, Anzeigename, Marke', () => renameDialog(v)),
-        action('🧊', 'Karosserie in Blender bearbeiten', 'Öffnet das Modell mit Sollumz', () => blender(v.model, v.ytds), !v.file || v.encrypted || bState === 'open'),
+        action('🧊', 'Karosserie in Blender bearbeiten', 'Optional: freies Modellieren mit Blender + Sollumz', () => blender(v.model, v.ytds), !v.file || v.encrypted || bState === 'open'),
         action('🎨', 'Texturen bearbeiten', v.ytds.length ? base(v.ytds[0]) : 'keine Texturdatei', () => select({ type: 'ytd', vehicle: v.model, file: v.ytds[0] }), !v.ytds.length),
         action('🚨', 'Blaulicht & Extras', 'Polizei, Rettung, Feuerwehr · Extras an/aus', () => select({ type: 'equip', vehicle: v.model, file: 'equip:' + v.model }), !v.file || v.encrypted),
         action('📦', 'Als FiveM-Resource exportieren', 'Fertiges Script für deinen Server', exportDialog)),
@@ -429,9 +430,7 @@ const VehicleStudio = (() => {
     const delBtn = h('button.btn.danger', {
       disabled: true,
       onclick: async () => {
-        if (!await UI.confirm('Texturen löschen?', `${selected.size} Textur(en) aus ${base(file)} entfernen?`, 'Löschen', { danger: true })) return;
-        const r = await call('tex:remove', { file, names: [...selected] }, { busyText: 'Wird gelöscht …' });
-        if (r) { toast(`${r.removed} Textur(en) gelöscht.`); await refresh(); }
+        if (await UI.deleteTextures(file, [...selected])) await refresh();
       },
     }, '🗑 Löschen');
 
@@ -453,7 +452,16 @@ const VehicleStudio = (() => {
           h('div.tex-meta', `${t.width}×${t.height} · ${t.format} · ${t.mips} Mips`)),
         h('div.tex-btns',
           h('button.btn', { title: 'In Paint.NET öffnen – speichern ersetzt die Textur automatisch', onclick: () => editTex(file, t.name) }, 'Ersetzen'),
-          h('button.btn', { title: 'Durch eine Bilddatei ersetzen (PNG, JPG, DDS …)', onclick: () => replaceTex(file, t.name, refresh) }, 'Datei …')));
+          h('button.btn', { title: 'Durch eine Bilddatei ersetzen (PNG, JPG, DDS …)', onclick: () => replaceTex(file, t.name, refresh) }, 'Datei …'),
+          UI.isMapName(t.name) ? null : h('button.btn', {
+            title: 'Normal-, Specular-, Roughness-, Metallic-, Displacement- oder Opacity-Map hinzufügen',
+            onclick: async () => { const r = await UI.mapsDialog({ file, name: t.name }); if (r) { S.texCache = {}; await refresh(t.name); } },
+          }, '🧱 Maps …'),
+          h('button.btn.danger', {
+            title: 'Diese Textur löschen',
+            disabled: (!list.embedded && list.textures.length < 2) || null,
+            onclick: async () => { if (await UI.deleteTextures(file, t.name)) await refresh(); },
+          }, '🗑')));
       check.addEventListener('change', () => {
         if (check.checked) selected.add(t.name); else selected.delete(t.name);
         card.classList.toggle('selected', check.checked);
@@ -975,6 +983,7 @@ const VehicleStudio = (() => {
     await viewerReady();
     const V = window.Viewer3D;
     V.mount(el);
+    if (V.pickPoint) V.pickPoint(null);
     V.setGround('main');
     V.setMainOffset(0, 0, 0, 1);
     V.setPaint(S.paint);
@@ -992,6 +1001,7 @@ const VehicleStudio = (() => {
       if (token !== preview.token) return;
       await V.setExtras(glbs);
       preview.lastKey = key;
+      if (el._afterLoad) el._afterLoad(V);
       const info = o || m;
       const missing = (m.missingTextures || 0) + (o ? o.missingTextures || 0 : 0);
       el._status.textContent = `${info.triangles.toLocaleString('de-DE')} Dreiecke` +
@@ -1243,8 +1253,8 @@ const VehicleStudio = (() => {
         onclick: async () => {
           const used = ((info.modelInfo && info.modelInfo.extras) || []).length;
           if (used + place.parts.length > 14) { toast(`GTA erlaubt höchstens 14 Extras – das Auto hat schon ${used}.`, 'error', 9000); return; }
-          if (!await UI.confirm('Teile fest einbauen?', `${place.parts.length} Teil(e) werden als Extras ins Modell ${v.model} eingebaut. Das dauert etwas (Blender arbeitet im Hintergrund, ohne Fenster). Vorher wird eine Sicherung angelegt.`, 'Einbauen')) return;
-          const r = await call('vehicle:bakeParts', { model: v.model, ytds: v.ytds, parts: place.parts.map((p) => ({ file: p.file, pos: p.pos, rot: p.rot })) }, { busyText: 'Teile werden eingebaut (Blender im Hintergrund) …' });
+          if (!await UI.confirm('Teile fest einbauen?', `${place.parts.length} Teil(e) werden als Extras ins Modell ${v.model} eingebaut. Vorher wird eine Sicherung angelegt.`, 'Einbauen')) return;
+          const r = await call('vehicle:bakeParts', { model: v.model, ytds: v.ytds, parts: place.parts.map((p) => ({ file: p.file, pos: p.pos, rot: p.rot })) }, { busyText: 'Teile werden eingebaut …' });
           if (!r) return;
           const always = r.attached.filter((a, i) => place.parts[i] && place.parts[i].always).map((a) => a.extra);
           S.dirty = true;
@@ -1268,7 +1278,7 @@ const VehicleStudio = (() => {
         },
       }, '🔧 Fest einbauen'),
       h('button.btn', { onclick: () => { place.parts = []; place.sel = null; render(true); } }, 'Alle verwerfen'),
-      h('span.muted.small', 'Tipp: Blaulicht-Punkte für einen neuen Lichtbalken setzt du danach in Blender.')));
+      h('span.muted.small', 'Tipp: Blaulicht-Punkte für einen neuen Lichtbalken setzt du danach unten unter „Blaulicht-Punkte & Extras im Modell ändern“.')));
     setTimeout(() => renderPlaceList(v, place), 0);
     return box;
   }
@@ -1300,7 +1310,10 @@ const VehicleStudio = (() => {
     spec.main = { ...spec.main, hide: [...new Set([...(spec.main.hide || []), ...[...hidden].map(extraBone)])].sort() };
     if (f.lights && mi.sirens.length) spec.markers = { model: v.model, colors: f.colors };
     const place = S.place[v.model] || (S.place[v.model] = { parts: [], sel: null, mode: 'translate' });
-    wrap.append(place.parts.length ? placeViewer(v, spec, place) : viewerPanel(spec));
+    const pick = S.sirenPick[v.model] || (S.sirenPick[v.model] = { active: false, mirror: true, points: [] });
+    const vp = place.parts.length ? placeViewer(v, spec, place) : viewerPanel(spec);
+    if (!place.parts.length && vp) vp._afterLoad = (V) => sirenPickSync(V, pick, v);
+    wrap.append(vp);
     wrap.append(placePanel(v, info, place));
     if (bState === 'open') wrap.append(h('div.notice.info', 'Das Fahrzeug ist in Blender geöffnet. Nach „Speichern & zurück zum GTA Tool“ erscheinen neue Blaulicht-Punkte und Extras hier automatisch.'));
     if (info.modelError) wrap.append(h('div.notice.warn', `Modell: ${info.modelError}`));
@@ -1328,7 +1341,7 @@ const VehicleStudio = (() => {
         ? `Das Modell hat ${pts} Blaulicht-Punkt${pts === 1 ? '' : 'e'} (${mi.sirens.map((x) => x.number).join(', ')})${mi.glass.length ? ` und ${mi.glass.length} leuchtende Gläser` : ''}. In der Vorschau als farbige Rauten zu sehen.`
         : 'Das Modell hat noch keine Blaulicht-Punkte.'),
       h('label.check', h('input', { type: 'checkbox', checked: f.lights || null, onchange: (e) => { f.lights = e.target.checked; redraw(); } }),
-        h('span', h('b', 'Blaulicht einschalten'), h('br'), h('span.muted.small', 'Ausschalten entfernt nur das Licht – das Modell (z. B. der Lichtbalken) bleibt. Ganz entfernen: unten in Blender.'))));
+        h('span', h('b', 'Blaulicht einschalten'), h('br'), h('span.muted.small', 'Ausschalten entfernt nur das Licht – das Modell (z. B. der Lichtbalken) bleibt. Ganz entfernen: unten unter „Blaulicht-Punkte & Extras im Modell ändern“.'))));
     if (f.lights) {
       lightBox.append(h('div.mount-grid',
         h('label.mount-item', h('span.muted.small', 'Farbe (links / rechts)'), equipSelect(COLORS, f.colors, (x) => { f.colors = x; redraw(); })),
@@ -1336,7 +1349,7 @@ const VehicleStudio = (() => {
         h('label.mount-item', h('span.muted.small', `Sirenen-Ton (jetzt: ${info.audio || '–'})`), equipSelect(SOUNDS, f.sound, (x) => { f.sound = x; }))),
       h('label.check', h('input', { type: 'checkbox', checked: f.wigwag || null, onchange: (e) => { f.wigwag = e.target.checked; } }), ' Scheinwerfer und Rückleuchten blinken im Wechsel mit'),
       h('p.muted.small', 'Hinweis: Der Sirenen-Ton gehört in GTA zum Fahrzeug-Sound – wer ihn ändert, ändert auch den Motorsound. „Nicht ändern“ lässt den Sound, wie er ist (viele Server nutzen ein eigenes Sirenen-Script).'));
-      if (!pts) lightBox.append(h('div.notice.warn', 'Ohne Blaulicht-Punkte leuchtet nichts. Setze sie in Blender (unten) – die Einstellungen hier werden trotzdem gespeichert.'));
+      if (!pts) lightBox.append(h('div.notice.warn', 'Ohne Blaulicht-Punkte leuchtet nichts. Setze sie unten per Klick in der 3D-Ansicht – die Einstellungen hier werden trotzdem gespeichert.'));
     }
     lightBox.append(h('details',
       h('summary.muted.small', 'Erweitert'),
@@ -1347,7 +1360,7 @@ const VehicleStudio = (() => {
 
     // ---- Extras
     const exBox = h('div.section', h('div.section-head', h('h3', `Extras (${mi.extras.length})`)));
-    if (!mi.extras.length) exBox.append(h('p.muted', 'Das Modell hat keine Extras. Neue Extras (z. B. Lichtbalken, Rammschutz, Antenne) legst du in Blender an.'));
+    if (!mi.extras.length) exBox.append(h('p.muted', 'Das Modell hat keine Extras. Neue Extras (z. B. Lichtbalken, Rammschutz, Antenne) baust du oben unter „Teile aufs Auto setzen“ ein.'));
     else {
       exBox.append(h('p.muted.small', 'Extras sind Teile, die im Spiel an- und abgeschaltet werden können (z. B. Lichtbalken, Trennwand, Rammschutz). Das Auge blendet sie nur in der Vorschau aus.'),
         h('label.mount-item', h('span.muted.small', 'Beim Spawnen'), equipSelect([
@@ -1360,7 +1373,7 @@ const VehicleStudio = (() => {
           type: 'checkbox', checked: f.extrasOn.includes(x.number) || null,
           onchange: (e) => { f.extrasOn = e.target.checked ? [...new Set([...f.extrasOn, x.number])] : f.extrasOn.filter((n) => n !== x.number); },
         }), ' immer an') : null))));
-      exBox.append(h('p.muted.small', 'Nicht gewählte Extras sind zufällig und lassen sich im Spiel per Menü oder Script schalten. Damit ein Extra nie erscheint: in Blender entfernen.'));
+      exBox.append(h('p.muted.small', 'Nicht gewählte Extras sind zufällig und lassen sich im Spiel per Menü oder Script schalten. Damit ein Extra nie erscheint: unten entfernen.'));
     }
     wrap.append(exBox);
 
@@ -1388,18 +1401,121 @@ const VehicleStudio = (() => {
       h('button.btn', { onclick: () => { delete S.equipForm[v.model]; redraw(); } }, 'Zurücksetzen'),
       h('span.muted.small', 'Danach wie gewohnt „Als FiveM-Resource exportieren“ – Polizei, Rettung usw. sind dann fertig eingestellt.')));
 
-    // ---- Blender
-    wrap.append(h('div.section',
-      h('div.section-head', h('h3', '🧊 Blaulicht-Punkte & Extras im Modell ändern')),
-      h('p.muted.small', 'Neue Blaulicht-Punkte setzen, einen Lichtbalken entfernen oder eigene Teile als Extra einbauen – das passiert am Modell in Blender:'),
-      h('ul.muted.small',
-        h('li', 'Seitenleiste (Taste N) → „GTA Tool“ → Bereich „Blaulicht & Extras“.'),
-        h('li', 'Blaulicht-Punkt: mit Shift + Rechtsklick den 3D-Cursor aufs Auto setzen, dann „Punkt“ oder „Links + rechts“.'),
-        h('li', 'Neues Extra: Teil importieren (Datei → Import, z. B. .obj/.fbx) oder ein Teil des Autos anklicken → „Auswahl als neues Extra“.'),
-        h('li', 'Entfernen: „Alle Blaulichter entfernen“ oder „Extra entfernen“ – nimmt alles mit, was daran hängt (beim GTA-Polizeiauto z. B. den ganzen Lichtbalken).'),
-        h('li', 'Zum Schluss „Speichern & zurück zum GTA Tool“. Farben und Muster stellst du danach hier ein.')),
-      h('button.btn', { disabled: bState === 'open' || null, onclick: () => blender(v.model, v.ytds) }, bState === 'open' ? 'In Blender geöffnet' : '🧊 In Blender öffnen')));
+    // ---- Modell ändern (ohne Blender)
+    wrap.append(modelEditPanel(v, mi, pick, place, bState));
     return wrap;
+  }
+
+  /** Punktwahl in der 3D-Ansicht an den aktuellen Zustand anpassen. */
+  function sirenPickSync(V, pick, v) {
+    const pts = [];
+    for (const p of pick.points) { pts.push(p); if (pick.mirror && Math.abs(p[0]) > 0.02) pts.push([-p[0], p[1], p[2]]); }
+    V.setPointMarkers(pts);
+    V.pickPoint(pick.active ? (pt) => {
+      pick.points.push(pt);
+      sirenPickSync(V, pick, v);
+      const list = document.getElementById('vs-siren-pending');
+      if (list) list.replaceWith(sirenPendingList(v, pick));
+      const btns = document.getElementById('vs-siren-buttons');
+      if (btns) btns.replaceWith(sirenButtons(v, pick, pick.busy, pick.free));
+    } : null);
+  }
+
+  function sirenCount(pick) {
+    return pick.points.reduce((a, p) => a + (pick.mirror && Math.abs(p[0]) > 0.02 ? 2 : 1), 0);
+  }
+
+  function sirenPendingList(v, pick) {
+    const n = sirenCount(pick);
+    return h('div#vs-siren-pending', pick.points.length
+      ? h('div',
+        h('div.list', pick.points.map((p, i) => h('div.list-row',
+          h('span', '🔵'),
+          h('div.grow', h('div.name', `Punkt ${i + 1}`),
+            h('div.muted.small', `X ${p[0].toFixed(2)} · Y ${p[1].toFixed(2)} · Z ${p[2].toFixed(2)}${pick.mirror && Math.abs(p[0]) > 0.02 ? ' (+ gespiegelt)' : ''}`)),
+          h('button.btn.small', { title: 'Punkt verwerfen', onclick: () => { pick.points.splice(i, 1); render(true); } }, '✕')))),
+        h('div.muted.small', `${n} neue${n === 1 ? 'r' : ''} Blaulicht-Punkt${n === 1 ? '' : 'e'} – gelb markiert in der 3D-Ansicht`))
+      : h('p.muted.small', pick.active
+        ? 'Jetzt in der 3D-Ansicht oben auf die Stelle klicken, an der ein Licht sitzen soll (z. B. auf den Lichtbalken). Drehen geht weiter mit gedrückter Maustaste.'
+        : 'Noch keine neuen Punkte.'));
+  }
+
+  function sirenButtons(v, pick, busy, free) {
+    return h('div#vs-siren-buttons.row.gap-s.wrap',
+      h(`button.btn${pick.active ? '.primary' : ''}`, {
+        disabled: busy || free <= 0 || null,
+        onclick: () => { pick.active = !pick.active; render(true); },
+      }, pick.active ? '✋ Punkte setzen beenden' : '➕ Punkte per Klick setzen'),
+      h('label.row.gap-s', h('input', { type: 'checkbox', checked: pick.mirror || null, onchange: (e) => { pick.mirror = e.target.checked; render(true); } }), 'gespiegelt (links + rechts)'),
+      pick.points.length ? h('button.btn.primary', {
+        disabled: busy || null,
+        onclick: async () => {
+          if (sirenCount(pick) > free) { toast(`GTA erlaubt höchstens 20 Blaulicht-Punkte – frei sind noch ${free}.`, 'error', 8000); return; }
+          const r = await call('vehicle:addSirens', { model: v.model, points: pick.points, mirror: pick.mirror }, { busyText: 'Blaulicht-Punkte werden eingebaut …' });
+          if (!r) return;
+          pick.points = []; pick.active = false;
+          await modelChanged(v, `✓ Blaulicht-Punkte angelegt: ${r.sirens.join(', ')}. Farben und Muster stellst du oben ein.`);
+        },
+      }, '✓ Punkte einbauen') : null,
+      pick.points.length ? h('button.btn', { onclick: () => { pick.points = []; render(true); } }, 'Verwerfen') : null);
+  }
+
+  function modelEditPanel(v, mi, pick, place, bState) {
+    const busy = bState === 'open';
+    const box = h('div.section',
+      h('div.section-head', h('h3', '🛠 Blaulicht-Punkte & Extras im Modell ändern')),
+      h('p.muted.small', 'Direkt hier im Tool – ohne Blender. Vorher wird jeweils eine Sicherung angelegt.'));
+    if (busy) box.append(h('div.notice.info', 'Das Fahrzeug ist gerade in Blender geöffnet – bitte dort zuerst „Speichern & zurück“ und Blender schließen.'));
+
+    // Blaulicht-Punkte
+    const free = 20 - mi.sirens.length;
+    pick.free = free; pick.busy = busy;
+    box.append(h('h4', `🔵 Blaulicht-Punkte (${mi.sirens.length} von 20)`));
+    if (place.parts.length) box.append(h('p.muted.small', 'Erst die Teile oben fest einbauen oder verwerfen – dann kannst du hier Punkte setzen.'));
+    else {
+      box.append(sirenButtons(v, pick, busy, free));
+      box.append(sirenPendingList(v, pick));
+    }
+    if (mi.sirens.length) box.append(h('div.row.gap-s', { style: { marginTop: '6px' } }, h('button.btn.small', {
+      disabled: busy || null,
+      onclick: async () => {
+        if (!await UI.confirm('Alle Blaulichter entfernen?', `Alle ${mi.sirens.length} Blaulicht-Punkte und leuchtenden Gläser (siren…) werden aus dem Modell gelöscht – samt den Leuchten, die daran hängen.`, 'Entfernen')) return;
+        const r = await call('vehicle:removeSirens', { model: v.model }, { busyText: 'Blaulichter werden entfernt …' });
+        if (r) await modelChanged(v, `✓ ${r.removed} Blaulicht-Bones entfernt.`);
+      },
+    }, '🗑 Alle Blaulichter entfernen')));
+
+    // Extras
+    box.append(h('h4', { style: { marginTop: '14px' } }, `🧩 Extras im Modell (${mi.extras.length} von 14)`));
+    if (!mi.extras.length) box.append(h('p.muted.small', 'Keine Extras. Eigene Teile baust du oben unter „Teile aufs Auto setzen“ als Extra ein.'));
+    else box.append(h('div.list', mi.extras.map((x) => h('div.list-row',
+      h('span', '🧩'),
+      h('div.grow', h('div.name', `Extra ${x.number}`), h('div.muted.small', `${x.name}${x.switchable ? '' : ' · ohne eigene Kollision (im Spiel evtl. nicht schaltbar)'}`)),
+      h('button.btn.small', {
+        disabled: busy || null,
+        onclick: async () => {
+          if (!await UI.confirm(`Extra ${x.number} entfernen?`, 'Das Teil wird samt Kollision aus dem Modell gelöscht – auch alles, was daran hängt (beim GTA-Polizeiauto z. B. der Lichtbalken mit seinen Blaulichtern).', 'Entfernen')) return;
+          const r = await call('vehicle:removeExtra', { model: v.model, number: x.number }, { busyText: `Extra ${x.number} wird entfernt …` });
+          if (r) await modelChanged(v, `✓ Extra ${x.number} entfernt (${r.removed} Bones).`);
+        },
+      }, '🗑 Entfernen')))));
+
+    // Blender nur noch optional
+    box.append(h('details', { style: { marginTop: '14px' } },
+      h('summary.muted.small', 'Freies Modellieren (optional, mit Blender + Sollumz)'),
+      h('p.muted.small', 'Nur nötig, wenn du die Form selbst verändern willst. Nach „Speichern & zurück zum GTA Tool“ wird alles automatisch übernommen.'),
+      h('button.btn.small', { disabled: busy || null, onclick: () => blender(v.model, v.ytds) }, busy ? 'In Blender geöffnet' : '🧊 In Blender öffnen')));
+    return box;
+  }
+
+  async function modelChanged(v, msg) {
+    S.dirty = true;
+    previewChanged();
+    delete S.equip[v.model];
+    toast(msg, 'ok', 9000);
+    await reanalyze();
+    updateStatus();
+    render(true);
   }
 
   // ---------------------------------------------------------------- Meta / Sonstiges

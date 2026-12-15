@@ -179,6 +179,25 @@ async function findBlenders() {
 }
 
 /** Sollumz-Add-on für eine Blender-Installation suchen (Benutzerordner, portable, mitgelieferte Add-ons). */
+/**
+ * Sollumz ab 2.8 liest/schreibt GTA-Dateien (.yft/.ydr/.ydd …) nur mit der Zusatz-Bibliothek PyMateria, die man in Blender
+ * (Add-on-Einstellungen, Lizenz bestätigen) installiert. true = vorhanden, false = fehlt, null = unbekannt (ältere Version).
+ */
+function sollumzNative(root, repo, folder, version) {
+  const dirs = [path.join(root, 'extensions', '.user', repo, folder, 'lib'), path.join(root, 'config', 'sollumz', 'data', 'lib')];
+  let sawLib = false;
+  for (const lib of dirs) {
+    for (const py of readdir(lib)) {
+      if (!py.isDirectory()) continue;
+      sawLib = true;
+      if (exists(path.join(lib, py.name, 'site-packages', 'pymateria'))) return true;
+    }
+  }
+  const v = String(version || '').split('.').map(Number);
+  const modern = v[0] > 2 || (v[0] === 2 && v[1] >= 8);
+  return sawLib || modern ? false : null;
+}
+
 function findSollumz(blenderExe, version) {
   const roots = [];
   const appdata = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
@@ -202,7 +221,7 @@ function findSollumz(blenderExe, version) {
         let ver = null;
         try { const t = fs.readFileSync(path.join(full, 'blender_manifest.toml'), 'utf8'); const m = t.match(/^version\s*=\s*"([^"]+)"/m); if (m) ver = m[1]; } catch { /* älteres Add-on */ }
         if (!ver) { try { const t = fs.readFileSync(path.join(full, '__init__.py'), 'utf8'); const m = t.match(/"version"\s*:\s*\((\d+)\s*,\s*(\d+)\s*,\s*(\d+)/); if (m) ver = `${m[1]}.${m[2]}.${m[3]}`; } catch { /* egal */ } }
-        return { path: full, version: ver };
+        return { path: full, version: ver, native: sollumzNative(r, path.basename(p), e.name, ver) };
       }
     }
   }
@@ -228,8 +247,8 @@ async function checkAll(current = {}) {
   return {
     gta: { ok: !!gtaPath, path: gtaPath || '' },
     blender: { ok: !!blenderPath, path: blenderPath || '', version: blenderVersion, tooOld: !!blenderVersion && vnum(blenderVersion) < 402 },
-    sollumz: { ok: !!sollumz, path: sollumz ? sollumz.path : '', version: sollumz ? sollumz.version : null, blenderVersion },
+    sollumz: { ok: !!sollumz, path: sollumz ? sollumz.path : '', version: sollumz ? sollumz.version : null, native: sollumz ? sollumz.native : null, blenderVersion },
   };
 }
 
-module.exports = { checkAll, findGta, findBlenders, findSollumz, isGta };
+module.exports = { checkAll, findGta, findBlenders, findSollumz, isGta, blenderVersionFromDir };

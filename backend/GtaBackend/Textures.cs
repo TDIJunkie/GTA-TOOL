@@ -16,6 +16,7 @@ public static class Textures
         public YtdFile Ytd;
         public YftFile Yft;
         public YdrFile Ydr;
+        public YddFile Ydd;
         public TextureDictionary Dict;
         public List<ShaderGroup> ShaderGroups = new();
 
@@ -24,6 +25,7 @@ public static class Textures
             if (Ytd != null) return Ytd.Save();
             if (Yft != null) return Yft.Save();
             if (Ydr != null) return Ydr.Save();
+            if (Ydd != null) return Ydd.Save();
             throw new InvalidOperationException();
         }
     }
@@ -60,8 +62,15 @@ public static class Textures
                 if (c.Ydr.Drawable?.ShaderGroup != null) c.ShaderGroups.Add(c.Ydr.Drawable.ShaderGroup);
                 c.Dict = c.ShaderGroups.Select(s => s.TextureDictionary).FirstOrDefault(t => t != null);
                 break;
+            case ".ydd":
+                c.Ydd = new YddFile();
+                c.Ydd.Load(data);
+                foreach (var d in c.Ydd.Drawables ?? Array.Empty<Drawable>())
+                    if (d?.ShaderGroup != null) c.ShaderGroups.Add(d.ShaderGroup);
+                c.Dict = c.ShaderGroups.Select(s => s.TextureDictionary).FirstOrDefault(t => t != null);
+                break;
             default:
-                throw new UserError("Texturen gibt es nur in .ytd, .yft und .ydr.");
+                throw new UserError("Texturen gibt es nur in .ytd, .yft, .ydr und .ydd.");
         }
         if (c.Dict == null && createEmbedded)
         {
@@ -75,7 +84,12 @@ public static class Textures
 
     internal static void Write(Container c, List<Texture> list, string backupDir)
     {
-        c.Dict.BuildFromTextureList(list);
+        if (list.Count == 0 && c.Ytd == null)
+        {
+            // Eingebettetes Wörterbuch ist leer → ganz entfernen
+            foreach (var sg in c.ShaderGroups) if (ReferenceEquals(sg.TextureDictionary, c.Dict)) sg.TextureDictionary = null;
+        }
+        else c.Dict.BuildFromTextureList(list);
         var bytes = c.Save();
         Session.Backup(c.File, backupDir);
         File.WriteAllBytes(c.File, bytes);
@@ -248,8 +262,11 @@ public static class Textures
     {
         var c = Open(file);
         var list = TexList(c);
-        var removed = list.RemoveAll(t => names.Contains(t.Name, StringComparer.OrdinalIgnoreCase));
-        if (list.Count == 0) throw new UserError("Eine Texturdatei braucht mindestens eine Textur.");
+        var gone = list.Where(t => names.Contains(t.Name, StringComparer.OrdinalIgnoreCase)).ToList();
+        var removed = list.RemoveAll(t => gone.Contains(t));
+        if (list.Count == 0 && c.Ytd != null) throw new UserError("Eine .ytd braucht mindestens eine Textur – lösche stattdessen die ganze Datei.");
+        // Shader, die direkt auf eine gelöschte eingebettete Textur zeigten, verweisen danach nur noch per Name
+        foreach (var t in gone) RelinkShaders(c, t, NameRef(t.Name));
         Write(c, list, backupDir);
         return new { removed };
     }
@@ -301,7 +318,7 @@ public static class Textures
     }
 
     /// <summary>Volle Pixel (BGRA) einer Textur – direkt oder über texconv (z. B. BC7).</summary>
-    static byte[] FullPixels(Texture t, string tmp)
+    internal static byte[] FullPixels(Texture t, string tmp)
     {
         int w = t.Width, h = t.Height;
         try { var px = DDSIO.GetPixels(t, 0); if (px != null && px.Length >= w * h * 4) return px; } catch { }
@@ -337,7 +354,15 @@ public static class Textures
         }
     }
 
-    internal static void RelinkShaders(Container c, Texture oldTex, Texture newTex)
+    /// <summary>Reiner Namensverweis auf eine Textur (liegt in einer .ytd statt eingebettet).</summary>
+    internal static TextureBase NameRef(string name) => new TextureBase
+    {
+        Name = name,
+        NameHash = JenkHash.GenHash(name.ToLowerInvariant()),
+        Unknown_32h = 2,
+    };
+
+    internal static void RelinkShaders(Container c, TextureBase oldTex, TextureBase newTex)
     {
         foreach (var sg in c.ShaderGroups)
         {

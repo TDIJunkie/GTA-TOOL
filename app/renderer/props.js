@@ -362,13 +362,17 @@ const PropStudio = (() => {
             },
           }, 'Datei …'),
           h('button.btn', { onclick: async () => { const r = await call('tex:export', { file, names: [t.name], format: 'png' }, { busyText: 'Wird exportiert …' }); if (r) toast(`Exportiert nach ${r.outDir}`); } }, 'Export'),
-          h('button.btn.danger', {
-            disabled: info.textures.length < 2 || null,
+          UI.isMapName(t.name) ? null : h('button.btn', {
+            title: 'Normal-, Specular-, Roughness-, Metallic-, Displacement- oder Opacity-Map hinzufügen',
             onclick: async () => {
-              if (!await UI.confirm('Textur löschen?', `„${t.name}“ aus ${base(file)} entfernen? Das Modell zeigt sie dann nicht mehr an.`, 'Löschen', { danger: true })) return;
-              const r = await call('tex:remove', { file, names: [t.name] }, { busyText: 'Wird gelöscht …' });
-              if (r) refresh();
+              const r = await UI.mapsDialog({ file, name: t.name });
+              if (r) { S.texCache = {}; refresh(); }
             },
+          }, '🧱 Maps …'),
+          h('button.btn.danger', {
+            disabled: (!info.embedded && info.textures.length < 2) || null,
+            title: !info.embedded && info.textures.length < 2 ? 'Die letzte Textur einer .ytd kann nicht gelöscht werden' : 'Textur löschen',
+            onclick: async () => { if (await UI.deleteTextures(file, t.name)) refresh(); },
           }, 'Löschen'))));
     }
     sec.append(grid);

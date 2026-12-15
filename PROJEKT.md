@@ -484,3 +484,45 @@ Backend `Weapons.cs`, Oberfläche `weapons.js`.
   die das Auto schon hat, werden nicht überschrieben. Getestet: Blender headless (2 hv-Teile → Extra 3/4 schaltbar), App per CDP.
   Offen: Greifpunkt liegt am Ursprung des Teils (bei Tuningteilen = Fahrzeugmitte), nicht in der Teilmitte.
 - [x] Umlaut-Mojibake in BlenderBridge.cs/Textures.cs (Meldungen wie „verschlÃ¼sselt“) repariert.
+
+### Stand 26.11.2026 – Blender 5.3 geprüft
+- Getestet headless mit **Blender 5.3.0 + Sollumz 2.9.1** (D:\Blender): Fahrzeug, Blaulicht/Extras-Werkzeuge, Teile einbauen,
+  neues Prop, neues MLO, Kleidung (.ydd), Animation (Import/Bearbeiten/Export), Einzelmodell (.ydr) – alle 8 OK, Ausgaben vom
+  Backend wieder lesbar.
+- **Wichtig:** Sollumz ab 2.8 braucht für .yft/.ydr/.ydd die Zusatz-Bibliothek **PyMateria** (in Blender: Add-on-Einstellungen
+  von Sollumz, Lizenz von cfx.re bestätigen → installieren). Pro Blender-Version getrennt (liegt in
+  `extensions\.user\user_default\sollumz\lib\pythonX.Y\site-packages`). Ohne: „Binary resource formats require PyMateria“.
+  `detect.js` erkennt das jetzt (`sollumz.native`), Einstellungen/Start-Hinweis zeigen es, `requireBlender` bricht mit klarer Meldung ab.
+  Bugfix nebenbei: `requireBlender` suchte Sollumz ohne Blender-Version (konnte die Sollumz einer anderen Blender-Version finden).
+- Blender 5 hat `Action.fcurves` entfernt (Kurven je Slot in Channelbags) – nur die Testfunktion `test_edit` war betroffen, angepasst.
+
+### Stand 27.11.2026 – Blender wird optional (Phase 1: Hintergrund-Funktionen ohne Blender/Sollumz)
+Ziel (Nutzerwunsch): Das Tool soll ohne Blender/Sollumz auskommen. Entscheidung: **Blender bleibt optional** (nur noch für freies
+Modellieren und Animationen); alles Automatische läuft im Backend (C# + CodeWalker). Reihenfolge: 1. Hintergrund-Funktionen ✔,
+danach 3D-Editor im Tool, GLB/FBX-Import/Export (Sollumz-Ersatz), neues Prop/MLO ohne Blender.
+- [x] **Kleidung männlich ⇄ weiblich** ohne Blender: `PedRetarget.cs` (`clothing.genderConvert`) – gleicher Ablauf wie das frühere
+      `clothing_convert.py` (Skelett-Retarget über Bone-Gewichte, Körperform per Punkt-Gitter/kNN, Haut-Abstand über nächsten
+      Dreieckspunkt). Alle LODs, starre Teile (Requisiten) relativ zum Ziel-Bone, Bone-Indizes per Name umgemappt, Grenzen neu.
+      Vergleich mit Blender-Ergebnis (jbib_005_u, lowr_001_r): Abweichung Ø 0,005–0,02 cm, max. 0,65 mm. ~1 s statt ~9 s.
+- [x] **Fahrzeug-Modell bearbeiten ohne Blender**: `VehicleEdit.cs` über CodeWalker-XML (YFT → XML → YFT), immer `.yft` + `_hi.yft`:
+      `vehicle.addSirens` (Bone sirenN, Eltern = kleinste Teil-Box unter dem Punkt, sonst chassis; Tag = ElfHash(GROSS) % 0xFE8F + 0x170),
+      `vehicle.removeSirens` / `vehicle.removeExtra` (Bone + Kinder-Bones, starre Modelle, Skin-Dreiecke, Physik-Kind + Kollision +
+      Transform, Gruppen, Glasfenster-ItemID, Gelenke/Lichter; alle Indizes neu nummeriert),
+      `vehicle.bakeParts` (Teil .ydr/.yft → eigenes Modell am neuen Bone extra_N, Shader angehängt, eingebettete Texturen → `<modell>.ytd`,
+      Physik-Gruppe + Kind + Kollisionsbox; Kind-Transform = Bone-Lage − PositionOffset).
+- [x] Oberfläche „🛠 Blaulicht-Punkte & Extras im Modell ändern“: Punkte **per Klick in der 3D-Ansicht** (`Viewer3D.pickPoint`,
+      gelbe Marker `setPointMarkers`, gespiegelt), Liste, „Punkte einbauen“, „Alle Blaulichter entfernen“, Extras entfernen.
+      Blender nur noch unter „Freies Modellieren (optional)“. „Fest einbauen“ läuft ohne Blender.
+- [x] Start-Hinweis meldet nur noch fehlendes GTA; Blender/Sollumz in den Einstellungen als „optional“.
+- Getestet: GTA-police (Rundweg, Extra 1 entfernen = 10 Bones, Punkte setzen, Koffer als Extra, Zählung Kinder/Kollision/Gruppen/
+  Transforms je 28), App per CDP (Addon-Umwandlung, Extra entfernen, 2 Klick-Punkte → siren1/2 am Lichtbalken extra_2).
+  **Im Spiel noch ungetestet.** Noch mit Blender: neues Prop/MLO, freies Modellieren, Animationen.
+
+### Stand 15.12.2026 – Material-Maps & Texturen löschen (alle Studios)
+- Neuer Knopf „🧱 Maps …“ an jeder Farbtextur (Vehicle, Clothing, Weapon, Prop, MLO): Normal, Specular, Roughness, Metallic, Displacement, Opacity.
+  Backend `textures.addMaps` (`TextureMaps.cs`): Specular/Roughness/Metallic → GTA-Glanz-Map `_s` (RGB = Stärke, A = Glätte, DXT5),
+  Normal → `_n` (optional Grün umdrehen), Displacement → `_h` (HeightSampler, nur Parallax-Shader), Opacity → Alpha der Farbtextur.
+  Maps werden in allen Materialien eingetragen, die die Farbtextur benutzen; vorhandene, nur dort benutzte Maps werden ersetzt,
+  Farbtexturen nie überschrieben (GTA nutzt die Farbtextur oft auch als SpecSampler). Kleidung: Maps eingebettet in die .ydd (alle Varianten).
+- Löschen überall (`UI.deleteTextures`), auch eingebettete Texturen in .yft/.ydr/.ydd; leeres eingebettetes Wörterbuch wird entfernt.
+- Getestet: police.ytd/.yft (Shader zeigen auf police_badges_n/_s), jbib_005_u.ydd (3 Materialien), GLB-Vorschau unverändert, IPC-Weg über die App.

@@ -955,7 +955,48 @@ function worldHide() {
 function worldOn(fn) { worldOnChange = fn; }
 function worldHas(name) { return worldTemplates.has(name); }
 
+// ---- Punkt auf dem Modell wählen (z. B. Blaulicht-Punkt) – Ergebnis in GTA-Koordinaten (Modellraum)
+let pointPick = null, pointHooked = false, pointMarkers = null;
+function pickPoint(cb) {
+  if (!renderer) init();
+  pointPick = cb || null;
+  renderer.domElement.style.cursor = cb ? 'crosshair' : '';
+  if (pointHooked) return;
+  pointHooked = true;
+  const el = renderer.domElement;
+  let down = null;
+  el.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, b: e.button }; });
+  el.addEventListener('pointerup', (e) => {
+    if (!pointPick || !down || !main || down.b !== 0) return;
+    if (Math.abs(e.clientX - down.x) + Math.abs(e.clientY - down.y) > 4) return;
+    const r = el.getBoundingClientRect();
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+    const hits = ray.intersectObjects([main, extras].filter(Boolean), true).filter((h) => h.object.visible && h.object.isMesh && !h.object.userData.pointMarker);
+    if (!hits.length) return;
+    const local = main.worldToLocal(hits[0].point.clone());
+    pointPick([+local.x.toFixed(4), +(-local.z).toFixed(4), +local.y.toFixed(4)]);
+  });
+}
+/** Zeigt Punkte (GTA-Koordinaten) als kleine Kugeln auf dem Hauptmodell. */
+function setPointMarkers(points, color = '#ffcc00') {
+  if (pointMarkers) { pointMarkers.parent && pointMarkers.parent.remove(pointMarkers); disposeObject(pointMarkers); pointMarkers = null; }
+  if (!main || !points || !points.length) { needsRender = true; return; }
+  pointMarkers = new THREE.Group();
+  const geo = new THREE.SphereGeometry(0.035, 16, 12);
+  const mat = new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 });
+  for (const p of points) {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(p[0], p[2], -p[1]);
+    m.renderOrder = 999;
+    m.userData.pointMarker = true;
+    pointMarkers.add(m);
+  }
+  main.add(pointMarkers);
+  needsRender = true;
+}
+
 window.Viewer3D = { worldShow, worldAdd, worldSetObject, worldModeSet, worldSnap, worldSetValues, worldFocusObject, worldHide, worldOn, worldHas, mapShow, mapHide, mapFocus, mapSetMarker, mapOn, mapIsActive, animLoadRig, animSetClip, animPlay, animSeek, animSpeed, animSetLoop, animSetFollow, animOn, animState, animHasRig, animFit, animDispose, renderNow: () => { controls.update(); renderer.render(scene, camera); },
   sceneLoad, sceneSelect, sceneFocus, sceneMode, sceneUpdate, sceneFilter, sceneSetCollision, sceneOn, sceneClear, fitObject: () => sceneRoot && fitObject(sceneRoot),
-   setMainOffset, setMainUv, setGround, fitAll, mount, load, loadOverlay, clearOverlay, clear, setExtras, setPaint, resetView, view, debugInfo };
+   setMainOffset, setMainUv, setGround, fitAll, mount, pickPoint, setPointMarkers, load, loadOverlay, clearOverlay, clear, setExtras, setPaint, resetView, view, debugInfo };
 window.dispatchEvent(new Event('viewer3d-ready'));

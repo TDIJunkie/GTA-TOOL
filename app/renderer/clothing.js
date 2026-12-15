@@ -356,7 +356,9 @@ const ClothingStudio = (() => {
       grid.append(h(`div.tex${t.file === variantFile ? '.selected' : ''}`,
         h('div.tex-img', { onclick: () => { S.variant[it.id] = t.file; render(true); }, title: 'Auf dem Modell anzeigen' },
           tex && tex.thumb ? h('img', { src: tex.thumb }) : h('span.muted.small', 'keine Vorschau')),
-        h('div.tex-info', h('div.tex-name', `Variante ${t.letter.toUpperCase()}`), h('div.tex-meta', tex ? `${tex.width}×${tex.height} · ${tex.format}` : base(t.file))),
+        h('div.tex-info', h('div.tex-name', `Variante ${t.letter.toUpperCase()}`), h('div.tex-meta', tex ? `${tex.width}×${tex.height} · ${tex.format}` : base(t.file)),
+          ...(info ? info.textures.filter((x) => x !== tex).map((x) => h('div.row.gap-s.small', h('span.muted.grow', { title: x.name }, `+ ${x.name}`),
+            h('button.btn.ghost.small', { title: `${x.name} löschen`, onclick: async () => { if (await UI.deleteTextures(t.file, x.name)) { S.dirty = true; changed(); delete S.texCache[t.file]; render(true); } } }, '🗑'))) : [])),
         h('div.tex-btns.wrap',
           h('button.btn', { title: 'In Paint.NET öffnen – speichern übernimmt automatisch', disabled: !tex || null, onclick: () => editTex(t, tex) }, 'Ersetzen'),
           h('button.btn', {
@@ -369,7 +371,17 @@ const ClothingStudio = (() => {
             },
           }, 'Datei …'),
           h('button.btn', { onclick: async () => { const r = await call('tex:export', { file: t.file, names: [], format: 'png' }, { busyText: 'Wird exportiert …' }); if (r) toast(`Exportiert nach ${r.outDir}`); } }, 'Export'),
+          h('button.btn', {
+            title: 'Normal-, Specular-, Roughness-, Metallic-, Displacement- oder Opacity-Map hinzufügen',
+            disabled: !tex || null,
+            onclick: async () => {
+              const r = await UI.mapsDialog({ file: t.file, name: tex.name, models: [it.file], mapsInModel: true,
+                hint: 'Normal-, Glanz- und Höhen-Maps werden ins Kleidungsmodell eingebettet und gelten damit für alle Farbvarianten. Opacity ändert nur diese Variante.' });
+              if (r) { S.dirty = true; changed(); S.texCache = {}; render(true); }
+            },
+          }, '🧱 Maps …'),
           h('button.btn.danger', {
+            title: 'Ganze Farbvariante löschen',
             disabled: it.textures.length < 2 || null,
             onclick: async () => {
               if (!await UI.confirm('Variante löschen?', `Variante ${t.letter.toUpperCase()} entfernen? Die folgenden rücken nach.`, 'Löschen', { danger: true })) return;
@@ -379,6 +391,15 @@ const ClothingStudio = (() => {
           }, 'Löschen'))));
     }
     sec.append(grid);
+    let emb = S.texCache[it.file];
+    if (!emb) { emb = await call('tex:list', { file: it.file }, { quiet: true }); if (emb) S.texCache[it.file] = emb; }
+    if (emb && emb.textures.length) {
+      sec.append(h('h4', { style: { marginTop: '12px' } }, `Im Modell eingebettet (${emb.textures.length}) – gilt für alle Varianten`));
+      sec.append(h('div.list', emb.textures.map((x) => h('div.list-row',
+        x.thumb ? h('img', { src: x.thumb, style: { width: '40px', height: '40px', objectFit: 'cover', borderRadius: '4px' } }) : h('span', '🖼'),
+        h('div.grow', h('div.name', x.name), h('div.muted.small', `${x.width}×${x.height} · ${x.format}`)),
+        h('button.btn.small.danger', { onclick: async () => { if (await UI.deleteTextures(it.file, x.name)) { S.dirty = true; changed(); S.texCache = {}; render(true); } } }, '🗑 Löschen')))));
+    }
     return sec;
   }
 
@@ -456,8 +477,8 @@ const ClothingStudio = (() => {
 
   async function convertGender(it) {
     const target = it.gender === 'f' ? 'männlichen' : 'weiblichen';
-    if (!await UI.confirm('Umwandeln', `Das Teil wird automatisch an den ${target} Freemode-Körper angepasst (Skelett, Körperform, Abstand zur Haut) und als neues Kleidungsstück angelegt. Das Original bleibt erhalten. Bei sehr eng anliegender Kleidung kann Nacharbeit in Blender nötig sein.`, 'Umwandeln')) return;
-    const r = await call('clothing:gender', { id: it.id }, { busyText: 'Wird umgewandelt (Blender arbeitet im Hintergrund) …' });
+    if (!await UI.confirm('Umwandeln', `Das Teil wird automatisch an den ${target} Freemode-Körper angepasst (Skelett, Körperform, Abstand zur Haut) und als neues Kleidungsstück angelegt. Das Original bleibt erhalten. Bei sehr eng anliegender Kleidung kann Nacharbeit in einem 3D-Programm nötig sein.`, 'Umwandeln')) return;
+    const r = await call('clothing:gender', { id: it.id }, { busyText: 'Wird umgewandelt …' });
     if (!r) return;
     S.model = r.model; S.dirty = true; changed();
     S.sel = { type: 'item', id: r.id };

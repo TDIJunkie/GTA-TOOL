@@ -45,19 +45,22 @@ const App = {
     const row = (ok, title, text, extra) => h('div.list-row', h('span', ok ? '✅' : '⚠️'), h('div.grow', h('div.name', title), h('div.muted.small', text)), extra || null);
     return h('div.list',
       row(st.gta.ok, 'GTA V (Legacy)', st.gta.ok ? st.gta.path : 'Nicht gefunden. Ohne GTA können verschlüsselte dlc.rpf-Archive, Original-Kleidung und GTA-Objekte nicht gelesen werden. Bitte unten den Ordner mit GTA5.exe wählen.'),
-      row(st.blender.ok && !st.blender.tooOld, 'Blender', st.blender.ok
+      row(st.blender.ok && !st.blender.tooOld, 'Blender (optional)', st.blender.ok
         ? `${st.blender.path}${st.blender.version ? ` (Version ${st.blender.version})` : ''}${st.blender.tooOld ? ' – zu alt, bitte Blender 4.2 oder neuer installieren' : ''}`
-        : 'Nicht installiert oder nicht gefunden. Wird zum Bearbeiten von Modellen und Animationen gebraucht.',
+        : 'Nicht gefunden – kein Problem: Alle Funktionen laufen auch ohne. Blender braucht man nur noch für freies Modellieren (Form selbst verändern) und Animationen.',
         st.blender.ok && !st.blender.tooOld ? null : link('Blender herunterladen', this.LINKS.blender)),
-      row(st.sollumz.ok, 'Sollumz (Blender-Add-on)', st.sollumz.ok
-        ? `Version ${st.sollumz.version || '?'} · ${st.sollumz.path}`
+      row(st.sollumz.ok && st.sollumz.native !== false, 'Sollumz (Blender-Add-on, optional)', st.sollumz.ok
+        ? (st.sollumz.native === false
+          ? `Version ${st.sollumz.version || '?'} – es fehlt „PyMateria“: Ohne kann Sollumz keine GTA-Dateien lesen oder speichern. In Blender: Bearbeiten → Einstellungen → Add-ons → Sollumz aufklappen → bei „PyMateria“ die Lizenz bestätigen und installieren, dann Blender neu starten.`
+          : `Version ${st.sollumz.version || '?'} · ${st.sollumz.path}`)
         : st.blender.ok ? `Nicht in Blender ${st.sollumz.blenderVersion || ''} installiert. In Blender: Bearbeiten → Einstellungen → Add-ons → „Von Datei installieren“ (ZIP von GitHub).` : 'Wird nach Blender installiert.',
         st.sollumz.ok ? null : h('div.row.gap-s', link('Sollumz herunterladen', this.LINKS.sollumz), link('Anleitung', this.LINKS.sollumzHelp))));
   },
 
   /** Hinweis beim Start, wenn etwas fehlt */
   showSetupNotice(st) {
-    const missing = !st.gta.ok || !st.blender.ok || st.blender.tooOld || !st.sollumz.ok;
+    // Blender + Sollumz sind optional – beim Start nur melden, wenn GTA fehlt
+    const missing = !st.gta.ok;
     if (!missing || st.dismissed) return;
     const dont = h('input', { type: 'checkbox' });
     modal({

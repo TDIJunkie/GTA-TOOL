@@ -339,7 +339,8 @@ function requireBlender() {
   if (!settings.blenderPath || !fs.existsSync(settings.blenderPath)) {
     throw new Error('Blender wurde nicht gefunden. Bitte Blender 4.2 oder neuer installieren (blender.org) oder in den Einstellungen den Pfad zu blender.exe angeben.');
   }
-  const sz = detect.findSollumz(settings.blenderPath, null);
+  const sz = detect.findSollumz(settings.blenderPath, detect.blenderVersionFromDir(settings.blenderPath));
+  if (sz && sz.native === false) throw new Error('In Blender fehlt die Sollumz-Erweiterung „PyMateria“ – ohne kann Sollumz keine GTA-Dateien lesen oder speichern. In Blender: Bearbeiten → Einstellungen → Add-ons → Sollumz aufklappen → bei „PyMateria“ die Lizenz bestätigen und installieren, dann Blender neu starten.');
   if (!sz) throw new Error('Das Blender-Add-on Sollumz ist nicht installiert. Bitte Sollumz in Blender installieren (Bearbeiten → Einstellungen → Add-ons) – Download: github.com/Sollumz/Sollumz/releases');
 }
 
@@ -720,26 +721,17 @@ function registerIpc() {
     return call('clothing.export', { sessionDir, outDir, resourceName });
   });
   handle('clothing:gender', async ({ id }) => {
-    requireBlender();
+    // Läuft komplett im Backend (C#, ohne Blender)
     const base = await call('freemode.base', { gtaPath: settings.gtaPath || '', cacheDir: path.join(freemodeDir(), 'koerper') });
     const work = path.join(sessionDir, 'umwandeln', String(Date.now()));
     const prep = await call('clothing.prepareWork', { sessionDir, id, workDir: path.join(work, 'in') });
     const src = prep.gender === 'f' ? 'mp_f_freemode_01' : 'mp_m_freemode_01';
     const dst = prep.gender === 'f' ? 'mp_m_freemode_01' : 'mp_f_freemode_01';
-    const resultFile = path.join(work, 'ergebnis.json');
-    send('progress', { text: 'Blender passt das Kleidungsstück an den anderen Körper an …', percent: 40 });
-    await new Promise((resolve, reject) => {
-      const p = spawn(settings.blenderPath, ['-b', '--python', path.join(ROOT, 'blender', 'clothing_convert.py'), '--',
-        '--model', prep.file, '--stem', prep.stem,
-        '--source-skel', base[src].skeleton, '--target-skel', base[dst].skeleton,
-        '--source-base', base[src].dir, '--target-base', base[dst].dir,
-        '--out', path.join(work, 'out'), '--result', resultFile], { stdio: 'ignore', windowsHide: true });
-      p.on('exit', resolve);
-      p.on('error', reject);
+    send('progress', { text: 'Das Kleidungsstück wird an den anderen Körper angepasst …', percent: 10 });
+    const r = await call('clothing.genderConvert', {
+      model: prep.file, sourceSkel: base[src].skeleton, targetSkel: base[dst].skeleton,
+      sourceBase: base[src].dir, targetBase: base[dst].dir, outFile: path.join(work, 'out', `${prep.stem}.ydd`),
     });
-    let r;
-    try { r = JSON.parse(fs.readFileSync(resultFile, 'utf8')); } catch { throw new Error('Blender hat kein Ergebnis geliefert.'); }
-    if (!r.ok) throw new Error(r.error || 'Die Umwandlung ist fehlgeschlagen.');
     const applied = await call('clothing.genderApply', { sessionDir, id, file: r.file });
     return { ...applied, report: r };
   });
@@ -971,6 +963,14 @@ function registerIpc() {
   handle('tex:replace', async ({ file, name, image }) => call('textures.replace', { file: abs(file), name, image, backupDir: backupDir() }));
   handle('tex:add', async ({ file, images }) => call('textures.add', { file: abs(file), images, backupDir: backupDir() }));
   handle('tex:remove', async ({ file, names }) => call('textures.remove', { file: abs(file), names, backupDir: backupDir() }));
+  // Material-Maps (Normal, Glanz, Roughness, Metallic, Höhe, Deckkraft) zu einer Farbtextur hinzufügen
+  handle('tex:addMaps', async ({ file, name, maps, flipGreen, models, mapsInModel }) => {
+    send('progress', { text: 'Maps werden eingebaut …' });
+    const m = maps || {};
+    return call('textures.addMaps', { file: abs(file), name, normal: m.normal || '', specular: m.specular || '', roughness: m.roughness || '',
+      metallic: m.metallic || '', height: m.height || '', opacity: m.opacity || '', flipGreen: flipGreen ? 'true' : 'false',
+      models: (models || []).map(abs), mapsInModel: mapsInModel ? 'true' : 'false', backupDir: backupDir() });
+  });
   handle('tex:transform', async ({ file, names, ox, oy, rep }) => call('textures.transform', { file: abs(file), names: names || [], ox, oy, rep, backupDir: backupDir() }));
   // Textur aus einer Datei in eine andere übernehmen (Waffen: normale ⇄ +hi-Texturdatei gleich halten)
   handle('tex:copyTo', async ({ file, name, target }) => {
@@ -1029,35 +1029,27 @@ function registerIpc() {
   handle('vehicle:equipApply', async ({ model, settings }) => call('vehicle.equipApply', { sessionDir, model, settings, backupDir: backupDir() }));
   handle('vehicle:gtaProp', async ({ name }) => call('props.extract', { gtaPath: settings.gtaPath || '', cacheFile: propsCache(), name, cacheDir: propsDir() }));
   // Teile fest einbauen: Blender im Hintergrund (ohne Fenster) importiert die Teile an der gewählten Stelle als Extras
-  handle('vehicle:bakeParts', async ({ model, ytds, parts }) => {
-    requireBlender();
+  // Modell-Änderungen laufen im Backend (C#/CodeWalker) – ohne Blender
+  const notInBlender = (model) => {
     if (blenderSessions.has(model)) throw new Error(`${model} ist gerade in Blender geöffnet – bitte dort zuerst „Speichern & zurück“ und Blender schließen.`);
-    const sd = sessionDir;
-    const prep = await call('blender.prepare', { sessionDir: sd, model, ytds: ytds || [] });
-    const partsDir = path.join(prep.workDir, 'teile');
-    const spec = { parts: parts.map((p, i) => {
-      const src = abs(p.file);
-      const dir = path.join(partsDir, String(i));
-      fs.mkdirSync(dir, { recursive: true });
-      const dst = path.join(dir, path.basename(src));
-      fs.copyFileSync(src, dst);
-      return { file: dst, pos: p.pos, rot: p.rot, extra: null };
-    }) };
-    const specFile = path.join(prep.workDir, 'teile.json');
-    fs.writeFileSync(specFile, JSON.stringify(spec));
-    const statusFile = path.join(prep.workDir, 'teile_status.json');
-    try { fs.rmSync(statusFile, { force: true }); } catch { /* egal */ }
-    send('progress', { text: 'Blender baut die Teile ein (im Hintergrund, kann etwas dauern) …' });
-    await new Promise((resolve, reject) => {
-      const proc = spawn(settings.blenderPath, ['-b', '--python', BRIDGE, '--', '--yft', prep.yft, '--export', prep.exportDir, '--status', statusFile, '--auto-export', '--attach', specFile], { stdio: 'ignore', windowsHide: true });
-      proc.on('error', (e) => reject(new Error(`Blender konnte nicht gestartet werden: ${e.message}`)));
-      proc.on('exit', () => resolve());
-    });
-    let st = {};
-    try { st = JSON.parse(fs.readFileSync(statusFile, 'utf8')); } catch { /* keine Statusdatei */ }
-    if (st.error || st.event !== 'exported') throw new Error(`Einbauen fehlgeschlagen: ${st.error || 'Blender hat nichts exportiert.'}`);
-    const res = await call('blender.apply', { sessionDir: sd, exportDir: prep.exportDir, model, backupDir: path.join(sd, 'backup') });
-    return { applied: res.applied, warnings: res.warnings || [], attached: st.attached || [] };
+  };
+  handle('vehicle:bakeParts', async ({ model, parts }) => {
+    notInBlender(model);
+    send('progress', { text: 'Teile werden eingebaut …' });
+    return call('vehicle.bakeParts', { sessionDir, model, backupDir: backupDir(),
+      parts: parts.map((x) => ({ file: abs(x.file), pos: x.pos, rot: x.rot, extra: null })) });
+  });
+  handle('vehicle:addSirens', async ({ model, points, mirror }) => {
+    notInBlender(model);
+    return call('vehicle.addSirens', { sessionDir, model, points, mirror: !!mirror, backupDir: backupDir() });
+  });
+  handle('vehicle:removeSirens', async ({ model }) => {
+    notInBlender(model);
+    return call('vehicle.removeSirens', { sessionDir, model, backupDir: backupDir() });
+  });
+  handle('vehicle:removeExtra', async ({ model, number }) => {
+    notInBlender(model);
+    return call('vehicle.removeExtra', { sessionDir, model, number, backupDir: backupDir() });
   });
   handle('vehicle:sirenMarkers', async ({ model, colors }) => {
     const outDir = path.join(sessionDir || TEMP_ROOT, 'vorschau');

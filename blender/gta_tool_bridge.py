@@ -1202,11 +1202,12 @@ def test_edit():
     """Nur für automatische Tests: Kopf-Rotation in allen Keyframes deutlich verändern."""
     arm = bpy.data.objects.get("Skelett")
     action = arm.animation_data.action
-    try:
-        from bpy_extras import anim_utils  # noqa: F401
+    if hasattr(action, "fcurves"):          # Blender 4.x
         fcurves = list(action.fcurves)
-    except Exception:  # noqa: BLE001
-        fcurves = list(action.fcurves)
+    else:                                   # Blender 5: Kurven liegen je Slot in einer „Channelbag“
+        from bpy_extras import anim_utils
+        cb = anim_utils.action_get_channelbag_for_slot(action, arm.animation_data.action_slot)
+        fcurves = list(cb.fcurves) if cb else []
     target = [fc for fc in fcurves if fc.data_path == 'pose.bones["SKEL_Head"].rotation_quaternion' and fc.array_index == 1]
     if not target:
         target = [fc for fc in fcurves if fc.data_path.endswith("rotation_quaternion") and fc.array_index == 1][:1]

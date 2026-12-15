@@ -801,7 +801,19 @@ const MloStudio = (() => {
               if (r) { toast('Ersetzt.'); refresh(); }
             },
           }, 'Datei …'),
-          h('button.btn', { onclick: async () => { const r = await call('tex:export', { file, names: [t.name], format: 'png' }, { busyText: 'Wird exportiert …' }); if (r) toast(`Exportiert nach ${r.outDir}`); } }, 'Export'))));
+          h('button.btn', { onclick: async () => { const r = await call('tex:export', { file, names: [t.name], format: 'png' }, { busyText: 'Wird exportiert …' }); if (r) toast(`Exportiert nach ${r.outDir}`); } }, 'Export'),
+          UI.isMapName(t.name) ? null : h('button.btn', {
+            title: 'Normal-, Specular-, Roughness-, Metallic-, Displacement- oder Opacity-Map hinzufügen',
+            onclick: async () => {
+              const r = await UI.mapsDialog({ file, name: t.name });
+              if (r) { S.texCache = {}; for (const f of r.files || []) changedFile(f); refresh(); }
+            },
+          }, '🧱 Maps …'),
+          h('button.btn.danger', {
+            disabled: (!info.embedded && info.textures.length < 2) || null,
+            title: !info.embedded && info.textures.length < 2 ? 'Die letzte Textur einer .ytd kann nicht gelöscht werden' : 'Textur löschen',
+            onclick: async () => { if (await UI.deleteTextures(file, t.name)) refresh(); },
+          }, 'Löschen'))));
     }
     sec.append(grid);
     return sec;
