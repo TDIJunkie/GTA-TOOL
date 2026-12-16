@@ -85,7 +85,7 @@ const WeaponStudio = (() => {
       body: h('p.muted', 'Die Dateien kommen zu den bereits geöffneten dazu.'),
       buttons: [
         { label: '🔫 Original-GTA-Waffe', onClick: () => gtaDialog() },
-        { label: '🌐 Vom Server (SFTP)', onClick: () => Sftp.importTo(WeaponStudio, true) },
+        { label: '🌐 Vom Server (SFTP/FTP)', onClick: () => Sftp.importTo(WeaponStudio, true) },
         { label: '📁 Ordner importieren', onClick: () => pickAndOpen('folder', true) },
         { label: '🗜 ZIP / RAR', onClick: () => pickAndOpen('archive', true) },
         { label: '📄 Dateien öffnen', primary: true, onClick: () => pickAndOpen('weaponfiles', true) },

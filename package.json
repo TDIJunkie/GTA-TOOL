@@ -76,6 +76,7 @@
     "npmRebuild": false
   },
   "dependencies": {
+    "basic-ftp": "6.2.6",
     "electron-updater": "6.8.11",
     "ssh2-sftp-client": "11.0.0"
   },

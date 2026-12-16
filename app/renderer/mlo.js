@@ -32,7 +32,7 @@ const MloStudio = (() => {
         h('p.muted', 'Alles kommt zum bereits Geöffneten dazu: z. B. der zweite Ordner eines aufgeteilten Interiors, ein weiteres MLO oder eigene Props.'),
         h('p.muted.small', 'Beim Export landet alles zusammen in einer Resource.')),
       buttons: [{ label: '✨ Neues Interior', onClick: () => newMloDialog() },
-        { label: '🌐 Vom Server (SFTP)', onClick: () => Sftp.importTo(MloStudio, true) },
+        { label: '🌐 Vom Server (SFTP/FTP)', onClick: () => Sftp.importTo(MloStudio, true) },
         { label: '🗜 ZIP / RAR', onClick: () => pickAndOpen('archive', true) },
         { label: '📄 Dateien öffnen', onClick: () => pickAndOpen('files', true) },
         { label: '📁 Ordner hinzufügen', primary: true, onClick: () => pickAndOpen('folder', true) }],

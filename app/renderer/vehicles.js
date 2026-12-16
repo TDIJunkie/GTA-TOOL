@@ -75,7 +75,7 @@ const VehicleStudio = (() => {
       title: 'Weitere Dateien hinzufügen',
       body: h('p.muted', 'Die Dateien werden zur aktuellen Auswahl hinzugefügt (z. B. Felgen oder ein zweites Fahrzeug).'),
       buttons: [
-        { label: '🌐 Vom Server (SFTP)', onClick: () => Sftp.importTo(VehicleStudio, true) },
+        { label: '🌐 Vom Server (SFTP/FTP)', onClick: () => Sftp.importTo(VehicleStudio, true) },
         { label: '📁 Ordner importieren', onClick: () => pickAndOpen('folder', true) },
         { label: '🗜 ZIP / RAR', onClick: () => pickAndOpen('archive', true) },
         { label: '📄 Dateien öffnen', primary: true, onClick: () => pickAndOpen('files', true) },

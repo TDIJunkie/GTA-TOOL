@@ -16,7 +16,7 @@ const Sftp = (() => {
     return new Promise((resolve) => {
       let lastSaved = null;
       const body = h('div');
-      const m = modal({ title: '🌐 SFTP-Server', wide: true, body, onClose: () => resolve(lastSaved) });
+      const m = modal({ title: '🌐 Server (SFTP / FTP)', wide: true, body, onClose: () => resolve(lastSaved) });
       const showList = async () => {
         const list = await servers();
         body.innerHTML = '';
@@ -25,7 +25,7 @@ const Sftp = (() => {
           list.length
             ? h('div.list', list.map((s) => h('div.list-row',
               h('span', '🖥'),
-              h('div.grow', h('div.name', s.name), h('div.muted.small', `${s.username}@${s.host}:${s.port}${s.remoteDir ? ` · Start: ${s.remoteDir}` : ''} · ${s.auth === 'key' ? 'Schlüsseldatei' : 'Passwort'}`)),
+              h('div.grow', h('div.name', s.name), h('div.muted.small', `${(s.protocol || 'sftp').toUpperCase()} · ${s.username}@${s.host}:${s.port}${s.remoteDir ? ` · Start: ${s.remoteDir}` : ''} · ${s.auth === 'key' ? 'Schlüsseldatei' : 'Passwort'}`)),
               h('button.btn.small', { onclick: () => showForm(s) }, 'Bearbeiten'),
               h('button.btn.small.danger', {
                 onclick: async () => {
@@ -39,7 +39,8 @@ const Sftp = (() => {
       };
       const showForm = (s) => {
         const isNew = !s;
-        s = s || { name: '', host: '', port: 22, username: '', auth: 'password', keyPath: '', remoteDir: '', hasSecret: false };
+        s = s || { name: '', protocol: 'sftp', host: '', port: 22, username: '', auth: 'password', keyPath: '', remoteDir: '', hasSecret: false };
+        let protocol = s.protocol || 'sftp';
         const f = {
           name: h('input', { type: 'text', value: s.name, placeholder: 'z. B. Mein FiveM-Server' }),
           host: h('input', { type: 'text', value: s.host, placeholder: 'z. B. 123.45.67.89 oder server.de' }),
@@ -54,6 +55,29 @@ const Sftp = (() => {
         const keyRow = h('div.field', h('label', 'Schlüsseldatei (privater Schlüssel, OpenSSH-Format)'),
           h('div.input-row', f.keyPath, h('button.btn', { onclick: async () => { const p = await call('sftp:pickKey'); if (p) f.keyPath.value = p; } }, 'Durchsuchen …')));
         const authBtns = h('div.row.gap-s');
+        const protoBtns = h('div.row.gap-s');
+        const protoHint = h('div.hint');
+        const authField = h('div.field', h('label', 'Anmeldung'), authBtns);
+        const syncProto = () => {
+          protoBtns.innerHTML = '';
+          for (const [k, label] of [['sftp', 'SFTP'], ['ftp', 'FTP'], ['ftps', 'FTPS (verschlüsselt)']]) {
+            protoBtns.append(h(`button.btn.small${protocol === k ? '.primary' : ''}`, {
+              onclick: () => {
+                const oldDef = protocol === 'sftp' ? 22 : 21;
+                protocol = k;
+                if (!f.port.value || Number(f.port.value) === oldDef) f.port.value = k === 'sftp' ? 22 : 21;
+                if (k !== 'sftp') auth = 'password';
+                syncProto(); syncAuth();
+              },
+            }, label));
+          }
+          protoHint.textContent = protocol === 'sftp'
+            ? 'SFTP (über SSH, Port meist 22) – z. B. eigener Root-/V-Server.'
+            : protocol === 'ftp'
+              ? 'FTP (Port meist 21) – z. B. bei Spiele-Hostern. Achtung: Passwort und Dateien gehen unverschlüsselt übers Netz.'
+              : 'FTPS = FTP mit Verschlüsselung (TLS, Port meist 21). Klappt es nicht, „FTP“ probieren.';
+          authField.style.display = protocol === 'sftp' ? '' : 'none';
+        };
         const syncAuth = () => {
           authBtns.innerHTML = '';
           authBtns.append(
@@ -62,16 +86,18 @@ const Sftp = (() => {
           keyRow.style.display = auth === 'key' ? '' : 'none';
           secretLabel.textContent = auth === 'key' ? 'Passphrase des Schlüssels (falls vorhanden)' : 'Passwort';
         };
+        syncProto();
         syncAuth();
         const result = h('div');
-        const draft = () => ({ id: s.id, name: f.name.value, host: f.host.value, port: Number(f.port.value) || 22, username: f.username.value, auth, keyPath: f.keyPath.value.trim(), remoteDir: f.remoteDir.value.trim() });
+        const draft = () => ({ id: s.id, name: f.name.value, protocol, host: f.host.value, port: Number(f.port.value) || (protocol === 'sftp' ? 22 : 21), username: f.username.value, auth, keyPath: f.keyPath.value.trim(), remoteDir: f.remoteDir.value.trim() });
         const secretVal = () => (f.secret.value === '' && s.hasSecret ? undefined : f.secret.value);
         body.innerHTML = '';
         body.append(
           h('div.field', h('label', 'Anzeigename'), f.name),
+          h('div.field', h('label', 'Verbindungsart'), protoBtns, protoHint),
           h('div.row.gap', h('div.field.grow', h('label', 'Server-Adresse (Host oder IP)'), f.host), h('div.field', h('label', 'Port'), f.port)),
           h('div.field', h('label', 'Benutzername'), f.username),
-          h('div.field', h('label', 'Anmeldung'), authBtns),
+          authField,
           keyRow,
           h('div.field', secretLabel, f.secret),
           h('div.field', h('label', 'Startordner auf dem Server (optional)'), f.remoteDir, h('div.hint', 'Hier öffnet sich der Server-Browser, z. B. dein resources-Ordner.')),
@@ -167,7 +193,7 @@ const Sftp = (() => {
           : '';
       };
       const m = modal({
-        title: mode === 'import' ? '🌐 Vom Server importieren (SFTP)' : '🌐 Zielordner auf dem Server wählen',
+        title: mode === 'import' ? '🌐 Vom Server importieren' : '🌐 Zielordner auf dem Server wählen',
         wide: true,
         body: h('div',
           h('div.row.gap-s', { style: { alignItems: 'center', marginBottom: '8px' } },
@@ -242,7 +268,7 @@ const Sftp = (() => {
       btns.innerHTML = '';
       btns.append(
         h(`button.btn.small${st.mode === 'local' ? '.primary' : ''}`, { onclick: () => { st.mode = 'local'; sync(); } }, '💻 Ordner auf dem PC'),
-        h(`button.btn.small${st.mode === 'sftp' ? '.primary' : ''}`, { onclick: () => { st.mode = 'sftp'; sync(); fill(); } }, '🌐 Server (SFTP)'));
+        h(`button.btn.small${st.mode === 'sftp' ? '.primary' : ''}`, { onclick: () => { st.mode = 'sftp'; sync(); fill(); } }, '🌐 Server (SFTP/FTP)'));
       localField.style.display = st.mode === 'local' ? '' : 'none';
       remoteField.style.display = st.mode === 'sftp' ? '' : 'none';
     };

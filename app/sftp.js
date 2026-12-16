@@ -6,6 +6,10 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const Client = require('ssh2-sftp-client');
+const { FtpAdapter } = require('./ftp-client');
+
+const PROTOCOLS = ['sftp', 'ftp', 'ftps'];
+const defaultPort = (proto) => (proto === 'sftp' ? 22 : 21);
 
 let ctx = null; // { getSettings, saveSettings, safeStorage, send, tempRoot, log }
 
@@ -27,21 +31,28 @@ function decrypt(b64) {
 /** Öffentliche Sicht auf die Server (ohne Geheimnisse). */
 function list() {
   return servers().map((s) => ({
-    id: s.id, name: s.name, host: s.host, port: s.port, username: s.username, auth: s.auth,
+    id: s.id, name: s.name, protocol: s.protocol || 'sftp', host: s.host, port: s.port, username: s.username, auth: s.auth,
     keyPath: s.keyPath || '', remoteDir: s.remoteDir || '', hasSecret: !!s.secret, hostKey: s.hostKey ? s.hostKey.slice(0, 16) : '',
   }));
 }
 
 function clean(s) {
-  const host = String(s.host || '').trim().replace(/^sftp:\/\//i, '').replace(/\/.*$/, '');
+  let raw = String(s.host || '').trim();
+  let protocol = PROTOCOLS.includes(s.protocol) ? s.protocol : 'sftp';
+  const pm = /^(s?ftp|ftps):\/\//i.exec(raw);
+  if (pm) { protocol = pm[1].toLowerCase(); raw = raw.slice(pm[0].length); }
+  let host = raw.replace(/\/.*$/, '');
+  let portFromHost = null;
+  const hm = /^(.+):(\d+)$/.exec(host);
+  if (hm && !host.includes('::')) { host = hm[1]; portFromHost = Number(hm[2]); }
   if (!host) throw new Error('Bitte die Server-Adresse (Host oder IP) eingeben.');
-  const port = Number(s.port) || 22;
+  const port = portFromHost || Number(s.port) || defaultPort(protocol);
   if (port < 1 || port > 65535) throw new Error('Der Port muss zwischen 1 und 65535 liegen.');
   const username = String(s.username || '').trim();
   if (!username) throw new Error('Bitte den Benutzernamen eingeben.');
-  const auth = s.auth === 'key' ? 'key' : 'password';
+  const auth = s.auth === 'key' && protocol === 'sftp' ? 'key' : 'password';
   if (auth === 'key' && !s.keyPath) throw new Error('Bitte die Schlüsseldatei (privater Schlüssel) wählen.');
-  return { name: String(s.name || '').trim() || `${username}@${host}`, host, port, username, auth, keyPath: auth === 'key' ? String(s.keyPath) : '', remoteDir: String(s.remoteDir || '').trim() };
+  return { name: String(s.name || '').trim() || `${username}@${host}`, protocol, host, port, username, auth, keyPath: auth === 'key' ? String(s.keyPath) : '', remoteDir: String(s.remoteDir || '').trim() };
 }
 
 /** Speichern/Anlegen. secret: Passwort bzw. Passphrase; undefined = unverändert lassen. */
@@ -51,7 +62,7 @@ function save(server, secret) {
   const c = clean(server);
   let s = server.id ? all.find((x) => x.id === server.id) : null;
   if (!s) { s = { id: crypto.randomUUID() }; all.push(s); }
-  const hostChanged = s.host !== c.host || s.port !== c.port;
+  const hostChanged = s.host !== c.host || s.port !== c.port || (s.protocol || 'sftp') !== c.protocol;
   Object.assign(s, c);
   if (hostChanged) delete s.hostKey;
   if (secret !== undefined && secret !== null) s.secret = encrypt(secret);
@@ -84,14 +95,19 @@ function closeConn(id) {
 function friendly(e, s) {
   const m = String((e && e.message) || e || '');
   if (/ENOTFOUND|getaddrinfo/i.test(m)) return `Server „${s.host}“ wurde nicht gefunden. Adresse prüfen.`;
-  if (/ECONNREFUSED/i.test(m)) return `Verbindung zu ${s.host}:${s.port} abgelehnt. Läuft dort ein SFTP-Server (Port richtig)?`;
+  const P = (s.protocol || 'sftp').toUpperCase();
+  if (/ECONNREFUSED/i.test(m)) return `Verbindung zu ${s.host}:${s.port} abgelehnt. Läuft dort ein ${P}-Server (Port richtig? SFTP meist 22, FTP meist 21)?`;
+  if (/^530|Login incorrect|Login authentication failed|not logged in/i.test(m)) return 'Anmeldung fehlgeschlagen – Benutzername oder Passwort prüfen.';
+  if (/^550/.test(m)) return 'Datei oder Ordner auf dem Server nicht gefunden oder keine Berechtigung.';
+  if (/SSL|TLS|certificate|AUTH TLS|534|^5[03]4/i.test(m) && P !== 'SFTP') return `Verschlüsselte Verbindung fehlgeschlagen (${m}). Probier „FTP“ statt „FTPS“ oder umgekehrt.`;
+  if (/Remote host has closed|ECONNRESET|Client is closed/i.test(m)) return 'Der Server hat die Verbindung getrennt. Bitte nochmal versuchen.';
   if (/ETIMEDOUT|Timed out|timeout/i.test(m)) return `Zeitüberschreitung bei ${s.host}:${s.port}. Server erreichbar? Firewall?`;
   if (/authentication|All configured authentication methods failed/i.test(m)) return 'Anmeldung fehlgeschlagen – Benutzername, Passwort oder Schlüssel prüfen.';
   if (/Host key|HOSTKEY/i.test(m)) return m;
   if (/No such file|ENOENT|does not exist/i.test(m)) return 'Datei oder Ordner auf dem Server nicht gefunden.';
   if (/Permission denied|EACCES/i.test(m)) return 'Keine Berechtigung auf dem Server für diesen Ordner.';
   if (/passphrase|Encrypted private key/i.test(m)) return 'Die Schlüsseldatei ist verschlüsselt – bitte die richtige Passphrase angeben.';
-  return m || 'Unbekannter SFTP-Fehler.';
+  return m || `Unbekannter ${P}-Fehler.`;
 }
 
 /** Verbindet (oder nutzt eine offene Verbindung). draft: ungespeicherter Server zum Testen. */
@@ -103,6 +119,7 @@ async function connect(id, draft) {
     try { await c.ready; touch(id); return c.client; } catch { closeConn(id); }
   }
   const secret = draft ? (draft.secret || '') : decrypt(s.secret);
+  if ((s.protocol || 'sftp') !== 'sftp') return connectFtp(id, s, secret, !!draft);
   const client = new Client(`gta-tool-${s.id || 'test'}`);
   let seenKey = null;
   const opts = {
@@ -138,6 +155,23 @@ async function connect(id, draft) {
   await ready;
   if (!draft && !s.hostKey && seenKey) { s.hostKey = seenKey; ctx.saveSettings(); }
   if (!draft) touch(id);
+  return client;
+}
+
+/** FTP/FTPS über den Adapter (gleiche Schnittstelle wie der SFTP-Client). */
+async function connectFtp(id, s, secret, isDraft) {
+  const client = new FtpAdapter();
+  let guard;
+  const timeout = new Promise((_, rej) => { guard = setTimeout(() => { client.end().catch(() => {}); rej(new Error('Timed out while waiting for handshake')); }, 45000); });
+  const ready = Promise.race([client.connect({ host: s.host, port: s.port, username: s.username, password: secret, secure: s.protocol === 'ftps' }), timeout])
+    .finally(() => clearTimeout(guard))
+    .catch((e) => { client.end().catch(() => {}); throw new Error(friendly(e, s)); });
+  if (!isDraft) {
+    conns.set(id, { client, ready, timer: null });
+    client.on('end', () => { if (conns.get(id) && conns.get(id).client === client) conns.delete(id); });
+  }
+  await ready;
+  if (!isDraft) touch(id);
   return client;
 }
 

@@ -71,7 +71,7 @@ const PropStudio = (() => {
       buttons: [
         { label: '✨ Neu in Blender', onClick: () => newInBlender() },
         { label: '🪑 Aus GTA-Objekt', onClick: () => gtaDialog() },
-        { label: '🌐 Vom Server (SFTP)', onClick: () => Sftp.importTo(PropStudio, true) },
+        { label: '🌐 Vom Server (SFTP/FTP)', onClick: () => Sftp.importTo(PropStudio, true) },
         { label: '📁 Ordner importieren', onClick: () => pickAndOpen('folder', true) },
         { label: '🗜 ZIP / RAR', onClick: () => pickAndOpen('archive', true) },
         { label: '📄 Dateien öffnen', primary: true, onClick: () => pickAndOpen('propfiles', true) },

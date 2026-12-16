@@ -136,7 +136,7 @@ const App = {
         pathField('blenderPath', 'Blender (blender.exe)', 'Blender 4.2 oder neuer mit installiertem Sollumz-Add-on. Wird automatisch gesucht.', 'exe'),
         pathField('audioEditor', 'Audioprogramm (z. B. Audacity, optional)', 'Wird beim Bearbeiten von Sounds geöffnet. Leer = Windows-Standardprogramm für WAV.', 'exe'),
         pathField('imageEditor', 'Bildprogramm (Paint.NET)', 'Wird bei „Ersetzen“ und „Bearbeiten“ geöffnet. Paint.NET wird automatisch erkannt.', 'exe'),
-        h('div.section', h('div.section-head', h('h3', 'SFTP-Server')), h('p.muted.small', 'Server für Import und Export per SFTP (z. B. dein FiveM-Server).'), h('button.btn.small', { onclick: () => Sftp.manage() }, '🌐 Server verwalten')),
+        h('div.section', h('div.section-head', h('h3', 'Server (SFTP / FTP)')), h('p.muted.small', 'Server für Import und Export per SFTP, FTP oder FTPS (z. B. dein FiveM-Server).'), h('button.btn.small', { onclick: () => Sftp.manage() }, '🌐 Server verwalten')),
         h('div.section', h('div.section-head', h('h3', 'Updates')), updBox,
           h('p.muted.small', 'Updates werden beim Start automatisch gesucht und im Hintergrund geladen.')),
       ),
