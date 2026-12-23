@@ -269,6 +269,12 @@ const PropStudio = (() => {
 
     // Aktionen
     wrap.append(h('div.actions',
+      action('🎨', 'Live-Editor', 'Bilder, Logos & Texte direkt auf das 3D-Modell ziehen', () => window.LiveEdit.open({
+        title: p.name, main: { file: p.file, ytds: p.ytds }, decals: /\.ydd$/i.test(p.file) ? null : { models: [p.file], ytd: null, vehicle: false }, prefer: 'paint', spread: true, keys: [bKey],
+        note: p.ytds.length && S.model.props.filter((x) => x.ytds.some((y) => p.ytds.includes(y))).length > 1 ? 'Mehrere Props teilen sich diese Texturdatei – was du „in die Textur“ malst, kann auch dort erscheinen. „Aufkleber“ bleiben nur auf diesem Prop.' : null,
+        onApplied: () => { S.dirty = true; S.texCache = {}; },
+        onClose: async (did) => { if (App.view !== 'prop') return; if (did) await changed(); else render(true); },
+      })),
       action('🧊', 'In Blender bearbeiten', 'Modell bearbeiten und direkt zurück übernehmen', async () => {
         const r = await call('mlo:blender', { file: p.file, ytds: p.ytds, studio: 'prop' }, { busyText: 'Blender wird vorbereitet …' });
         if (r) { S.blender[bKey] = 'open'; toast('Blender startet. Zum Übernehmen: Seitenleiste (N) → „GTA Tool“ → „Speichern & zurück“.', 'info', 9000); render(true); }

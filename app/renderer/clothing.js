@@ -145,7 +145,7 @@ const ClothingStudio = (() => {
       const groups = {};
       for (const it of list) (groups[it.coll || ''] = groups[it.coll || ''] || []).push(it);
       for (const [coll, items] of Object.entries(groups)) {
-        tree.append(h('div.tree-sub-label', coll ? `Addon „${coll}“` : 'Replace (ersetzt GTA-Kleidung)'));
+        tree.append(h('div.tree-sub-label', coll ? (items[0].replace ? `Replace (GTA-DLC „${coll}“)` : `Addon „${coll}“`) : 'Replace (ersetzt GTA-Kleidung)'));
         for (const it of items) {
           tree.append(h(`div.tree-item${isSel(it.id) ? '.active' : ''}`, { onclick: () => select({ type: 'item', id: it.id }), title: base(it.file) },
             h('span.ico', it.prop ? '🎩' : '👕'), h('span.name', itemTitle(it)), h('span.pill', `${it.textures.length}`),
@@ -197,7 +197,7 @@ const ClothingStudio = (() => {
     const wrap = h('div',
       h('div.content-head', h('div.title-block',
         h('h1', itemTitle(it)),
-        h('div.subtitle', `${genderName(it.gender)} · ${it.coll ? `Addon-Sammlung „${it.coll}“` : `Replace – ersetzt GTA ${it.label} Nr. ${it.index}`} · ${base(it.file)}`))));
+        h('div.subtitle', `${genderName(it.gender)} · ${!it.replace ? `Addon-Sammlung „${it.coll}“` : `Replace – ersetzt GTA ${it.label} Nr. ${it.index}${it.coll ? ` (DLC ${it.coll})` : ''}`} · ${base(it.file)}`))));
     if (it.encrypted) { wrap.append(h('div.notice.warn', 'Dieses Modell ist verschlüsselt (Escrow) und kann weder angezeigt noch bearbeitet werden.')); return wrap; }
     if (it.gender === '?') wrap.append(h('div.notice.warn', h('b', 'Geschlecht unbekannt. '), 'Bitte festlegen, damit das Teil auf dem richtigen Körper angezeigt und exportiert wird: ',
       h('button.btn.small', { onclick: () => setGender(it, 'm') }, '👨 Männlich'), ' ', h('button.btn.small', { onclick: () => setGender(it, 'f') }, '👩 Weiblich')));
@@ -224,9 +224,10 @@ const ClothingStudio = (() => {
 
     // Aktionen
     wrap.append(h('div.actions',
+      action('🎨', 'Live-Editor', 'Bilder, Logos & Texte direkt auf die Kleidung ziehen', () => liveItem(it), !variantFile),
       action('🧊', 'In Blender bearbeiten', 'Mit Skelett und Körper als Referenz', () => openBlender(it, variantFile), it.gender === '?' || bState === 'open'),
       action('⚧', it.gender === 'f' ? 'Für Männer umwandeln' : 'Für Frauen umwandeln', 'Passt das Teil an den anderen Körper an', () => convertGender(it), it.gender === '?'),
-      it.coll
+      !it.replace
         ? action('🔁', 'In Replace umwandeln', 'Ersetzt ein GTA-Kleidungsstück', () => toReplaceDialog(it), it.gender === '?')
         : action('🔁', 'In Addon umwandeln', 'Eigene Sammlung statt GTA-Teil ersetzen', () => toAddonDialog([it.id], it.gender), it.gender === '?'),
       action('🗑', 'Löschen', 'Modell und Texturen entfernen', async () => {
@@ -427,6 +428,31 @@ const ClothingStudio = (() => {
     return S.body;
   }
 
+  /** 3D-Beschreibung: Kleidungsstück mit Farbvariante, dazu die übrigen Körperteile. */
+  async function wornSpec(it, variant, showBody) {
+    const body = it.gender === '?' ? null : await ensureBody();
+    const bodyInfo = body && body[it.gender === 'f' ? 'mp_f_freemode_01' : 'mp_m_freemode_01'];
+    const spec = { file: it.file, ytds: variant ? [variant] : [], variant: true };
+    if (it.prop && bodyInfo) { spec.attach = bodyInfo.skeleton; spec.bone = PROP_BONES[it.comp] || 'SKEL_Head'; }
+    const parts = showBody && bodyInfo ? bodyInfo.parts.filter((p) => p.comp !== it.comp) : [];
+    return { main: spec, extras: parts.map((p) => ({ file: p.model, ytds: p.ytd ? [p.ytd] : [] })) };
+  }
+
+  /** Live-Editor: Bilder direkt auf das angezogene Kleidungsstück ziehen (Addon und Replace). */
+  async function liveItem(it) {
+    const cur = it.textures.find((t) => t.file === S.variant[it.id]) || it.textures[0];
+    if (!cur) { toast('Dieses Teil hat noch keine Textur. Bitte zuerst eine Variante hinzufügen.', 'warn'); return; }
+    const spec = await wornSpec(it, cur.file, S.showBody), others = it.textures.filter((t) => t !== cur);
+    await window.LiveEdit.open({
+      title: `${itemTitle(it)} · Variante ${cur.letter.toUpperCase()}`, ...spec, ground: 'all', view: [0.28, 0.1, 1], keys: [it.id], spread: true, prefer: 'paint',
+      variants: (t) => (t.file === cur.file ? others.map((x) => ({ file: x.file, name: null })) : []),
+      variantsLabel: `Auch auf die anderen ${others.length} Farbvarianten`,
+      note: `Du gestaltest Variante ${cur.letter.toUpperCase()}${it.replace ? ` – sie ersetzt im Spiel das Original (${it.label} Nr. ${it.index})` : ''}.`,
+      onApplied: () => { S.dirty = true; changed(); S.texCache = {}; updateStatus(); },
+      onClose: () => { if (App.view === 'clothing') { S.lastViewItem = null; render(true); } },
+    });
+  }
+
   async function attachViewer(el) {
     const it = el._item;
     const my = ++token;
@@ -437,13 +463,8 @@ const ClothingStudio = (() => {
     V.setMainOffset(0, 0, 0, 1);
     const status = el.querySelector('.viewer-status');
     try {
-      const body = it.gender === '?' ? null : await ensureBody();
-      const ped = it.gender === 'f' ? 'mp_f_freemode_01' : 'mp_m_freemode_01';
-      const bodyInfo = body && body[ped];
-      const spec = { file: it.file, ytds: el._variant ? [el._variant] : [], variant: true };
-      if (it.prop && bodyInfo) { spec.attach = bodyInfo.skeleton; spec.bone = PROP_BONES[it.comp] || 'SKEL_Head'; }
-      const parts = S.showBody && bodyInfo ? bodyInfo.parts.filter((p) => p.comp !== it.comp) : [];
-      const [m, ...ex] = await Promise.all([glb(spec), ...parts.map((p) => glb({ file: p.model, ytds: p.ytd ? [p.ytd] : [] }))]);
+      const worn = await wornSpec(it, el._variant, S.showBody), parts = worn.extras;
+      const [m, ...ex] = await Promise.all([glb(worn.main), ...parts.map(glb)]);
       if (my !== token) return;
       const sameItem = S.lastViewItem === it.id;
       await V.load(m.glb, { keepCamera: true });
@@ -564,8 +585,34 @@ const ClothingStudio = (() => {
     const collSel = h('select', { onchange: (e) => { st2.coll = e.target.value; loadList(); } });
     const list = h('div.gta-list');
     const viewerBox = h('div.viewer.small', h('div.viewer-status', 'Teil links auswählen'));
-    const nameIn = h('input', { type: 'text', placeholder: 'Name der Sammlung, z. B. meine_jacken' });
+    // Vorschlag: vorhandene Addon-Sammlung weiterverwenden, sonst ein fertiger Name
+    const ownColl = S.model && S.model.items.find((x) => !x.replace && x.coll);
+    const nameIn = h('input', { type: 'text', value: ownColl ? ownColl.coll.replace(/^mp_[mf]_/, '') : 'meine_kleidung', placeholder: 'Name der Sammlung, z. B. meine_jacken' });
     const keep = h('input', { type: 'checkbox', checked: true });
+    // Addon = eigenes neues Teil · Replace = das Original im Spiel bekommt das neue Aussehen
+    const asAddon = h('input', { type: 'radio', name: 'gtaart', checked: true, onchange: () => drawArt() });
+    const asReplace = h('input', { type: 'radio', name: 'gtaart', onchange: () => drawArt() });
+    const addonBox = h('div',
+      h('div.field', h('label', 'In Sammlung übernehmen'), nameIn),
+      h('label.check', keep, ' Original-Texturen mitnehmen (sonst nur das Modell – dann eigene Textur importieren)'));
+    const drawArt = () => { addonBox.style.display = asAddon.checked ? '' : 'none'; };
+    /** Übernehmen, auf Wunsch gleich den Live-Editor öffnen. true = Dialog offen lassen. */
+    const take = async (live, close) => {
+      const replace = asReplace.checked;
+      if (!st2.sel) { toast('Bitte zuerst ein Teil auswählen.', 'warn'); return true; }
+      if (!replace && !nameIn.value.trim()) { toast('Bitte einen Namen für die Sammlung eingeben.', 'warn'); return true; }
+      const r = await call('clothing:addFromGta', { catalogId: st2.sel.id, collection: nameIn.value.trim(), keepTextures: replace || live || keep.checked, replace }, { busyText: 'Wird übernommen …' });
+      if (!r) return true;
+      S.model = r.model; S.dirty = true; changed();
+      S.sel = { type: 'item', id: r.id };
+      taken = true;
+      close();
+      renderAll();
+      if (live) await liveItem(S.model.items.find((x) => x.id === r.id));
+      else toast(replace ? `✓ Übernommen (${r.textures} Texturen). Deine Änderungen ersetzen im Spiel das Original.` : `✓ Übernommen (${r.textures} Texturen). Jetzt eigene Texturen hinzufügen oder ändern.`, 'ok', 8000);
+      return false;
+    };
+    let taken = false;
 
     async function loadList() {
       const r = await call('clothing:browse', { ped: st2.ped, comp: st2.comp, coll: st2.coll || '' });
@@ -618,29 +665,18 @@ const ClothingStudio = (() => {
       title: 'Aus GTA-Kleidung übernehmen',
       wide: true,
       body: h('div',
-        h('p.muted', 'Wähle ein Original-Kleidungsstück. Es wird als Addon in deine Sammlung kopiert – danach kannst du eigene Texturen hinzufügen oder die vorhandenen ändern. Das Original im Spiel bleibt unverändert.'),
+        h('p.muted', 'Wähle ein Original-Kleidungsstück und gestalte es selbst – als eigenes neues Teil oder als Ersatz für das Original.'),
         h('div.row.gap.wrap', pedSel, compSel, collSel, search),
         h('div.gta-browser', list, viewerBox),
-        h('div.field', h('label', 'In Sammlung übernehmen'), nameIn),
-        h('label.check', keep, ' Original-Texturen mitnehmen (sonst nur das Modell – dann eigene Textur importieren)')),
+        h('label.check', asAddon, h('span', '➕ Als Addon ', h('span.muted.small', '– kommt als neues Teil dazu, das Original bleibt'))),
+        h('label.check', asReplace, h('span', '♻ Original ersetzen (Replace) ', h('span.muted.small', '– das Standard-Teil im Spiel sieht dann so aus wie deins'))),
+        addonBox),
       buttons: [
         { label: 'Schließen' },
-        {
-          label: 'Übernehmen', primary: true,
-          onClick: async () => {
-            if (!st2.sel) { toast('Bitte zuerst ein Teil auswählen.', 'warn'); return true; }
-            if (!nameIn.value.trim()) { toast('Bitte einen Namen für die Sammlung eingeben.', 'warn'); return true; }
-            const r = await call('clothing:addFromGta', { catalogId: st2.sel.id, collection: nameIn.value.trim(), keepTextures: keep.checked }, { busyText: 'Wird übernommen …' });
-            if (!r) return true;
-            S.model = r.model; S.dirty = true; changed();
-            S.sel = { type: 'item', id: r.id };
-            renderAll();
-            toast(`✓ Übernommen (${r.textures} Texturen). Jetzt eigene Texturen hinzufügen oder ändern.`, 'ok', 8000);
-            return false;
-          },
-        },
+        { label: 'Übernehmen', onClick: (close) => take(false, close) },
+        { label: '🎨 Übernehmen & im Live-Editor gestalten', primary: true, onClick: (close) => take(true, close) },
       ],
-      onClose: () => { if (S.model && App.view === 'clothing') render(true); },
+      onClose: () => { if (!taken && S.model && App.view === 'clothing') render(true); },
     });
     if (!S.model) { await call('clothing:new'); }
     loadList();

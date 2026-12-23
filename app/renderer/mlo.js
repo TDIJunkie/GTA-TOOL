@@ -490,6 +490,8 @@ const MloStudio = (() => {
           },
         }, '🗑 Löschen'),
         h('button.btn', { onclick: () => addDialog({ swap: e, same }) }, '🔁 Modell ersetzen …'),
+        arch && arch.model && !arch.encrypted ? h('button.btn', { onclick: () => liveModel(arch.model, arch.ytds, true), title: 'Bilder, Logos & Texte direkt auf dieses Objekt ziehen' }, '🎨 Live-Editor') : null,
+        e.source === 'gta' ? h('button.btn', { onclick: () => ownCopyDialog(e, same), title: 'Eigene Kopie anlegen und mit Bildern gestalten' }, '🎨 Live-Editor (eigene Kopie)') : null,
         arch && arch.model ? h('button.btn', { onclick: () => select({ type: 'model', file: arch.model }) }, '🧱 Modell / Texturen bearbeiten') : null)));
   }
 
@@ -742,6 +744,41 @@ const MloStudio = (() => {
     return true;
   }
 
+  /** Live-Editor für ein Modell des Interiors. inScene: danach die ganze Szene neu laden. */
+  function liveModel(file, ytds, inScene) {
+    const users = S.scene ? S.scene.archetypes.filter((a) => a.ytds.some((y) => ytds.includes(y))).length : 0;
+    return window.LiveEdit.open({
+      title: base(file), main: { file, ytds }, decals: /\.ydd$/i.test(file) ? null : { models: [file], ytd: null, vehicle: false }, prefer: 'sticker', keys: [file],
+      note: `Bilder werden hier zuerst als „Aufkleber“ gesetzt, weil sich Wand- und Bodentexturen wiederholen.${users > 1 ? ' Mit „In die Textur“ ändern sich auch andere Teile mit derselben Textur.' : ''}`,
+      onApplied: (files) => { for (const f of files) if (f) changedFile(f); },
+      onClose: async (did) => { if (App.view !== 'mlo') return; if (inScene) { if (did) await afterStructureChange(); else { await loadScene(true); renderEntity(); } } else render(true); },
+    });
+  }
+
+  /** Original-GTA-Objekt: eigene Kopie ins Paket legen, damit sie gestaltet werden kann. */
+  function ownCopyDialog(e, same) {
+    const nameIn = h('input', { type: 'text', value: `${e.name.replace(/^0x.*/, 'objekt').slice(0, 40)}_eigen` });
+    const all = h('input', { type: 'checkbox' });
+    UI.modal({
+      title: 'Eigene Kopie gestalten',
+      body: h('div',
+        h('p.muted', `„${e.name}“ gehört zu GTA und kann nicht direkt geändert werden. Das Tool legt eine Kopie mit eigenem Namen in dein Paket – die kannst du frei gestalten. Das Original im Spiel bleibt, wie es ist.`),
+        h('div.field', h('label', 'Name der Kopie'), nameIn),
+        same > 1 ? h('label.check', all, ` Für alle ${same} gleichen Objekte in diesem Interior (sonst nur für das ausgewählte)`) : null),
+      buttons: [{ label: 'Abbrechen' }, {
+        label: 'Kopie anlegen & gestalten', primary: true,
+        onClick: async (close) => {
+          const r = await call('mlo:ownCopy', { key: S.mloKey, id: e.id, all: all.checked, from: e.name, name: nameIn.value.trim() }, { busyText: 'Kopie wird angelegt …' });
+          if (!r) return true;
+          close();
+          S.dirty = true; await afterStructureChange();
+          liveModel(r.file, r.ytds, true);
+          return false;
+        },
+      }],
+    });
+  }
+
   async function viewModel(file) {
     const info = S.model.models.find((x) => x.file === file) || { file, name: base(file) };
     const ytds = S.scene ? (S.scene.archetypes.find((a) => a.model === file) || { ytds: [] }).ytds : [];
@@ -752,6 +789,7 @@ const MloStudio = (() => {
     const viewer = h('div.viewer', h('div.viewer-status', '3D wird erstellt …'), h('div.viewer-bar', h('span.viewer-hint', 'Drehen: linke Maustaste · Zoomen: Mausrad')));
     wrap.append(viewer);
     wrap.append(h('div.actions',
+      action('🎨', 'Live-Editor', 'Bilder, Logos & Texte direkt auf das 3D-Modell ziehen', () => liveModel(file, ytds, false)),
       action('🧊', 'In Blender bearbeiten', 'Bearbeiten und direkt zurück übernehmen', async () => {
         if (await openInBlender(file, ytds, 'model')) { toast('Blender startet. Zum Übernehmen: Seitenleiste (N) → „GTA Tool“ → „Speichern & zurück“.', 'info', 9000); render(true); }
       }, bState === 'open'),

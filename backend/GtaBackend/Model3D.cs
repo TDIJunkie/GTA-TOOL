@@ -25,7 +25,7 @@ public static class Model3D
     static readonly uint DiffuseSampler = H("DiffuseSampler");
     static readonly uint BumpSamplerH = H("BumpSampler"), SpecSamplerH = H("SpecSampler");
     static readonly uint PlateBgSampler = H("platebgsampler");
-    static readonly HashSet<uint> PaintShaders = new(new[] {
+    internal static readonly HashSet<uint> PaintShaders = new(new[] {
         "vehicle_paint1", "vehicle_paint1_enveff", "vehicle_paint2", "vehicle_paint2_enveff", "vehicle_paint3", "vehicle_paint3_enveff",
         "vehicle_paint3_lvr", "vehicle_paint4", "vehicle_paint4_emissive", "vehicle_paint4_enveff", "vehicle_paint5_enveff",
         "vehicle_paint6", "vehicle_paint6_enveff", "vehicle_paint7", "vehicle_paint7_enveff", "vehicle_paint8", "vehicle_paint9" }.Select(H));
@@ -44,6 +44,7 @@ public static class Model3D
         public int Material;
         public List<ushort> Joints;     // nur Rig (Skin): 4 Bone-Indizes je Vertex
         public List<float> Weights;     // nur Rig: 4 Gewichte je Vertex
+        public bool Child;              // gehört zu einem Kind-Modell (Rad …), nicht zum Hauptmodell
     }
 
     class Mat
@@ -57,6 +58,14 @@ public static class Model3D
         public string Alpha = "OPAQUE";
         public float Metallic = 0f, Roughness = 0.6f;
         public bool DoubleSided;
+        // Live-Editor: welche Textur (Name + Quelldatei) liegt auf dieser Fläche?
+        public string SrcTex;      // Texturname
+        public int SrcFile = -1;   // Index in Builder.Sources (-1 = nicht vorhanden)
+        public int SrcW, SrcH;
+        public string Kind, Shader;
+        public string Palette;     // Waffen: Tönungs-Palette
+        public int PaletteFile = -1;
+        public bool Decal;         // Aufkleber-/Schmutz-Material (liegt über einer anderen Fläche)
     }
 
     class Builder
@@ -75,6 +84,25 @@ public static class Model3D
         public string LiveryShown;
         public Bone[] RigBones;         // Rig: Skelett (GTA-Raum), Wurzel wird nach Y-oben gedreht
         public Matrix[] RigAbs;         // Rig: absolute Grundpose je Bone
+        public List<string> Sources = new();                                              // Dateien, aus denen Texturen kommen
+        public Dictionary<string, int> TexSource = new(StringComparer.OrdinalIgnoreCase); // Texturname → Index in Sources
+        public bool ChildPart;          // gerade werden Kind-Modelle (Räder …) angehängt
+
+        /// <summary>Texturen einer Datei bekannt machen (die erste Datei mit einem Namen gewinnt).</summary>
+        public void AddTextures(TextureDictionary td, string file, Action<Texture> each = null)
+        {
+            foreach (var t in td?.Textures?.data_items ?? Array.Empty<Texture>())
+            {
+                if (t == null || string.IsNullOrEmpty(t.Name)) continue;
+                if (TexByName.TryAdd(t.Name, t))
+                {
+                    int i = Sources.IndexOf(file);
+                    if (i < 0) { i = Sources.Count; Sources.Add(file); }
+                    TexSource[t.Name] = i;
+                }
+                each?.Invoke(t);
+            }
+        }
     }
 
     // ------------------------------------------------------------------ Rig (bewegliches Modell für Animationen)
@@ -234,21 +262,16 @@ public static class Model3D
         if (data.Length < 4 || data[0] != 'R' || data[1] != 'S' || data[2] != 'C' || data[3] != '7')
             throw new UserError("Verschlüsselte Modelle (Escrow) können nicht angezeigt werden.");
         if (file.EndsWith(".ydd", StringComparison.OrdinalIgnoreCase))
-            return ExportYdd(data, ytds, outFile, attachYft, attachBone, variantTexture);
+            return ExportYdd(file, data, ytds, outFile, attachYft, attachBone, variantTexture);
         if (file.EndsWith(".ydr", StringComparison.OrdinalIgnoreCase))
-            return ExportYdr(data, ytds, outFile);
+            return ExportYdr(file, data, ytds, outFile);
         var yft = new YftFile();
         yft.Load(data);
         var frag = yft.Fragment ?? throw new UserError("Die YFT konnte nicht gelesen werden.");
 
         var b = new Builder { Livery = livery };
         // Texturen: eingebettet zuerst, dann die YTDs
-        void AddDict(TextureDictionary td)
-        {
-            foreach (var t in td?.Textures?.data_items ?? Array.Empty<Texture>())
-                if (t != null && !string.IsNullOrEmpty(t.Name)) b.TexByName.TryAdd(t.Name, t);
-        }
-        AddDict(frag.Drawable?.ShaderGroup?.TextureDictionary);
+        b.AddTextures(frag.Drawable?.ShaderGroup?.TextureDictionary, file);
         foreach (var y in ytds)
         {
             if (!File.Exists(y)) continue;
@@ -258,7 +281,7 @@ public static class Model3D
                 if (yd.Length < 4 || yd[0] != 'R') continue;
                 var ytd = new YtdFile();
                 ytd.Load(yd);
-                AddDict(ytd.TextureDict);
+                b.AddTextures(ytd.TextureDict, y);
             }
             catch (Exception ex) { Program.Log($"3D: {y}: {ex.Message}"); }
         }
@@ -294,6 +317,7 @@ public static class Model3D
         var pl1 = frag.PhysicsLODGroup?.PhysicsLOD1;
         var children = pl1?.Children?.data_items;
         var mats = pl1?.FragTransforms?.Matrices;
+        b.ChildPart = true;
         if (children != null)
         {
             FragDrawable wf = null, wr = null;
@@ -347,6 +371,7 @@ public static class Model3D
             textures = b.Images.Count,
             missingTextures = b.Missing,
             livery = b.LiveryShown,
+            sources = b.Sources,
             size = new[] { b.Max.X - b.Min.X, b.Max.Y - b.Min.Y, b.Max.Z - b.Min.Z },
         };
     }
@@ -373,22 +398,15 @@ public static class Model3D
     }
 
     /// <summary>Kleidung / Körperteil (.ydd). Skin-Modelle liegen bereits in der Grundhaltung.</summary>
-    static object ExportYdd(byte[] data, List<string> ytds, string outFile, string attachYft, string attachBone, bool variantTexture)
+    static object ExportYdd(string file, byte[] data, List<string> ytds, string outFile, string attachYft, string attachBone, bool variantTexture)
     {
         var ydd = new YddFile();
         ydd.Load(data);
         var b = new Builder();
-        void AddDict(TextureDictionary td, bool first)
+        void AddDict(TextureDictionary td, string src, bool first) => b.AddTextures(td, src, t =>
         {
-            foreach (var t in td?.Textures?.data_items ?? Array.Empty<Texture>())
-            {
-                if (t == null || string.IsNullOrEmpty(t.Name)) continue;
-                b.TexByName.TryAdd(t.Name, t);
-                var n = t.Name.ToLowerInvariant();
-                if (first && variantTexture && b.FallbackDiffuse == null && !n.EndsWith("_n") && !n.EndsWith("_s") && !n.Contains("_normal") && !n.Contains("_spec"))
-                    b.FallbackDiffuse = t;
-            }
-        }
+            if (first && variantTexture && b.FallbackDiffuse == null && LiveEdit.IsColorName(t.Name)) b.FallbackDiffuse = t;
+        });
         bool firstYtd = true;
         foreach (var y in ytds)
         {
@@ -399,12 +417,12 @@ public static class Model3D
                 if (yd.Length < 4 || yd[0] != 'R') continue;
                 var ytd = new YtdFile();
                 ytd.Load(yd);
-                AddDict(ytd.TextureDict, firstYtd);
+                AddDict(ytd.TextureDict, y, firstYtd);
                 firstYtd = false;
             }
             catch (Exception ex) { Program.Log($"3D: {y}: {ex.Message}"); }
         }
-        foreach (var d in ydd.Drawables ?? Array.Empty<Drawable>()) AddDict(d?.ShaderGroup?.TextureDictionary, false);
+        foreach (var d in ydd.Drawables ?? Array.Empty<Drawable>()) AddDict(d?.ShaderGroup?.TextureDictionary, file, false);
 
         // Requisiten (Hut, Brille …) hängen an einem Bone des Ped-Skeletts
         Matrix? attach = attachYft != null ? AttachMatrix(attachYft, attachBone) : null;
@@ -424,23 +442,19 @@ public static class Model3D
             materials = b.Mats.Count,
             textures = b.Images.Count,
             missingTextures = b.Missing,
+            sources = b.Sources,
             size = new[] { b.Max.X - b.Min.X, b.Max.Y - b.Min.Y, b.Max.Z - b.Min.Z },
         };
     }
 
     /// <summary>Statisches Modell (.ydr), z. B. MLO-Objekte.</summary>
-    static object ExportYdr(byte[] data, List<string> ytds, string outFile)
+    static object ExportYdr(string file, byte[] data, List<string> ytds, string outFile)
     {
         var ydr = new YdrFile();
         ydr.Load(data);
         var d = ydr.Drawable ?? throw new UserError("Die YDR konnte nicht gelesen werden.");
         var b = new Builder();
-        void AddDict(TextureDictionary td)
-        {
-            foreach (var t in td?.Textures?.data_items ?? Array.Empty<Texture>())
-                if (t != null && !string.IsNullOrEmpty(t.Name)) b.TexByName.TryAdd(t.Name, t);
-        }
-        AddDict(d.ShaderGroup?.TextureDictionary);
+        b.AddTextures(d.ShaderGroup?.TextureDictionary, file);
         foreach (var y in ytds)
         {
             if (!File.Exists(y)) continue;
@@ -450,7 +464,7 @@ public static class Model3D
                 if (yd.Length < 4 || yd[0] != 'R') continue;
                 var ytd = new YtdFile();
                 ytd.Load(yd);
-                AddDict(ytd.TextureDict);
+                b.AddTextures(ytd.TextureDict, y);
             }
             catch (Exception ex) { Program.Log($"3D: {y}: {ex.Message}"); }
         }
@@ -458,7 +472,7 @@ public static class Model3D
         if (b.Prims.Count == 0) throw new UserError("Das Modell enthält keine darstellbare Geometrie.");
         Directory.CreateDirectory(Path.GetDirectoryName(outFile)!);
         File.WriteAllBytes(outFile, WriteGlb(b));
-        return new { file = outFile, triangles = b.Triangles, materials = b.Mats.Count, textures = b.Images.Count, missingTextures = b.Missing,
+        return new { file = outFile, triangles = b.Triangles, materials = b.Mats.Count, textures = b.Images.Count, missingTextures = b.Missing, sources = b.Sources,
             size = new[] { b.Max.X - b.Min.X, b.Max.Y - b.Min.Y, b.Max.Z - b.Min.Z } };
     }
 
@@ -552,7 +566,7 @@ public static class Model3D
 
         var shader = g.Shader;
         if (shader == null && d.ShaderGroup?.Shaders?.data_items is { } sh && g.ShaderID < sh.Length) shader = sh[g.ShaderID];
-        var p = new Prim { Material = MaterialFor(b, shader) };
+        var p = new Prim { Material = MaterialFor(b, shader), Child = b.ChildPart };
         int n = vd.VertexCount;
         for (int v = 0; v < n; v++)
         {
@@ -679,10 +693,18 @@ public static class Model3D
                 if ((uint)hs[i] == Livery.LiverySampler && ps[i].Data is TextureBase lt && !string.IsNullOrEmpty(lt.Name)) { liveryTex = lt.Name; break; }
             if (liveryTex != null && !string.IsNullOrEmpty(b.Livery)) liveryTex = b.Livery;
         }
-        string key = kind + "|" + (texName ?? "") + "|" + (liveryTex ?? "");
+        var shaderName = ShaderUpgrade.NameOf(sname);
+        bool overlay = (shader?.RenderBucket ?? 0) == 2 || LiveEdit.IsOverlayShader(shaderName);
+        string key = kind + "|" + (texName ?? "") + "|" + (liveryTex ?? "") + (overlay ? "|decal" : "");
         if (b.MatIndex.TryGetValue(key, out var mi)) return mi;
 
-        var mat = new Mat { Name = kind == "paint" ? "paint" : (texName ?? kind) };
+        var mat = new Mat { Name = kind == "paint" ? "paint" : (texName ?? kind), Kind = kind, Shader = shaderName, Decal = overlay };
+        void Source(string tn, string palette = null)
+        {
+            if (tn == null || !b.TexSource.TryGetValue(tn, out var fi) || !b.TexByName.TryGetValue(tn, out var tx)) return;
+            mat.SrcTex = tx.Name; mat.SrcFile = fi; mat.SrcW = tx.Width; mat.SrcH = tx.Height;
+            if (palette != null && b.TexSource.TryGetValue(palette, out var pi)) { mat.Palette = palette; mat.PaletteFile = pi; }
+        }
         switch (kind)
         {
             case "paint":
@@ -692,7 +714,7 @@ public static class Model3D
                 if (liveryTex != null)
                 {
                     int li = ImageFor(b, liveryTex);
-                    if (li >= 0) { mat.Texture = li; mat.TexCoord = 1; b.LiveryShown = liveryTex; }
+                    if (li >= 0) { mat.Texture = li; mat.TexCoord = 1; b.LiveryShown = liveryTex; Source(liveryTex); }
                 }
                 break;
             case "glass":
@@ -716,6 +738,7 @@ public static class Model3D
             {
                 mat.Texture = img;
                 mat.Color = new[] { 1f, 1f, 1f, 1f };
+                Source(texName, tintPal);
                 if (kind == "alpha") { mat.Alpha = "MASK"; mat.DoubleSided = true; }
             }
             else
@@ -892,6 +915,13 @@ public static class Model3D
             var md = new Dictionary<string, object> { ["name"] = m.Name, ["pbrMetallicRoughness"] = pbr, ["alphaMode"] = m.Alpha, ["doubleSided"] = m.DoubleSided };
             if (m.Normal >= 0) md["normalTexture"] = new Dictionary<string, object> { ["index"] = m.Normal };
             if (m.Alpha == "MASK") md["alphaCutoff"] = 0.3f;
+            var gta = new Dictionary<string, object> { ["kind"] = m.Kind, ["shader"] = m.Shader, ["decal"] = m.Decal };
+            if (m.SrcFile >= 0)
+            {
+                gta["tex"] = m.SrcTex; gta["src"] = m.SrcFile; gta["w"] = m.SrcW; gta["h"] = m.SrcH; gta["uv"] = m.TexCoord;
+                if (m.PaletteFile >= 0) { gta["pal"] = m.Palette; gta["palSrc"] = m.PaletteFile; }
+            }
+            md["extras"] = new Dictionary<string, object> { ["gta"] = gta };
             return (object)md;
         }).ToList();
 
@@ -919,6 +949,7 @@ public static class Model3D
             });
             var node = new Dictionary<string, object> { ["mesh"] = meshes.Count - 1 };
             if (b.RigBones != null) node["skin"] = 0;
+            if (p.Child) node["extras"] = new Dictionary<string, object> { ["child"] = true };
             nodes.Add(node);
         }
         var sceneNodes = Enumerable.Range(0, nodes.Count).ToList();

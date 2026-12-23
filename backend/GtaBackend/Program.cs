@@ -79,6 +79,12 @@ public static class Program
             Models = p.StrList("models"), MapsInModel = p.Str("mapsInModel") == "true", Scope = p.StrList("scope"),
         }),
         "textures.transform" => Textures.Transform(p.Str("file"), p.StrList("names"), p.Float("ox"), p.Float("oy"), p.Float("rep", 1f), p.Str("backupDir")),
+        "live.pixels" => LiveEdit.Pixels(p.Str("file"), p.Str("name"), p.Str("outFile"), p.Str("palFile"), p.Str("palName"), p.Str("tintFile")),
+        "live.png" => LiveEdit.ToPng(p.Str("image"), p.Str("outDir")),
+        "live.apply" => LiveEdit.Apply(Parse<List<LiveEdit.TexEdit>>(p, "textures"), Parse<List<LiveEdit.Sticker>>(p, "stickers"),
+            p.StrList("models"), p.Str("ytd"), p.Str("vehicle") == "true", p.Str("backupDir")),
+        "live.stickers" => LiveEdit.List(p.Str("file"), p.StrList("ytds")),
+        "live.removeStickers" => LiveEdit.Remove(p.StrList("models"), p.StrList("names"), p.StrList("ytds"), p.Str("backupDir")),
         "blender.prepare" => BlenderBridge.Prepare(p.Str("sessionDir"), p.Str("model"), p.StrList("ytds")),
         "blender.apply" => BlenderBridge.Apply(p.Str("sessionDir"), p.Str("exportDir"), p.Str("model"), p.Str("backupDir")),
         "debug.yft" => DebugInfo.Yft(p.Str("file")),
@@ -139,7 +145,7 @@ public static class Program
         "freemode.catalogBuild" => Freemode.BuildCatalog(p.Str("gtaPath"), p.Str("cacheFile")),
         "freemode.browse" => Freemode.Browse(p.Str("cacheFile"), p.Str("ped"), p.Str("comp"), p.Str("coll")),
         "freemode.preview" => Freemode.PreviewItem(p.Str("gtaPath"), p.Str("cacheFile"), p.Str("id"), p.Str("outDir")),
-        "clothing.analyze" => Clothing.Analyze(p.Str("sessionDir")),
+        "clothing.analyze" => ClothingAnalyze(p.Str("sessionDir"), p.Str("cacheFile")),
         "clothing.toAddon" => Clothing.ToAddon(p.Str("sessionDir"), p.StrList("ids"), p.Str("collection"), p.Str("backupDir")),
         "clothing.toReplace" => Clothing.ToReplace(p.Str("sessionDir"), p.Str("id"), p.Int("index", 0), p.Str("backupDir")),
         "clothing.setGender" => Clothing.SetGender(p.Str("sessionDir"), p.Str("id"), p.Str("gender"), p.Str("backupDir")),
@@ -148,7 +154,7 @@ public static class Program
         "clothing.removeVariant" => Clothing.RemoveVariant(p.Str("sessionDir"), p.Str("id"), p.Str("file"), p.Str("backupDir")),
         "clothing.transform" => Clothing.Transform(p.Str("sessionDir"), p.Str("id"), p.Float("dx"), p.Float("dy"), p.Float("dz"), p.Float("scale", 1f), p.Str("backupDir")),
         "clothing.uv" => Clothing.UvTemplate(p.Str("ydd"), p.Int("size", 2048), p.Str("outFile"), p.Str("bgYtd")),
-        "clothing.addFromGta" => Clothing.AddFromGta(p.Str("sessionDir"), p.Str("gtaPath"), p.Str("cacheFile"), p.Str("catalogId"), p.Str("collection"), p.Str("keepTextures") != "false"),
+        "clothing.addFromGta" => Clothing.AddFromGta(p.Str("sessionDir"), p.Str("gtaPath"), p.Str("cacheFile"), p.Str("catalogId"), p.Str("collection"), p.Str("keepTextures") != "false", p.Str("replace") == "true"),
         "clothing.prepareWork" => Clothing.PrepareWork(p.Str("sessionDir"), p.Str("id"), p.Str("workDir"), p.Str("ytd")),
         "clothing.applyWork" => Clothing.ApplyWork(p.Str("sessionDir"), p.Str("id"), p.Str("exportDir"), p.Str("backupDir")),
         "clothing.genderApply" => Clothing.GenderApply(p.Str("sessionDir"), p.Str("id"), p.Str("file")),
@@ -168,6 +174,7 @@ public static class Program
         "mlo.addEntity" => Mlo.AddEntity(p.Str("sessionDir"), p.Str("key"), p.Str("name"), p.Floats("pos"), p.Floats("rot"), p.Int("room", -1), p.Str("copyFrom"), p.Str("backupDir")),
         "mlo.setPlacement" => Mlo.SetPlacement(p.Str("sessionDir"), p.Str("ymap"), p.Int("index", 0), p.Floats("pos"), p.Floats("rot"), p.Str("backupDir")),
         "mlo.importModel" => Mlo.ImportModel(p.Str("sessionDir"), p.Str("key"), p.Str("ydr"), p.Str("ytd"), p.Str("backupDir")),
+        "mlo.ownCopy" => Mlo.OwnCopy(p.Str("sessionDir"), p.Str("key"), p.Str("id"), p.Str("all") == "true", p.Str("from"), p.Str("name"), p.Str("gtaPath"), p.Str("propsCache"), p.Str("propsDir"), p.Str("backupDir")),
         "mlo.export" => ExportMerge.Run(p.Str("sessionDir"), p.Str("outDir"), p.Str("resourceName"), (o, n) => Mlo.Export(p.Str("sessionDir"), o, n)),
         "blender.prepareFile" => BlenderBridge.PrepareFile(p.Str("sessionDir"), p.Str("file"), p.Str("workDir"), p.StrList("ytds")),
         "blender.applyFile" => BlenderBridge.ApplyFile(p.Str("sessionDir"), p.Str("file"), p.Str("exportDir"), p.Str("backupDir")),
@@ -239,7 +246,15 @@ public static class Program
         return new { model, ytds };
     }
 
+    static object ClothingAnalyze(string sessionDir, string cacheFile)
+    {
+        if (!string.IsNullOrEmpty(cacheFile)) Freemode.CatalogFile = cacheFile;
+        return Clothing.Analyze(sessionDir);
+    }
+
     // ---- kleine Helfer für Parameter ----
+    static T Parse<T>(JsonObject o, string key) where T : new() => o[key] == null ? new T()
+        : System.Text.Json.JsonSerializer.Deserialize<T>(o[key]!.ToJsonString(), new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new T();
     public static string Str(this JsonObject o, string key)
     {
         var n = o[key];

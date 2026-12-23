@@ -146,7 +146,7 @@ public static class PropPack
         return new { size = new[] { size.X, size.Y, size.Z }, collision = hasBound, embeddedTextures = embTex };
     }
 
-    static (Vector3 min, Vector3 max, bool bound, int tex) ModelInfo(string file)
+    internal static (Vector3 min, Vector3 max, bool bound, int tex) ModelInfo(string file)
     {
         var data = File.ReadAllBytes(file);
         switch (Path.GetExtension(file).ToLowerInvariant())
@@ -354,10 +354,7 @@ public static class PropPack
         if (Props.Load(propsCache) == null) throw new UserError("Der Katalog der GTA-Objekte wurde noch nicht eingelesen.");
         var (model, ytds) = Props.Extract(gtaPath, propsCache, gtaName, Path.Combine(propsDir, Session.SafeName(gtaName)));
         if (model == null) throw new UserError($"Das GTA-Objekt „{gtaName}“ konnte nicht gelesen werden.");
-        var ext = Path.GetExtension(model).ToLowerInvariant();
-        if (ext == ".ydd") throw new UserError("Dieses GTA-Objekt liegt in einem Modell-Paket (.ydd) und kann nicht einzeln übernommen werden.");
-        var target = Path.Combine(s, newName + ext);
-        File.Copy(model, target);
+        var target = Props.SingleModel(model, gtaName, newName, s);
         string txd = null;
         if (ytds.Count > 0)
         {

@@ -1,22 +1,22 @@
 ## Neu in dieser Version / What's new
 
 **🇩🇪**
-- **Weapon Studio: Zusatz-Skins für Original-Waffen** – die normale Waffe bleibt, dein Skin kommt als Auswahl dazu. Im Spiel mit `/skin <name>` anlegen, mit `/skin aus` zurück zum Original. *Neu – Rückmeldungen willkommen. Nach dem Einbauen den Server ganz neu starten.*
-- **Farbe & Material-Maps** in allen Studios: Farbtextur, Normal, Occlusion, Specular, Roughness, Metallic, Displacement und Opacity. Alle Bilder auf einmal wählen – das Tool ordnet sie nach Dateinamen zu und passt die Materialien selbst an.
-- **Kachelbare Materialien** (Gold, Holz, Carbon …): Kanten und Gravuren der vorhandenen Textur bleiben sichtbar.
-- **Blender ist jetzt optional**: Blaulicht, Extras, Teile einbauen und Kleidung männlich ⇄ weiblich laufen direkt im Tool.
-- **Server-Verbindung** jetzt auch per FTP und FTPS (zusätzlich zu SFTP).
-- **Texturen löschen** in allen Studios, auch im Modell eingebettete.
-- **Behoben**: manche Texturen ließen sich nicht anzeigen oder exportieren · leere 3D-Ansicht bei Interiors mit weit entfernten Objekten · falsche Farben in der Waffen-Vorschau · fehlende GTA-Schlüssel nach einem Fehler im Hintergrund.
+- **Neu: 🎨 Live-Editor** für Fahrzeuge, Kleidung, Interiors, Props und Waffen – Bilder, Logos und Texturen direkt aus dem Ordner auf das 3D-Modell ziehen und dort mit der Maus verschieben, vergrößern und drehen. Dazu Texte, Umfärben, Hintergrund entfernen, Farbe, Deckkraft und mehrere Ebenen.
+- **✨ Formen & Muster**: 64 fertige Vorlagen mit freien Farben – Streifen, Rennstreifen, Wellen, Flammen, Sterne, Tarnmuster, Karo, Carbon … „Ganze Länge“ zieht einen Streifen über das komplette Teil.
+- **In die Textur oder als Aufkleber**: Bei Fahrzeugen, Props und Interiors kann ein Bild auch als eigener, scharfer Aufkleber aufs Modell. Aufkleber lassen sich einzeln wieder entfernen.
+- **Zurücknehmen**: Das letzte Übernehmen lässt sich mit einem Klick rückgängig machen.
+- **Original-GTA-Kleidung gestalten** – als neues Teil (Addon) oder als Ersatz für das Original (Replace), auf Wunsch für alle Farbvarianten gleichzeitig.
+- **Interiors**: Original-GTA-Objekte als eigene Kopie ins Paket holen und gestalten.
+- *Der Live-Editor ist neu – Rückmeldungen willkommen, vor allem zu Aufklebern im Spiel.*
 
 **🇬🇧**
-- **Weapon Studio: additional skins for original weapons** – the normal weapon stays, your skin is added as an option. In game use `/skin <name>` to apply it and `/skin off` to go back to the original. *New – feedback welcome. Fully restart the server after installing.*
-- **Colour & material maps** in every studio: base colour, normal, occlusion, specular, roughness, metallic, displacement and opacity. Pick all images at once – the tool matches them by file name and adjusts the materials itself.
-- **Tileable materials** (gold, wood, carbon …): edges and engravings of the existing texture stay visible.
-- **Blender is now optional**: emergency lights, extras, building in parts and converting clothing male ⇄ female run directly in the tool.
-- **Server connection** now also via FTP and FTPS (in addition to SFTP).
-- **Delete textures** in every studio, including those embedded in models.
-- **Fixed**: some textures could not be shown or exported · empty 3D view for interiors with far-away objects · wrong colours in the weapon preview · missing GTA keys after a background error.
+- **New: 🎨 Live editor** for vehicles, clothing, interiors, props and weapons – drag images, logos and textures from a folder straight onto the 3D model, then move, scale and rotate them with the mouse. Also text, recolouring, background removal, colour, opacity and multiple layers.
+- **✨ Shapes & patterns**: 64 ready-made templates in any colour – stripes, racing stripes, waves, flames, stars, camouflage, checks, carbon … “Ganze Länge” stretches a stripe over the whole part.
+- **Into the texture or as a sticker**: on vehicles, props and interiors an image can also be added as a separate, sharp sticker. Stickers can be removed one by one.
+- **Undo**: the last “Übernehmen” can be reverted with one click.
+- **Design original GTA clothing** – as a new item (add-on) or replacing the original, for all colour variants at once if you like.
+- **Interiors**: copy original GTA objects into your package and design them.
+- *The live editor is new – feedback is welcome, especially on how stickers look in game.*
 
 ---
 

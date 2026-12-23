@@ -108,7 +108,9 @@ public static class Clothing
         public string Id { get; set; }
         public string Ped { get; set; }
         public string Gender { get; set; }        // m/f/?
-        public string Coll { get; set; }          // null = Replace
+        public string Coll { get; set; }          // null = Basisspiel
+        /// <summary>Ersetzt ein Original-Teil von GTA (Basisspiel oder DLC-Sammlung), statt eines hinzuzufügen.</summary>
+        public bool Replace { get; set; }
         public string Comp { get; set; }
         public string Label { get; set; }
         public bool Prop { get; set; }
@@ -139,6 +141,7 @@ public static class Clothing
             map[key] = new Item
             {
                 Id = key, Ped = n.Ped, Gender = n.Ped == null ? "?" : (n.Ped.StartsWith("mp_f") ? "f" : "m"), Coll = n.Coll,
+                Replace = n.Coll == null || Freemode.IsOriginal(n.Ped, n.Coll),
                 Comp = n.Comp, Label = Labels.GetValueOrDefault(n.Comp, n.Comp), Prop = n.Prop, Index = n.Index, Suffix = n.Suffix ?? "",
                 File = rel, Encrypted = Session.IsEncrypted(sessionDir, rel), Size = new FileInfo(f).Length,
             };
@@ -159,15 +162,15 @@ public static class Clothing
             if (it.Textures.Count == 0) warnings.Add($"{Path.GetFileName(it.File)}: keine Texturdatei gefunden.");
             if (it.Encrypted) warnings.Add($"{Path.GetFileName(it.File)} ist verschlüsselt (Escrow) und kann nicht bearbeitet werden.");
         }
-        var collections = items.Where(i => i.Coll != null).GroupBy(i => (i.Ped, i.Coll))
+        var collections = items.Where(i => !i.Replace).GroupBy(i => (i.Ped, i.Coll))
             .Select(g => new { ped = g.Key.Ped, name = g.Key.Coll, items = g.Count() }).ToList();
         return new
         {
             sessionDir,
             items,
             collections,
-            replaceCount = items.Count(i => i.Coll == null),
-            addonCount = items.Count(i => i.Coll != null),
+            replaceCount = items.Count(i => i.Replace),
+            addonCount = items.Count(i => !i.Replace),
             warnings,
         };
     }
@@ -503,16 +506,20 @@ public static class Clothing
 
     // ------------------------------------------------------------------ Original-GTA-Kleidung übernehmen
 
-    public static object AddFromGta(string sessionDir, string gtaPath, string cacheFile, string catalogId, string collection, bool keepTextures)
+    public static object AddFromGta(string sessionDir, string gtaPath, string cacheFile, string catalogId, string collection, bool keepTextures, bool replace = false)
     {
+        Freemode.CatalogFile = cacheFile;
         var tmp = Textures.TempDir();
         try
         {
             var (model, textures, vi) = Freemode.ExtractItem(gtaPath, cacheFile, catalogId, tmp);
             var gender = vi.Ped.StartsWith("mp_f") ? "f" : "m";
-            var coll = CollectionName(gender, collection);
-            var idx = NextIndex(sessionDir, vi.Ped, coll, vi.Comp);
+            // Replace: gleicher Name, gleiche Nummer und Farbbuchstaben wie das Original – GTA lädt dann diese Dateien
+            var coll = replace ? (string.IsNullOrEmpty(vi.Coll) ? null : vi.Coll) : CollectionName(gender, collection);
+            var idx = replace ? vi.Index : NextIndex(sessionDir, vi.Ped, coll, vi.Comp);
             Directory.CreateDirectory(Stream(sessionDir));
+            if (replace && File.Exists(Path.Combine(Stream(sessionDir), ModelName(vi.Ped, coll, vi.Comp, idx, vi.Suffix ?? "u", vi.Prop))))
+                throw new UserError("Dieses Original-Teil ist schon in deiner Liste.");
             File.Copy(model, Path.Combine(Stream(sessionDir), ModelName(vi.Ped, coll, vi.Comp, idx, vi.Suffix ?? "u", vi.Prop)));
             var copied = 0;
             if (keepTextures)
@@ -525,7 +532,7 @@ public static class Clothing
                     copied++;
                 }
             }
-            return new { id = $"{vi.Ped}|{coll}|{vi.Comp}|{idx}", textures = copied, model = Analyze(sessionDir) };
+            return new { id = $"{vi.Ped}|{coll ?? ""}|{vi.Comp}|{idx}", textures = copied, model = Analyze(sessionDir) };
         }
         finally { Textures.TryDelete(tmp); }
     }
@@ -663,7 +670,7 @@ public static class Clothing
     static List<string> Compact(string sessionDir)
     {
         var changes = new List<string>();
-        foreach (var g in Items(sessionDir).Where(i => i.Coll != null).GroupBy(i => (i.Ped, i.Coll, i.Comp)))
+        foreach (var g in Items(sessionDir).Where(i => !i.Replace).GroupBy(i => (i.Ped, i.Coll, i.Comp)))
         {
             int n = 0;
             foreach (var it in g.OrderBy(i => i.Index).ToList())
@@ -705,7 +712,7 @@ public static class Clothing
                 File.Copy(Path.Combine(sessionDir, f), Path.Combine(stream, Path.GetFileName(f)), true);
 
         var metas = new List<string>();
-        foreach (var g in items.Where(i => i.Coll != null && i.Ped != null).GroupBy(i => (i.Ped, i.Coll)))
+        foreach (var g in items.Where(i => !i.Replace && i.Ped != null).GroupBy(i => (i.Ped, i.Coll)))
         {
             var (ped, coll) = g.Key;
             var xml = BuildYmtXml(coll, g.ToList());

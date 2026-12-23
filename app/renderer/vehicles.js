@@ -308,11 +308,12 @@ const VehicleStudio = (() => {
         h('b', 'Replace-Fahrzeug: '), `Ersetzt im Spiel das GTA-Fahrzeug „${v.model}“. `,
         'Mit „In Addon umwandeln“ wird daraus ein eigenes Fahrzeug mit neuem Spawn-Namen – das Original bleibt im Spiel erhalten.') : null,
       h('div.actions',
+        action('🎨', 'Live-Editor', 'Bilder, Logos & Texte direkt auf das 3D-Auto ziehen', () => liveCar(v), !v.file || v.encrypted),
         !v.hasMeta
           ? action('🔁', 'In Addon umwandeln', 'Eigener Spawn-Name, Anzeigename, Marke', () => convertDialog(v))
           : action('✏', 'Namen ändern', 'Spawn-Name, Anzeigename, Marke', () => renameDialog(v)),
         action('🧊', 'Karosserie in Blender bearbeiten', 'Optional: freies Modellieren mit Blender + Sollumz', () => blender(v.model, v.ytds), !v.file || v.encrypted || bState === 'open'),
-        action('🎨', 'Texturen bearbeiten', v.ytds.length ? base(v.ytds[0]) : 'keine Texturdatei', () => select({ type: 'ytd', vehicle: v.model, file: v.ytds[0] }), !v.ytds.length),
+        action('🖼', 'Texturen bearbeiten', v.ytds.length ? base(v.ytds[0]) : 'keine Texturdatei', () => select({ type: 'ytd', vehicle: v.model, file: v.ytds[0] }), !v.ytds.length),
         action('🚨', 'Blaulicht & Extras', 'Polizei, Rettung, Feuerwehr · Extras an/aus', () => select({ type: 'equip', vehicle: v.model, file: 'equip:' + v.model }), !v.file || v.encrypted),
         action('📦', 'Als FiveM-Resource exportieren', 'Fertiges Script für deinen Server', exportDialog)),
       h('div.cards',
@@ -345,6 +346,7 @@ const VehicleStudio = (() => {
         : { main: { file: info.hiFile || s.file, ytds } })),
       bState === 'open' ? h('div.notice.info', 'In Blender geöffnet. Nach dem Bearbeiten in Blender rechts in der Seitenleiste (Taste N) → „GTA Tool“ → „Speichern & zurück zum GTA Tool“ klicken. Das Modell wird dann automatisch übernommen.') : null,
       h('div.actions',
+        action('🎨', 'Live-Editor', 'Bilder, Logos & Texte direkt auf das 3D-Modell ziehen', () => livePart(info, s.file, ytds, v), info.encrypted),
         action('🧊', 'In Blender bearbeiten', 'Bearbeiten und direkt zurück importieren', () => blender(info.name, ytds), info.encrypted || bState === 'open'),
         action('💾', 'Datei exportieren', `${base(s.file)} speichern`, async () => {
           const r = await call('file:export', { file: s.file });
@@ -564,6 +566,7 @@ const VehicleStudio = (() => {
       const refreshAll = async () => { previewChanged(); delete S.texCache[target]; S.dirty = true; updateStatus(); await render(true); };
 
       wrap.append(h('div.actions',
+        action('🎨', 'Live-Editor', 'Logos & Bilder direkt auf das 3D-Auto ziehen', () => liveCar(v)),
         action('➕', 'Neue Folie erstellen', 'Leere Folie anlegen und in Paint.NET öffnen', async () => {
           const r = await call('livery:create', { ytd: target, base, size }, { busyText: 'Neue Folie wird angelegt …' });
           if (!r) return;
@@ -914,6 +917,47 @@ const VehicleStudio = (() => {
         attach: v.file, bone: p.bone || 'chassis', livery,
       })),
     };
+  }
+
+  // ---------------------------------------------------------------- Live-Editor
+
+  const mainYtd = (v) => v.ytds.find((y) => base(y).toLowerCase() === `${v.model}.ytd`.toLowerCase()) || v.ytds[0] || null;
+  const liveDone = {
+    onApplied: () => { S.dirty = true; previewChanged(); S.texCache = {}; updateStatus(); },
+    onClose: () => { if (App.view === 'vehicles') render(true); },
+  };
+  /** Eingebettete Texturen gibt es im normalen Modell und in der _hi-Fassung – beide gleich halten. */
+  const twin = (a, b) => (t) => (a && b && (t.file === a || t.file === b) ? [{ file: t.file === a ? b : a, name: t.name }] : []);
+
+  async function liveCar(v) {
+    const info = await call('livery:info', { yft: v.file, ytds: v.ytds }, { quiet: true });
+    let note = 'Auf dem Lack wird das Bild ein „Aufkleber“ – scharf und nur an dieser Stelle. Teile mit eigener Textur werden direkt bemalt.';
+    if (info && info.supported) {
+      const list = info.liveries, target = list.length ? list[0].ytd : info.targetYtd;
+      let cur = list.find((l) => l.name === liveryFor(v)) || list.find((l) => !l.empty) || list[0];
+      if (!cur && target && await UI.confirm('Folie anlegen?', 'Dieses Auto hat einen Platz für Folien, aber noch keine Folie. Soll eine leere Folie angelegt werden? Deine Bilder kommen dann in die Folie und sind im Spiel im Tuning-Menü wählbar. „Abbrechen“ = Bilder als Aufkleber fest auf den Lack setzen.', 'Leere Folie anlegen')) {
+        const r = await call('livery:create', { ytd: target, base: info.bases[0], size: 2048 }, { busyText: 'Leere Folie wird angelegt …' });
+        if (r) { cur = { name: r.name }; liveDone.onApplied(); }
+      }
+      if (cur) {
+        S.liveryFor = v.model; S.liveryShown = cur.name;
+        note = `Du bearbeitest die Folie „${cur.name}“. Sie liegt über dem Lack; durchsichtige Stellen zeigen die Lackfarbe. Andere Folien wählst du unter „Folierungen“.`;
+      }
+    }
+    const spec = carSpec(v), shown = v.hiFile || v.file, other = v.hiFile && v.hiFile !== v.file ? v.file : null;
+    return window.LiveEdit.open({
+      title: v.displayName, main: spec.main, extras: spec.extras.map((x) => ({ ...x, editable: true })), paint: S.paint, keys: [v.model],
+      partners: twin(shown, other), decals: { models: [shown, other].filter(Boolean), ytd: mainYtd(v), vehicle: true }, prefer: 'sticker', note, ...liveDone,
+    });
+  }
+
+  function livePart(info, file, ytds, v) {
+    const shown = info.hiFile || file, other = shown !== file ? file : null;
+    return window.LiveEdit.open({
+      title: info.name, main: { file: shown, ytds, livery: v ? liveryFor(v) : null }, paint: S.paint, keys: [info.name],
+      partners: twin(shown, other), decals: { models: [shown, other].filter(Boolean), ytd: (info.part && info.part.ytd) || (v ? mainYtd(v) : ytds[0]) || null, vehicle: true },
+      prefer: 'sticker', note: v && info.part ? 'Texturen, die sich das Teil mit dem Auto teilt, ändern sich auch am Auto.' : null, ...liveDone,
+    });
   }
 
   function mountPanel(v) {

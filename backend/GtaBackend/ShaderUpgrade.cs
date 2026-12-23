@@ -128,7 +128,7 @@ public static class ShaderUpgrade
     // ================================================================== Vorlagen laden
 
     static List<Template> templates;
-    static List<Template> Templates()
+    internal static List<Template> Templates()
     {
         if (templates != null) return templates;
         using var st = Assembly.GetExecutingAssembly().GetManifestResourceStream("GtaBackend.shader_templates.json");
@@ -136,8 +136,16 @@ public static class ShaderUpgrade
         return templates;
     }
 
-    static uint H(string s) => JenkHash.GenHash(s.ToLowerInvariant());
+    internal static uint H(string s) => JenkHash.GenHash(s.ToLowerInvariant());
     public static readonly uint Diffuse = H("DiffuseSampler"), Bump = H("BumpSampler"), Spec = H("SpecSampler"), Height = H("HeightSampler");
+
+    static Dictionary<uint, string> nameByHash;
+    /// <summary>Shader-Name zum Hash (nur Shader, die in den Vorlagen vorkommen), sonst null.</summary>
+    internal static string NameOf(uint hash)
+    {
+        nameByHash ??= Templates().Where(t => t.Name != null).GroupBy(t => t.Hash).ToDictionary(g => g.Key, g => g.First().Name);
+        return nameByHash.GetValueOrDefault(hash);
+    }
 
     // Familien, in die nur gewechselt wird, wenn das Material schon dazugehört
     static readonly HashSet<string> Families = new(StringComparer.OrdinalIgnoreCase)
@@ -177,13 +185,13 @@ public static class ShaderUpgrade
 
     // ================================================================== Modell umstellen
 
-    class ModelDoc
+    internal class ModelDoc
     {
         public string File, Ext, Dir;
         public XDocument X;
     }
 
-    static ModelDoc LoadDoc(string file, string dir)
+    internal static ModelDoc LoadDoc(string file, string dir)
     {
         var data = System.IO.File.ReadAllBytes(file);
         var ext = Path.GetExtension(file).ToLowerInvariant();
@@ -202,7 +210,7 @@ public static class ShaderUpgrade
         return d;
     }
 
-    static byte[] SaveDoc(ModelDoc d)
+    internal static byte[] SaveDoc(ModelDoc d)
     {
         var xml = d.X.ToString();
         byte[] bytes = d.Ext switch
@@ -226,9 +234,9 @@ public static class ShaderUpgrade
         }
     }
 
-    static uint ParamHash(XElement it) => NameHash((string)it.Attribute("name"));
+    internal static uint ParamHash(XElement it) => NameHash((string)it.Attribute("name"));
 
-    static uint NameHash(string n) => string.IsNullOrEmpty(n) ? 0 : n.StartsWith("hash_", StringComparison.OrdinalIgnoreCase) ? Convert.ToUInt32(n[5..], 16) : H(n);
+    internal static uint NameHash(string n) => string.IsNullOrEmpty(n) ? 0 : n.StartsWith("hash_", StringComparison.OrdinalIgnoreCase) ? Convert.ToUInt32(n[5..], 16) : H(n);
 
     /// <summary>
     /// Materialien mit einer der Farbtexturen auf einen Shader mit den benötigten Map-Plätzen umstellen.
@@ -319,7 +327,7 @@ public static class ShaderUpgrade
     }
 
     /// <summary>Werte für Parameter, die das Material bisher nicht hatte (vernünftige Glanz-/Relief-Standards).</summary>
-    static float[] Defaults(Param p)
+    internal static float[] Defaults(Param p)
     {
         if (p.H == H("specularIntensityMult")) return new[] { 1f, 0, 0, 0 };
         if (p.H == H("specularFalloffMult")) return new[] { 100f, 0, 0, 0 };
@@ -335,7 +343,7 @@ public static class ShaderUpgrade
 
     static int Count(int type) => type switch { 2 => 1, 1 or 5 => 2, 6 => 3, 0 => 0, _ => 4 };
 
-    static void FixVertices(XElement geom, Template t)
+    internal static void FixVertices(XElement geom, Template t)
     {
         var vb = geom.Element("VertexBuffer");
         var layout = vb?.Element("Layout");

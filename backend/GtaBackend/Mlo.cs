@@ -505,9 +505,7 @@ public static class Mlo
         var bmin = new Vector3(-0.5f); var bmax = new Vector3(0.5f);
         try
         {
-            var yd = new YdrFile();
-            yd.Load(File.ReadAllBytes(target));
-            bmin = yd.Drawable.BoundingBoxMin; bmax = yd.Drawable.BoundingBoxMax;
+            (bmin, bmax, _, _) = PropPack.ModelInfo(target);
         }
         catch { }
         var (y, _, file) = Find(sessionDir, key);
@@ -516,7 +514,7 @@ public static class Mlo
         bd.name = JenkHash.GenHash(name);
         bd.assetName = bd.name;
         bd.textureDictionary = txd != null ? JenkHash.GenHash(txd) : (MetaHash)0;
-        bd.assetType = rage__fwArchetypeDef__eAssetType.ASSET_TYPE_DRAWABLE;
+        bd.assetType = target.EndsWith(".yft") ? rage__fwArchetypeDef__eAssetType.ASSET_TYPE_FRAGMENT : rage__fwArchetypeDef__eAssetType.ASSET_TYPE_DRAWABLE;
         bd.lodDist = 100; bd.flags = 0; bd.specialAttribute = 0;
         bd.bbMin = bmin; bd.bbMax = bmax;
         bd.bsCentre = (bmin + bmax) * 0.5f; bd.bsRadius = (bmax - bmin).Length() * 0.5f;
@@ -526,6 +524,31 @@ public static class Mlo
         if (txd != null) JenkIndex.Ensure(txd);
         SaveYtyp(y, file, backupDir);
         return new { name };
+    }
+
+    /// <summary>
+    /// Eigene Kopie eines Original-GTA-Objekts: Modell und Texturen kommen unter neuem Namen ins Paket,
+    /// das gewählte Objekt (oder alle gleichen) benutzt danach die Kopie. Das Original im Spiel bleibt unberührt.
+    /// </summary>
+    public static object OwnCopy(string sessionDir, string key, string id, bool all, string from, string newName, string gtaPath, string cacheFile, string propsDir, string backupDir)
+    {
+        var name = Session.SafeName((newName ?? "").Trim().ToLowerInvariant());
+        if (name.Length < 3) throw new UserError("Bitte einen Namen mit mindestens 3 Zeichen eingeben.");
+        var (model, ytds) = Props.Extract(gtaPath, cacheFile, from, propsDir);
+        if (model == null) throw new UserError($"„{from}“ wurde in GTA nicht gefunden.");
+        string file;
+        var tmp = Textures.TempDir();
+        try
+        {
+            var single = Props.SingleModel(model, from, name, tmp);
+            string ytd = null;
+            if (ytds.Count > 0) { ytd = Path.Combine(tmp, name + ".ytd"); File.Copy(ytds[0], ytd); }
+            ImportModel(sessionDir, key, single, ytd, backupDir);
+            file = "stream/" + Path.GetFileName(single);
+        }
+        finally { Textures.TryDelete(tmp); }
+        SwapArchetype(sessionDir, key, all ? "" : id, all ? from : "", name, backupDir);
+        return new { name, file, ytds = ytds.Count > 0 ? new[] { "stream/" + name + ".ytd" } : Array.Empty<string>() };
     }
 
     // ------------------------------------------------------------------ FiveM-Export

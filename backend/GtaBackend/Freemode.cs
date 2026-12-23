@@ -109,6 +109,23 @@ public static class Freemode
     }
 
     static List<VanillaItem> catalog;
+    static HashSet<string> originalCollections;
+
+    /// <summary>Liste der Original-Kleidung (setzt das Clothing Studio) – damit Original-Sammlungen als Replace erkannt werden.</summary>
+    internal static string CatalogFile { get; set; }
+
+    /// <summary>Gehört die Sammlung zum Spiel (DLC)? Dann ersetzt eine Datei mit diesem Namen das Original, statt etwas hinzuzufügen.</summary>
+    internal static bool IsOriginal(string ped, string coll)
+    {
+        if (ped == null || string.IsNullOrEmpty(coll) || string.IsNullOrEmpty(CatalogFile)) return false;
+        if (originalCollections == null)
+        {
+            var c = LoadCatalog(CatalogFile);
+            if (c == null) return false;
+            originalCollections = c.Where(x => !string.IsNullOrEmpty(x.Coll)).Select(x => $"{x.Ped}|{x.Coll}").ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+        return originalCollections.Contains($"{ped}|{coll}");
+    }
 
     public static object CatalogStatus(string cacheFile)
     {

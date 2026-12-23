@@ -58,9 +58,20 @@ function init() {
     if (animMixer && animAction && !animAction.paused) animStep(dt);
     if (mapActive) mapTick();
     const moved = controls.update();
-    if (moved || needsRender) { renderer.render(scene, camera); needsRender = false; }
+    if (live && live.before) live.before();
+    if (moved || needsRender) { renderer.render(scene, camera); needsRender = false; if (live && live.after) live.after(); }
   };
   loop();
+}
+
+// Live-Editor: Solange er offen ist, gehört die 3D-Fläche ihm – Aufrufe der Studios im Hintergrund werden ignoriert.
+let live = null;   // { before(), after() }
+function core() {
+  return {
+    THREE, renderer, scene, camera, controls,
+    get main() { return main; }, get extras() { return extras; }, get host() { return host; },
+    invalidate: () => { needsRender = true; },
+  };
 }
 
 function resize() {
@@ -102,6 +113,7 @@ function parse(buffer) {
 }
 
 function prepare(root, { ghost = false, highlight = false } = {}) {
+  let stickers = 0;
   root.traverse((c) => {
     if (!c.isMesh) return;
     c.castShadow = !ghost;
@@ -128,6 +140,11 @@ function prepare(root, { ghost = false, highlight = false } = {}) {
       m.map = null;
       m.needsUpdate = true;
     }
+    // Eingebaute Aufkleber (Live-Editor) liegen über Lack und Folie, der zuletzt eingebaute ganz oben
+    if (m.name.startsWith('aufkleber_')) {
+      c.renderOrder = 2 + 0.001 * stickers++;
+      Object.assign(m, { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    }
     if (ghost) {
       m.transparent = true;
       m.opacity = 0.18;
@@ -143,10 +160,13 @@ function prepare(root, { ghost = false, highlight = false } = {}) {
 /** Lädt das Hauptmodell. keepCamera: Kamera nicht neu ausrichten (bei Aktualisierung). */
 let gridHelper = null;
 
+let loadSeq = 0, extrasSeq = 0;   // nur das zuletzt angeforderte Modell zeigen (ein älteres, langsameres verwerfen)
 async function load(buffer, { keepCamera = false, ghost = false } = {}) {
   mapHide(); worldHide();
   sceneClear();
+  const my = ++loadSeq;
   const root = await parse(buffer);
+  if (my !== loadSeq) { disposeObject(root); return; }
   prepare(root, { ghost });
   disposeObject(main);
   main = root;
@@ -172,15 +192,18 @@ function clear() { animDispose(); disposeObject(main); disposeObject(overlay); d
 
 /** Angebaute Tuningteile (normal dargestellt, mit Folie). */
 async function setExtras(buffers) {
+  const my = ++extrasSeq;
   disposeObject(extras);
   extras = null;
   if (buffers && buffers.length) {
-    extras = new THREE.Group();
+    const group = new THREE.Group();
     for (const b of buffers) {
       const root = await parse(b);
+      if (my !== extrasSeq) { disposeObject(root); disposeObject(group); return; }
       prepare(root);
-      extras.add(root);
+      group.add(root);
     }
+    extras = group;
     scene.add(extras);
   }
   placeOnGround();
@@ -1009,7 +1032,28 @@ function setPointMarkers(points, color = '#ffcc00') {
   needsRender = true;
 }
 
-window.Viewer3D = { worldShow, worldAdd, worldSetObject, worldModeSet, worldSnap, worldSetValues, worldFocusObject, worldHide, worldOn, worldHas, mapShow, mapHide, mapFocus, mapSetMarker, mapOn, mapIsActive, animLoadRig, animSetClip, animPlay, animSeek, animSpeed, animSetLoop, animSetFollow, animOn, animState, animHasRig, animFit, animDispose, renderNow: () => { controls.update(); renderer.render(scene, camera); },
+const api = { worldShow, worldAdd, worldSetObject, worldModeSet, worldSnap, worldSetValues, worldFocusObject, worldHide, worldOn, worldHas, mapShow, mapHide, mapFocus, mapSetMarker, mapOn, mapIsActive, animLoadRig, animSetClip, animPlay, animSeek, animSpeed, animSetLoop, animSetFollow, animOn, animState, animHasRig, animFit, animDispose, renderNow: () => { controls.update(); if (live && live.before) live.before(); renderer.render(scene, camera); if (live && live.after) live.after(); },
   sceneLoad, sceneSelect, sceneFocus, sceneMode, sceneUpdate, sceneFilter, sceneSetCollision, sceneOn, sceneClear, fitObject: () => fitScene(),
    setMainOffset, setMainUv, setGround, fitAll, mount, pickPoint, setPointMarkers, load, loadOverlay, clearOverlay, clear, setExtras, setPaint, resetView, view, debugInfo };
+const always = new Set(['renderNow', 'resetView', 'view', 'debugInfo']);
+window.Viewer3D = Object.fromEntries(Object.entries(api).map(([k, f]) => [k, always.has(k) ? f : (...a) => (live ? undefined : f(...a))]));
+/** Platz im Fenster und Kamera merken; die zurückgegebene Funktion stellt beides wieder her (falls der Platz noch da ist). */
+function keepPlace() {
+  if (!renderer) return () => {};
+  const at = host, pos = camera.position.clone(), target = controls.target.clone();
+  const { near, far } = camera, { minDistance, maxDistance } = controls;
+  return () => {
+    if (!at || !at.isConnected) return;
+    mount(at);
+    camera.position.copy(pos); camera.near = near; camera.far = far; camera.updateProjectionMatrix();
+    Object.assign(controls, { minDistance, maxDistance });
+    controls.target.copy(target); controls.update();
+    needsRender = true;
+  };
+}
+window.Viewer3D.keepPlace = keepPlace;
+/** Für den Live-Editor: Zugriff auf die Szene und alle Funktionen an der Sperre vorbei. */
+window.Viewer3D.core = core;
+window.Viewer3D.raw = api;
+window.Viewer3D.setLive = (hooks) => { live = hooks; needsRender = true; };
 window.dispatchEvent(new Event('viewer3d-ready'));

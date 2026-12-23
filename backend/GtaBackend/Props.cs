@@ -189,6 +189,21 @@ public static class Props
     }
 
     /// <summary>Modell + Texturen eines GTA-Objekts in den Cache holen (einmalig je Objekt).</summary>
+    /// <summary>Modell unter neuem Namen ablegen. Aus einer Sammeldatei (.ydd) wird nur das gesuchte Modell als eigene .ydr geholt.</summary>
+    internal static string SingleModel(string model, string gtaName, string newName, string outDir)
+    {
+        var ext = Path.GetExtension(model).ToLowerInvariant();
+        var target = Path.Combine(outDir, newName + (ext == ".ydd" ? ".ydr" : ext));
+        if (ext != ".ydd") { File.Copy(model, target); return target; }
+        var pack = new YddFile();
+        pack.Load(File.ReadAllBytes(model));
+        if (pack.Dict == null || !pack.Dict.TryGetValue(JenkHash.GenHash(gtaName.ToLowerInvariant()), out var d) || d == null)
+            throw new UserError($"„{gtaName}“ wurde in {Path.GetFileName(model)} nicht gefunden.");
+        d.Name = newName + ".#dr";
+        File.WriteAllBytes(target, new YdrFile { Drawable = d }.Save());
+        return target;
+    }
+
     public static (string model, List<string> ytds) Extract(string gtaPath, string cacheFile, string name, string cacheDir)
     {
         var c = Load(cacheFile);

@@ -551,3 +551,26 @@ danach 3D-Editor im Tool, GLB/FBX-Import/Export (Sollumz-Ersatz), neues Prop/MLO
       MLO: Ansicht zoomte wegen einzelner weit entfernter Objekte ins Nichts, Laden lief nach Studio-Wechsel weiter.
 - Getestet: Backend + Oberfläche per CDP (alle Studios öffnen/exportieren), Lua mit nachgebauten FiveM-Funktionen. **Zusatz-Skins im Spiel noch ungetestet.**
 - Testhinweis: `location.reload()` wird von `will-navigate` blockiert → App neu starten. Mit `--use-angle=swiftshader` bleibt die Grafikkarte frei.
+
+### Stand 24.12.2026 – Live-Editor in allen Studios, Formen & Muster (Version 0.7.0)
+- [x] **Live-Editor** (Wunsch Nutzer): Knopf „🎨 Live-Editor“ bei Fahrzeug (Auto, Einzelteil, Folierung), Kleidung, MLO, Prop, Waffe.
+      Bilder aus dem Explorer, per Strg+V oder aus der Liste auf das Modell ziehen, an Griffen verschieben/skalieren/drehen; Text, Umfärben,
+      Hintergrund entfernen, Farbe, Deckkraft, Mischen, andere Seite, Ebenen, Rückgängig.
+  - `liveedit.js` = Oberfläche (`LiveEdit.open(spec)`), `live3d.js` = `LiveEngine` (malt auf der GPU in den UV-Raum der echten Textur).
+    `Viewer3D.setLive` sperrt die 3D-Ansicht für die Studios, solange der Editor offen ist; `Viewer3D.keepPlace` bringt Ansicht und Kamera zurück.
+  - Zwei Wege: **„In die Textur“** (überall) und **„Aufkleber“** (eigene dünne Fläche im Modell, Shader `vehicle_decal`/`decal`, Textur
+    `aufkleber_<8hex>`; nur Fahrzeug, MLO, Prop). Aufkleber sind einzeln löschbar.
+  - Backend `LiveEdit.cs`: `live.pixels/png/apply/stickers/removeStickers`. Unveränderte 4×4-Blöcke bleiben in allen Mipmaps bitgleich.
+    Waffen und `ped_palette`-Kleidung: Palette wird für die Vorschau eingerechnet, bemalte Stellen bekommen Alpha 255 (keine Tönung).
+  - „Letztes Übernehmen zurücknehmen“: Sicherung in `<Sitzung>/live-undo` (max. 5 Schritte).
+- [x] **Formen & Muster** (Wunsch Nutzer): Leiste unter der 3D-Ansicht mit 64 Vorlagen (Streifen, Wellen & Effekte, Formen, Muster), `liveshapes.js`.
+  - Vorlagen werden bei jeder Änderung neu gezeichnet (Farben, Anzahl, Dicke …, „Neu würfeln“). `band` = passt sich der Länge an, `tile` = nahtlos
+    kachelbar (Naht je Muster gemessen). Neue Vorlage = ein Eintrag in `GROUPS` + Zeichenfunktion.
+  - „↔ Ganze Länge“ (`LiveEngine.fullLength`) zieht ein Band über das ganze Teil und wählt Mitte/Tiefe nach der äußeren Oberfläche.
+  - „Nur auf dem Lack“ (`lack` → `Sticker.PaintOnly`): Scheiben, Lampen und Innenraum bleiben frei. Andere Seite: Formen werden echt gespiegelt.
+- [x] **Original-GTA-Kleidung als Replace** (`clothing.addFromGta` mit `replace`): behält Original-Name, -Nummer und -Buchstaben, zählt nicht als
+      Addon (keine YMT). Auch Kleidung aus DLC-Sammlungen (`mp_m_freemode_01_male_apt01^…`) wird als Replace erkannt (`Item.Replace`).
+- [x] **Eigene Kopie eines GTA-Objekts im MLO** (`mlo.ownCopy`): für ein Objekt oder alle gleichen; .ydr, .yft und einzelne Modelle aus
+      Sammeldateien .ydd (`Props.SingleModel`, jetzt auch bei „GTA-Objekt als Vorlage“ im Prop Studio).
+- Getestet: alle fünf Studios per CDP (Ziehen, Anpassen, Übernehmen, Schließen), Fahrzeug-Rücknahme bitgleich, 12 Texturen ohne Änderung
+  außerhalb des bemalten Bereichs. **Im Spiel noch ungetestet** (vor allem Aufkleber und eigene Kopien aus .yft).

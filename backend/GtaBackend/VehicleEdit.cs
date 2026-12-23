@@ -89,7 +89,7 @@ public static class VehicleEdit
 
     static XElement V3(string name, Vector3 v) => new(name, new XAttribute("x", F(v.X)), new XAttribute("y", F(v.Y)), new XAttribute("z", F(v.Z)));
     static XElement Val(string name, object v) => new(name, new XAttribute("value", v is float f ? F(f) : Convert.ToString(v, Inv)));
-    static Vector3 GetV3(XElement e) => e == null ? Vector3.Zero : new Vector3(P((string)e.Attribute("x") ?? "0"), P((string)e.Attribute("y") ?? "0"), P((string)e.Attribute("z") ?? "0"));
+    internal static Vector3 GetV3(XElement e) => e == null ? Vector3.Zero : new Vector3(P((string)e.Attribute("x") ?? "0"), P((string)e.Attribute("y") ?? "0"), P((string)e.Attribute("z") ?? "0"));
     static int GetInt(XElement parent, string name, int def = 0) => int.TryParse((string)parent?.Element(name)?.Attribute("value"), NumberStyles.Integer, Inv, out var v) ? v : def;
     static void SetVal(XElement parent, string name, object v)
     {
@@ -116,10 +116,16 @@ public static class VehicleEdit
 
     class BoneData { public string Name; public int Parent; public ushort Tag; public Matrix Abs; public Matrix Local; }
 
-    static List<BoneData> ReadBones(Doc d)
+    /// <summary>Lage aller Bones im Modellraum (für Modelle, die starr an einem Bone hängen).</summary>
+    internal static List<Matrix> BoneMatrices(XElement drawable) =>
+        ReadBones(drawable.Element("Skeleton")?.Element("Bones")?.Elements("Item") ?? Enumerable.Empty<XElement>()).Select(b => b.Abs).ToList();
+
+    static List<BoneData> ReadBones(Doc d) => ReadBones(d.Bones);
+
+    static List<BoneData> ReadBones(IEnumerable<XElement> items)
     {
         var res = new List<BoneData>();
-        foreach (var b in d.Bones)
+        foreach (var b in items)
         {
             var t = GetV3(b.Element("Translation"));
             var re = b.Element("Rotation");
@@ -179,10 +185,10 @@ public static class VehicleEdit
 
     class Comp { public string Name; public int Floats; }
 
-    static List<string> LayoutNames(XElement vb) => vb?.Element("Layout")?.Elements().Select(e => e.Name.LocalName).ToList() ?? new List<string>();
+    internal static List<string> LayoutNames(XElement vb) => vb?.Element("Layout")?.Elements().Select(e => e.Name.LocalName).ToList() ?? new List<string>();
 
     /// <summary>Vertex-Zeilen in Komponenten zerlegen (CodeWalker trennt Komponenten mit drei Leerzeichen).</summary>
-    static List<string[][]> ReadVerts(XElement vb)
+    internal static List<string[][]> ReadVerts(XElement vb)
     {
         var data = (string)vb?.Element("Data") ?? (string)vb?.Element("Data2") ?? "";
         var res = new List<string[][]>();
@@ -196,7 +202,7 @@ public static class VehicleEdit
         return res;
     }
 
-    static void WriteVerts(XElement vb, List<string[][]> verts)
+    internal static void WriteVerts(XElement vb, List<string[][]> verts)
     {
         var sb = new StringBuilder("\n");
         foreach (var v in verts) sb.Append(string.Join("   ", v.Select(c => string.Join(' ', c)))).Append('\n');
@@ -204,10 +210,10 @@ public static class VehicleEdit
         el.Value = sb.ToString();
     }
 
-    static List<int> ReadIndices(XElement geo) =>
+    internal static List<int> ReadIndices(XElement geo) =>
         ((string)geo.Element("IndexBuffer")?.Element("Data") ?? "").Split((char[])null, StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToList();
 
-    static void WriteIndices(XElement geo, List<int> idx)
+    internal static void WriteIndices(XElement geo, List<int> idx)
     {
         var sb = new StringBuilder("\n");
         for (int i = 0; i < idx.Count; i++) { sb.Append(idx[i]); sb.Append((i + 1) % 24 == 0 ? '\n' : ' '); }

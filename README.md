@@ -21,6 +21,10 @@ Das GTA Tool ist ein Windows-Programm, mit dem du GTA-V-Inhalte öffnen, ansehen
 
 Jeder Export ist eine fertige Resource (`fxmanifest.lua`, `stream/`, `data/` …), die direkt auf dem Server gestartet werden kann (`ensure <name>`).
 
+### 🎨 Live-Editor
+
+Bei Fahrzeugen, Kleidung, Interiors, Props und Waffen öffnet „🎨 Live-Editor“ das Modell groß in 3D. Bilder, Logos und Texturen **einfach aus dem Ordner auf das Modell ziehen** und dort mit der Maus verschieben, vergrößern und drehen. Dazu fertige **Formen & Muster** (Streifen, Rennstreifen, Wellen, Flammen, Sterne, Tarnmuster, Karo, Carbon … mit freien Farben), Texte, Umfärben, Hintergrund entfernen, Farbe und Deckkraft, beide Seiten auf einmal und mehrere Ebenen. „Übernehmen“ schreibt alles in die echten Dateien und lässt sich zurücknehmen. Bei Kleidung geht das mit **Addon-Kleidung und Original-GTA-Kleidung** (als Addon oder als Replace), auf Wunsch für alle Farbvarianten gleichzeitig.
+
 ### 🌐 Direkt mit dem Server arbeiten (SFTP)
 
 In jedem Bereich kannst du Dateien und Ordner **direkt von deinem Server laden** („🌐 Vom Server (SFTP)“) und die fertige Resource **direkt auf den Server exportieren** (im Export-Dialog „Server (SFTP)“ wählen). Server legst du unter ⚙ Einstellungen → „SFTP-Server“ an – mit Passwort oder Schlüsseldatei. Zugangsdaten werden verschlüsselt mit Windows gespeichert, der Sicherheitsschlüssel des Servers wird geprüft.
@@ -69,6 +73,10 @@ GTA Tool is a Windows application for opening, viewing, editing and exporting GT
 | 🕺 **Animations** | Play `.ycd` animations on the freemode body · rename, duplicate, change speed and length, copy between files · edit in Blender · Lua sample code · export with test command `/animtest` |
 
 Every export is a complete resource (`fxmanifest.lua`, `stream/`, `data/` …) that can be started on a server right away (`ensure <name>`).
+
+### 🎨 Live editor
+
+For vehicles, clothing, interiors, props and weapons, “🎨 Live-Editor” opens the model in a large 3D view. **Drag images, logos and textures straight onto the model**, then move, scale and rotate them with the mouse. It also offers ready-made **shapes & patterns** (stripes, racing stripes, waves, flames, stars, camouflage, checks, carbon … in any colour), text, recolouring, background removal, colour and opacity, mirroring to the other side and multiple layers. “Übernehmen” writes everything to the real files and can be undone. For clothing it works with **add-on and original GTA clothing** (as add-on or replace), for all colour variants at once if you like.
 
 ### 🌐 Work directly with your server (SFTP)
 

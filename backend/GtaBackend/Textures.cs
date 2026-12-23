@@ -433,7 +433,7 @@ public static class Textures
     }
 
     /// <summary>Erzeugt aus einem Bild (PNG/JPG/TGA/BMP/DDS) eine GTA-Textur mit Mipmaps.</summary>
-    internal static Texture BuildTexture(string image, string name, TextureFormat format, bool keepFormatFromDds)
+    internal static Texture BuildTexture(string image, string name, TextureFormat format, bool keepFormatFromDds, bool pow2 = true)
     {
         if (!File.Exists(image)) throw new UserError($"Bild nicht gefunden: {image}");
         byte[] dds;
@@ -451,7 +451,7 @@ public static class Textures
                 File.Copy(image, src, true);
                 var outDir = Path.Combine(tmp, "out");
                 Directory.CreateDirectory(outDir);
-                bool bc = fmt.StartsWith("BC");
+                bool bc = pow2 && fmt.StartsWith("BC");
                 // 1. Durchgang: Größe bestimmen
                 var args1 = new List<string> { "-f", fmt, "-m", "1", "-y", "-o", outDir };
                 if (bc) args1.Add("-pow2");

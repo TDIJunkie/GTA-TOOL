@@ -298,7 +298,7 @@ const WeaponStudio = (() => {
 
     wrap.append(h('div.actions',
       action('✏', 'Anzeigename', 'Name im Waffenrad und in Meldungen', () => labelDialog(w)),
-      ...(mdl ? modelActions(mdl) : [])));
+      ...(mdl ? [liveAction(mdl), ...modelActions(mdl)] : [])));
 
     if (w.components.length) {
       wrap.append(h('div.section', h('div.section-head', h('h3', `Aufsätze & Magazine (${w.components.length})`)),
@@ -328,6 +328,7 @@ const WeaponStudio = (() => {
     wrap.append(viewer3d(mdl));
     const main = await mainTextures(mdl);
     wrap.append(h('div.actions',
+      liveAction(mdl),
       ...main.map((tx) => action('🧱', main.length > 1 ? `Farbe & Maps: ${tx.name}` : 'Farbe & Maps einbauen', 'Farbtextur, Normal, Occlusion, Roughness, Metallic …', () => mapsFor(tx.file, tx.name))),
       action('✏', 'Name ändern', 'Anzeigename des Skins', () => skinLabelDialog(x)),
       action('🗑', 'Skin löschen', 'Modell, Texturen und Einträge entfernen', () => deleteSkin(x))));
@@ -422,7 +423,7 @@ const WeaponStudio = (() => {
     if (users.length) wrap.append(h('div.notice.info', 'Gehört zu: ', ...users.map((w) => h('button.btn.small', { onclick: () => select({ type: 'weapon', name: w.name }) }, `🔫 ${title(w)}`))));
     if (S.blender[mdl.file] === 'open' || (mdl.hi && S.blender[mdl.hi] === 'open')) wrap.append(h('div.notice.info', 'In Blender geöffnet – „Speichern & zurück zum GTA Tool“ übernimmt das Modell automatisch.'));
     wrap.append(viewer3d(mdl));
-    wrap.append(h('div.actions', ...modelActions(mdl)));
+    wrap.append(h('div.actions', liveAction(mdl), ...modelActions(mdl)));
     await appendTextures(wrap, mdl);
     return wrap;
   }
@@ -449,6 +450,22 @@ const WeaponStudio = (() => {
       }),
     ].filter(Boolean);
   }
+
+  /** Live-Editor: zeigt die Hochdetail-Fassung; gleiche Texturen in der Partner-Datei (.ytd ⇄ +hi.ytd) werden mitgeändert. */
+  function liveWeapon(mdl) {
+    const hiFirst = [...mdl.ytds].sort((a, b) => (b.endsWith('+hi.ytd') ? 1 : 0) - (a.endsWith('+hi.ytd') ? 1 : 0));
+    return window.LiveEdit.open({
+      title: mdl.name || base(mdl.file), main: { file: mdl.hi || mdl.file, ytds: hiFirst }, keys: [mdl.file, mdl.hi].filter(Boolean), spread: true, prefer: 'paint', view: [0.1, 0.12, 1],
+      partners: (t) => {
+        const sib = hiSibling(t.file) || (mdl.hi && t.file === mdl.hi ? mdl.file : mdl.hi && t.file === mdl.file ? mdl.hi : null);
+        return sib ? [{ file: sib, name: t.name }] : [];
+      },
+      note: 'Das Bild kommt in die Waffentextur – für die Ansicht in der Hand und aus der Entfernung. Bemalte Stellen behalten ihre Farbe auch bei Waffen-Tönungen.',
+      onApplied: () => { S.dirty = true; S.texCache = {}; },
+      onClose: async (did) => { if (App.view !== 'weapon') return; if (did) await changed(S.sel); else render(true); },
+    });
+  }
+  const liveAction = (mdl) => action('🎨', 'Live-Editor', 'Bilder, Logos & Texte direkt auf die 3D-Waffe ziehen', () => liveWeapon(mdl));
 
   let token = 0;
   function viewer3d(mdl) {

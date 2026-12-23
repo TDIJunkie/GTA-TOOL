@@ -459,6 +459,7 @@ function registerIpc() {
       animfiles: { title: 'Animationen öffnen', properties: ['openFile', 'multiSelections'], filters: [{ name: 'GTA-Animationen', extensions: ['ycd', 'xml', 'rpf', 'zip', 'rar', '7z'] }, { name: 'Alle Dateien', extensions: ['*'] }] },
       images: { title: 'Bild wählen', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Bilder', extensions: ['png', 'jpg', 'jpeg', 'tga', 'bmp', 'dds', 'tif', 'tiff'] }] },
       image: { title: 'Bild wählen', properties: ['openFile'], filters: [{ name: 'Bilder', extensions: ['png', 'jpg', 'jpeg', 'tga', 'bmp', 'dds', 'tif', 'tiff'] }] },
+      liveimages: { title: 'Bild oder Logo wählen', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Bilder', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'tga', 'bmp', 'dds', 'tif', 'tiff'] }] },
       yft: { title: 'Modell wählen', properties: ['openFile'], filters: [{ name: 'GTA-Modell', extensions: ['yft'] }] },
       ytd: { title: 'Texturdatei wählen', properties: ['openFile'], filters: [{ name: 'GTA-Texturen', extensions: ['ytd'] }] },
       outdir: { title: 'Zielordner wählen', properties: ['openDirectory', 'createDirectory'] },
@@ -468,7 +469,7 @@ function registerIpc() {
       exe: { title: 'Programm wählen', properties: ['openFile'], filters: [{ name: 'Programm', extensions: ['exe'] }] },
       gta: { title: 'GTA-V-Ordner wählen (mit GTA5.exe)', properties: ['openDirectory'] },
     }[kind];
-    const importKinds = ['folder', 'archive', 'partfile', 'files', 'animfiles', 'propfiles', 'weaponfiles', 'images', 'image', 'yft', 'ytd', 'wav', 'ydr'];
+    const importKinds = ['folder', 'archive', 'partfile', 'files', 'animfiles', 'propfiles', 'weaponfiles', 'images', 'image', 'liveimages', 'yft', 'ytd', 'wav', 'ydr'];
     const isImport = importKinds.includes(kind);
     const start = isImport ? settings.lastImportDir : kind === 'outdir' ? (settings.lastResourceDir || settings.lastExportDir) : null;
     if (start && fs.existsSync(start)) opts.defaultPath = start;
@@ -513,6 +514,11 @@ function registerIpc() {
   handle('mlo:addEntity', async (a) => call('mlo.addEntity', { sessionDir, key: a.key, name: a.name || '', pos: a.pos || null, rot: a.rot || null, room: a.room ?? -1, copyFrom: a.copyFrom || '', backupDir: backupDir() }));
   handle('mlo:deleteEntity', async (a) => call('mlo.deleteEntity', { sessionDir, key: a.key, id: a.id, backupDir: backupDir() }));
   handle('mlo:swapArchetype', async (a) => call('mlo.swapArchetype', { sessionDir, key: a.key, id: a.id || '', from: a.from || '', to: a.to, backupDir: backupDir() }));
+  handle('mlo:ownCopy', async (a) => {
+    const root = openSession();
+    if (!fs.existsSync(path.join(root, 'stream'))) throw new Error('Es ist kein MLO geöffnet.');
+    return call('mlo.ownCopy', { sessionDir, key: a.key, id: a.id || '', all: a.all ? 'true' : 'false', from: a.from, name: a.name, gtaPath: settings.gtaPath || '', propsCache: propsCache(), propsDir: propsDir(), backupDir: backupDir() });
+  });
   handle('mlo:setPlacement', async (a) => call('mlo.setPlacement', { sessionDir, ymap: a.ymap, index: a.index || 0, pos: a.pos, rot: a.rot, backupDir: backupDir() }));
   handle('mlo:importModel', async ({ key }) => {
     const r = await dialog.showOpenDialog(win, { title: 'Eigenes Modell wählen (.ydr)', properties: ['openFile'], defaultPath: settings.lastImportDir, filters: [{ name: 'GTA-Modell', extensions: ['ydr'] }] });
@@ -709,10 +715,10 @@ function registerIpc() {
     rememberImport(paths);
     if (!add || !sessionDir) newSessionDir();
     await call('session.open', { paths, sessionDir });
-    return call('clothing.analyze', { sessionDir });
+    return call('clothing.analyze', { sessionDir, cacheFile: catalogFile() });
   });
-  handle('clothing:new', async () => { if (!sessionDir) newSessionDir(); return call('clothing.analyze', { sessionDir }); });
-  handle('clothing:analyze', async () => call('clothing.analyze', { sessionDir }));
+  handle('clothing:new', async () => { if (!sessionDir) newSessionDir(); return call('clothing.analyze', { sessionDir, cacheFile: catalogFile() }); });
+  handle('clothing:analyze', async () => call('clothing.analyze', { sessionDir, cacheFile: catalogFile() }));
   handle('clothing:base', async () => call('freemode.base', { gtaPath: settings.gtaPath || '', cacheDir: path.join(freemodeDir(), 'koerper') }));
   handle('clothing:toAddon', async ({ ids, collection }) => call('clothing.toAddon', { sessionDir, ids, collection, backupDir: backupDir() }));
   handle('clothing:toReplace', async ({ id, index }) => call('clothing.toReplace', { sessionDir, id, index, backupDir: backupDir() }));
@@ -746,9 +752,9 @@ function registerIpc() {
   handle('clothing:gtaPreview', async ({ id }) => call('freemode.preview', {
     gtaPath: settings.gtaPath || '', cacheFile: catalogFile(), id, outDir: path.join(TEMP_ROOT, 'gta-vorschau', id.replace(/[^\w.-]/g, '_')),
   }));
-  handle('clothing:addFromGta', async ({ catalogId, collection, keepTextures }) => {
+  handle('clothing:addFromGta', async ({ catalogId, collection, keepTextures, replace }) => {
     if (!sessionDir) newSessionDir();
-    return call('clothing.addFromGta', { sessionDir, gtaPath: settings.gtaPath || '', cacheFile: catalogFile(), catalogId, collection, keepTextures: keepTextures ? 'true' : 'false' });
+    return call('clothing.addFromGta', { sessionDir, gtaPath: settings.gtaPath || '', cacheFile: catalogFile(), catalogId, collection: collection || '', keepTextures: keepTextures ? 'true' : 'false', replace: replace ? 'true' : 'false' });
   });
   handle('clothing:export', async ({ outDir, resourceName }) => {
     rememberExportDir(outDir);
@@ -1062,7 +1068,93 @@ function registerIpc() {
     const info = await call('model.glb', { file: abs(file), ytds: (ytds || []).map(abs), outFile, attachYft: attach ? abs(attach) : null, attachBone: bone || null, livery: livery || null, hideBones: hide || [], variantTexture: variant ? 'true' : 'false' });
     const glb = fs.readFileSync(outFile);
     fs.rm(outFile, { force: true }, () => {});
-    return { ...info, glb };
+    // Quelldateien der Texturen relativ zur Sitzung (null = liegt nicht in der Sitzung, z. B. Original-GTA-Körper)
+    return { ...info, glb, sources: (info.sources || []).map(inSession) };
+  });
+
+  // ------------------------------------------------ Live-Editor (Bilder direkt auf dem 3D-Modell platzieren)
+  const inSession = (p) => {
+    if (!sessionDir || !p) return null;
+    const r = path.relative(sessionDir, p);
+    return !r || r.startsWith('..') || path.isAbsolute(r) ? null : r.split(path.sep).join('/');
+  };
+  const liveDir = (kind) => path.join(openSession(), kind, `${Date.now()}-${++previewCounter}`);
+  const readAndDrop = (file) => { try { return fs.readFileSync(file); } finally { fs.rm(file, { force: true }, () => {}); } };
+  handle('live:pixels', async ({ file, name, palFile, palName }) => {
+    const dir = liveDir('live-tmp');
+    const outFile = path.join(dir, 'pixel.raw'), tintFile = path.join(dir, 'toenung.raw');
+    try {
+      const r = await call('live.pixels', { file: abs(file), name: name || '', outFile, palFile: palFile ? abs(palFile) : '', palName: palName || '', tintFile });
+      if (!r.found) return { found: false };
+      return { ...r, pixels: readAndDrop(outFile), tint: r.tinted ? readAndDrop(tintFile) : null };
+    } finally { fs.rm(dir, { recursive: true, force: true }, () => {}); }
+  });
+  /** Bild von der Festplatte (auch TGA, DDS, TIF) als Bytes, die der Browser anzeigen kann. */
+  handle('live:image', async ({ path: file, data, name }) => {
+    const known = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp', svg: 'image/svg+xml' };
+    const ext = path.extname(name || file || '').slice(1).toLowerCase();
+    if (known[ext]) return { data: data || fs.readFileSync(file), type: known[ext] };
+    if (!['tga', 'dds', 'tif', 'tiff'].includes(ext)) throw new Error(`${path.basename(name || file || 'Datei')} ist kein Bild. Unterstützt werden PNG, JPG, WebP, GIF, SVG, BMP, TGA, DDS und TIF.`);
+    const dir = path.join(TEMP_ROOT, 'live-bild', `${Date.now()}-${++previewCounter}`);
+    try {
+      let src = file;
+      if (data) { fs.mkdirSync(dir, { recursive: true }); src = path.join(dir, `quelle.${ext}`); fs.writeFileSync(src, Buffer.from(data)); }
+      const r = await call('live.png', { image: src, outDir: dir });
+      return { data: fs.readFileSync(r.file), type: 'image/png' };
+    } finally { fs.rm(dir, { recursive: true, force: true }, () => {}); }
+  });
+  const undoRoot = () => path.join(openSession(), 'live-undo');
+  const undoList = () => { try { return fs.readdirSync(undoRoot()).filter((d) => fs.existsSync(path.join(undoRoot(), d, 'stand.json'))).sort(); } catch { return []; } };
+  const stamp = (f) => { try { const s = fs.statSync(f); return `${s.size}|${s.mtimeMs}`; } catch { return 'fehlt'; } };
+  /** Dateien sichern, Aktion ausführen, bei Fehler alles zurückspielen. So lässt sich „Übernehmen“ zurücknehmen. */
+  async function withUndo(files, label, fn) {
+    const list = [...new Set(files)].filter((f) => fs.existsSync(f));
+    const dir = path.join(undoRoot(), `${Date.now()}`);
+    fs.mkdirSync(dir, { recursive: true });
+    const copies = list.map((file, i) => { const copy = path.join(dir, `${i}${path.extname(file)}`); fs.copyFileSync(file, copy); return { file, copy }; });
+    let r;
+    try { r = await fn(); } catch (e) {
+      for (const c of copies) { try { fs.copyFileSync(c.copy, c.file); } catch (x) { logLine(`[live] Zurückspielen: ${x.message}`); } }
+      fs.rm(dir, { recursive: true, force: true }, () => {});
+      throw e;
+    }
+    fs.writeFileSync(path.join(dir, 'stand.json'), JSON.stringify({ label, files: copies.map((c) => ({ ...c, after: stamp(c.file) })) }));
+    for (const d of undoList().slice(0, -5)) fs.rmSync(path.join(undoRoot(), d), { recursive: true, force: true });
+    return { ...r, files: (r.files || []).map(inSession), undo: undoList().length };
+  }
+  const notBlocked = (keys) => { for (const k of keys || []) if (blenderSessions.has(k)) throw new Error('Das Modell ist gerade in Blender geöffnet – bitte dort zuerst „Speichern & zurück“ und Blender schließen.'); };
+  handle('live:apply', async ({ textures, stickers, models, ytd, vehicle, keys, label }) => {
+    notBlocked(keys);
+    const dir = liveDir('live-tmp');
+    fs.mkdirSync(dir, { recursive: true });
+    let n = 0;
+    const raw = (px) => { const f = path.join(dir, `${n++}.raw`); fs.writeFileSync(f, Buffer.from(px.buffer, px.byteOffset, px.byteLength)); return f; };
+    try {
+      const tex = (textures || []).map(({ pixels, ...t }) => ({ ...t, file: abs(t.file), raw: raw(pixels) }));
+      const st = (stickers || []).map(({ pixels, ...t }) => ({ ...t, raw: raw(pixels) }));
+      const mdl = st.length ? (models || []).map(abs) : [];
+      const y = st.length && ytd ? abs(ytd) : '';
+      return await withUndo([...tex.map((t) => t.file), ...mdl, ...(y ? [y] : [])], label || '', () =>
+        call('live.apply', { textures: tex, stickers: st, models: mdl, ytd: y, vehicle: vehicle ? 'true' : 'false', backupDir: backupDir() }));
+    } finally { fs.rm(dir, { recursive: true, force: true }, () => {}); }
+  });
+  handle('live:undoInfo', async () => ({ count: undoList().length }));
+  handle('live:undo', async ({ keys }) => {
+    notBlocked(keys);
+    const last = undoList().pop();
+    if (!last) throw new Error('Es gibt nichts zum Zurücknehmen.');
+    const dir = path.join(undoRoot(), last);
+    const st = JSON.parse(fs.readFileSync(path.join(dir, 'stand.json'), 'utf8'));
+    if (st.files.some((f) => stamp(f.file) !== f.after)) throw new Error('Die Dateien wurden danach noch geändert – automatisches Zurücknehmen würde diese Änderungen löschen.');
+    for (const f of st.files) fs.copyFileSync(f.copy, f.file);
+    fs.rmSync(dir, { recursive: true, force: true });
+    return { files: st.files.map((f) => inSession(f.file)), label: st.label, count: undoList().length };
+  });
+  handle('live:stickers', async ({ file, ytds }) => call('live.stickers', { file: abs(file), ytds: (ytds || []).map(abs) }));
+  handle('live:removeStickers', async ({ models, names, ytds, keys }) => {
+    notBlocked(keys);
+    const mdl = (models || []).map(abs), y = (ytds || []).map(abs);
+    return withUndo([...mdl, ...y], 'Aufkleber entfernt', () => call('live.removeStickers', { models: mdl, names, ytds: y, backupDir: backupDir() }));
   });
 
   // Replace → Addon / Umbenennen
