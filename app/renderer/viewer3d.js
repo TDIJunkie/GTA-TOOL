@@ -434,13 +434,26 @@ async function sceneLoad(items, entities, { keepCamera = false } = {}) {
   if (gridHelper) gridHelper.visible = false;
   hookPicking();
   ensureTransformControls();
-  if (!keepCamera) fitObject(sceneRoot);
+  if (!keepCamera) fitScene();
   if (keepSel) sceneSelect(keepSel);
   needsRender = true;
 }
 
-function fitObject(obj) {
-  const box = new THREE.Box3().setFromObject(obj);
+/** Kamera auf die Szene ausrichten – ohne Ausreißer (manche Interiors enthalten Objekte, die kilometerweit entfernt stehen). */
+function fitScene() {
+  if (!sceneRoot) return;
+  const objs = sceneRoot.children;
+  const median = (a) => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1] || 0; };
+  const mid = new THREE.Vector3(median(objs.map((o) => o.position.x)), median(objs.map((o) => o.position.y)), median(objs.map((o) => o.position.z)));
+  const dist = objs.map((o) => o.position.distanceTo(mid));
+  const limit = Math.max(60, median(dist) * 8);
+  const box = new THREE.Box3();
+  objs.forEach((o, i) => { if (dist[i] <= limit) box.expandByObject(o); });
+  fitObject(sceneRoot, box);
+}
+
+function fitObject(obj, ownBox) {
+  const box = ownBox || new THREE.Box3().setFromObject(obj);
   if (box.isEmpty()) return;
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
@@ -997,6 +1010,6 @@ function setPointMarkers(points, color = '#ffcc00') {
 }
 
 window.Viewer3D = { worldShow, worldAdd, worldSetObject, worldModeSet, worldSnap, worldSetValues, worldFocusObject, worldHide, worldOn, worldHas, mapShow, mapHide, mapFocus, mapSetMarker, mapOn, mapIsActive, animLoadRig, animSetClip, animPlay, animSeek, animSpeed, animSetLoop, animSetFollow, animOn, animState, animHasRig, animFit, animDispose, renderNow: () => { controls.update(); renderer.render(scene, camera); },
-  sceneLoad, sceneSelect, sceneFocus, sceneMode, sceneUpdate, sceneFilter, sceneSetCollision, sceneOn, sceneClear, fitObject: () => sceneRoot && fitObject(sceneRoot),
+  sceneLoad, sceneSelect, sceneFocus, sceneMode, sceneUpdate, sceneFilter, sceneSetCollision, sceneOn, sceneClear, fitObject: () => fitScene(),
    setMainOffset, setMainUv, setGround, fitAll, mount, pickPoint, setPointMarkers, load, loadOverlay, clearOverlay, clear, setExtras, setPaint, resetView, view, debugInfo };
 window.dispatchEvent(new Event('viewer3d-ready'));

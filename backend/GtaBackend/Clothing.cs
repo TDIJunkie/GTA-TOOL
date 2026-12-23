@@ -287,7 +287,7 @@ public static class Clothing
             {
                 foreach (var t in Textures.TexList(Textures.Open(Path.Combine(sessionDir, src))))
                 {
-                    File.WriteAllBytes(Path.Combine(texDir, Textures.Safe(t.Name) + ".dds"), DDSIO.GetDDSFile(t));
+                    File.WriteAllBytes(Path.Combine(texDir, Textures.Safe(t.Name) + ".dds"), Textures.DdsFile(t));
                     count++;
                 }
             }

@@ -25,6 +25,7 @@ public static class Weapons
         ("weaponanimations", "WEAPON_ANIMATIONS_FILE"),
         ("pedpersonality", "PED_PERSONALITY_FILE"),
         ("weapons", "WEAPONINFO_FILE"),
+        ("weaponskins", "WEAPONINFO_FILE_PATCH"),   // Zusatz-Skins: ergänzt vorhandene GTA-Waffen (WeaponSkins)
     };
 
     static string RootKind(string root) => root switch
@@ -37,7 +38,7 @@ public static class Weapons
         _ => "other",
     };
 
-    static string Val(XElement e, string name)
+    internal static string Val(XElement e, string name)
     {
         var c = e.Element(name);
         if (c == null) return null;
@@ -63,6 +64,7 @@ public static class Weapons
             try { doc = MetaData.LoadXml(f); }
             catch (Exception ex) { warnings?.Add($"{Path.GetFileName(f)} ist fehlerhaft und wurde übersprungen ({ex.Message.Split('\n')[0]})."); continue; }
             var kind = RootKind(doc.Root?.Name.LocalName ?? "");
+            if (kind == "weapons" && WeaponSkins.IsSkinWeapons(rel)) kind = "weaponskins";
             res.Add(new MetaFile { Rel = rel, Full = f, Kind = kind, Doc = doc });
         }
         return res;
@@ -92,10 +94,10 @@ public static class Weapons
         var orig = Path.Combine(sessionDir, "original");
         if (Directory.Exists(orig))
         {
-            var rx = new Regex(@"AddTextEntry\s*\(\s*['""]([^'""]+)['""]\s*,\s*['""]([^'""]*)['""]");
+            var rx = new Regex(@"AddTextEntry\s*\(\s*['""]([^'""]+)['""]\s*,\s*(?:'((?:\\.|[^'\\])*)'|""((?:\\.|[^""\\])*)"")");
             foreach (var f in Directory.EnumerateFiles(orig, "*.lua", SearchOption.AllDirectories))
             {
-                try { foreach (Match m in rx.Matches(File.ReadAllText(f))) res.Keys[m.Groups[1].Value] = m.Groups[2].Value; } catch { }
+                try { foreach (Match m in rx.Matches(File.ReadAllText(f))) res.Keys[m.Groups[1].Value] = Regex.Replace(m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value, @"\\(.)", "$1"); } catch { }
             }
         }
         foreach (var kv in VehicleConvert.LoadLabels(sessionDir)) res.Keys[kv.Key] = kv.Value;
@@ -237,6 +239,14 @@ public static class Weapons
             }
         }
 
+        // Zusatz-Skins für Original-Waffen
+        var skins = WeaponSkins.List(sessionDir, k => LabelText(labels, k));
+        foreach (var sk in skins)
+        {
+            foreach (var m in sk.Magazines.Prepend(sk.Model)) ModelRef(m, sk.Component);
+            if (!models.ContainsKey(sk.Model)) warnings.Add($"Skin „{sk.Label}“: Das Modell {sk.Model}.ydr fehlt.");
+        }
+
         // Modelle ohne Meta-Eintrag: Replace einer GTA-Waffe bzw. lose Teile
         var unused = models.Values.Where(x => ((List<string>)x["usedBy"]).Count == 0).ToList();
         var replaces = unused.Where(x => ((string)x["name"]).StartsWith("w_")).ToList();
@@ -255,6 +265,7 @@ public static class Weapons
         return new
         {
             weapons,
+            skins,
             models = models.Values.ToList(),
             replaces = replaces.Select(x => x["name"]).ToList(),
             others = others.Select(x => x["name"]).ToList(),
@@ -294,7 +305,12 @@ public static class Weapons
         throw new UserError($"Die Waffe {weapon} wurde in keiner weapons.meta gefunden.");
     }
 
-    static void SaveXml(XDocument doc, string file)
+    /// <summary>CWeaponInfo aus einer weapons.meta des Pakets (nicht aus den Skin-Metas), sonst null.</summary>
+    internal static XElement FindWeaponInfo(string sessionDir, string weapon) =>
+        Metas(sessionDir, null).Where(m => m.Kind == "weapons").SelectMany(m => m.Doc.Descendants("Item"))
+            .FirstOrDefault(x => (string)x.Attribute("type") == "CWeaponInfo" && string.Equals(Val(x, "Name"), weapon, StringComparison.OrdinalIgnoreCase));
+
+    internal static void SaveXml(XDocument doc, string file)
     {
         var settings = new System.Xml.XmlWriterSettings { Indent = true, Encoding = new UTF8Encoding(false) };
         using var w = System.Xml.XmlWriter.Create(file, settings);
@@ -311,15 +327,28 @@ public static class Weapons
         public bool Part { get; set; }       // Aufsatz/Magazin statt Waffe
     }
 
-    public class GtaCatalog { public List<GtaWeapon> Items { get; set; } = new(); }
+    public class GtaInfo { public string Model { get; set; } public string Xml { get; set; } }          // CWeaponInfo (für Zusatz-Skins)
+    public class GtaComponent { public string Model { get; set; } public string Type { get; set; } }
+
+    const int CatalogVersion = 2;
+
+    public class GtaCatalog
+    {
+        public int Version { get; set; }
+        public List<GtaWeapon> Items { get; set; } = new();
+        public Dictionary<string, GtaInfo> Infos { get; set; } = new();
+        public Dictionary<string, GtaComponent> Components { get; set; } = new();
+        public Dictionary<string, string> Txds { get; set; } = new();   // Modell → Texturdatei, nur wenn sie anders heißt
+    }
 
     static GtaCatalog gtaCatalog;
 
-    static GtaCatalog LoadGta(string cacheFile)
+    internal static GtaCatalog LoadGta(string cacheFile)
     {
         if (gtaCatalog != null) return gtaCatalog;
         if (!File.Exists(cacheFile)) return null;
         try { gtaCatalog = System.Text.Json.JsonSerializer.Deserialize<GtaCatalog>(File.ReadAllText(cacheFile), Program.JsonOpts); } catch { gtaCatalog = null; }
+        if (gtaCatalog != null && gtaCatalog.Version != CatalogVersion) gtaCatalog = null; // alter Stand → neu einlesen
         return gtaCatalog;
     }
 
@@ -339,6 +368,7 @@ public static class Weapons
         var files = Props.Load(propsCache).Files;
 
         var info = new Dictionary<string, (string name, string label, bool part)>(StringComparer.OrdinalIgnoreCase);
+        var cat = new GtaCatalog { Version = CatalogVersion };
         var de = new Dictionary<uint, string>();
         var en = new Dictionary<uint, string>();
         var archives = Props.GameArchives(gtaPath);
@@ -363,9 +393,25 @@ public static class Weapons
                         var doc = MetaData.ParseXml(text);
                         foreach (var it in doc.Descendants("Item"))
                         {
+                            if (Val(it, "modelName") is { } am && Val(it, "txdName") is { } at && !at.Equals("null", StringComparison.OrdinalIgnoreCase))
+                            {
+                                if (am.Equals(at, StringComparison.OrdinalIgnoreCase)) cat.Txds.Remove(am.ToLowerInvariant()); else cat.Txds[am.ToLowerInvariant()] = at.ToLowerInvariant();
+                                continue;
+                            }
                             var type = (string)it.Attribute("type") ?? "";
                             var model = Val(it, "Model")?.ToLowerInvariant();
                             if (string.IsNullOrEmpty(model) || model == "null") continue;
+                            if (Val(it, "Name") is { } iname)
+                            {
+                                // spätere Archive (Patches) ersetzen frühere Fassungen
+                                if (type == "CWeaponInfo" && iname.StartsWith("WEAPON_") && model.StartsWith("w_"))
+                                {
+                                    var x = new XElement(it);
+                                    x.DescendantNodes().OfType<XComment>().Remove();
+                                    cat.Infos[iname.ToUpperInvariant()] = new GtaInfo { Model = model, Xml = x.ToString(SaveOptions.DisableFormatting) };
+                                }
+                                else if (type.StartsWith("CWeaponComponent")) cat.Components[iname.ToUpperInvariant()] = new GtaComponent { Model = model, Type = type };
+                            }
                             if (type == "CWeaponInfo") info[model] = (Val(it, "Name"), Val(it, "HumanNameHash"), false);
                             else if (type.StartsWith("CWeaponComponent") && !info.ContainsKey(model)) info[model] = (Val(it, "Name"), Val(it, "LocName"), true);
                         }
@@ -393,7 +439,6 @@ public static class Weapons
             return de.TryGetValue(h, out var t) && !string.IsNullOrWhiteSpace(t) ? t : en.TryGetValue(h, out t) && !string.IsNullOrWhiteSpace(t) ? t : null;
         }
 
-        var cat = new GtaCatalog();
         foreach (var f in files.Keys.Where(k => k.StartsWith("w_") && k.EndsWith(".ydr")).OrderBy(k => k))
         {
             var model = f[..^4];
@@ -419,52 +464,63 @@ public static class Weapons
         return new { items = list };
     }
 
-    /// <summary>Dateien einer GTA-Waffe: Modell, _hi-Modell, Texturdatei und +hi-Texturdatei (soweit vorhanden).</summary>
-    static List<string> GtaFiles(string gtaPath, string propsCache, string model, string cacheDir)
+    internal class WeaponFiles
     {
-        var res = new List<string>();
-        foreach (var f in new[] { model + ".ydr", model + "_hi.ydr", model + ".ytd", model + "+hi.ytd" })
+        public string Ydr, Hi, Ytd, YtdHi;
+        public List<string> All => new[] { Ydr, Hi, Ytd, YtdHi }.Where(f => f != null).ToList();
+    }
+
+    /// <summary>Dateien einer GTA-Waffe: Modell, _hi-Modell, Texturdatei und +hi-Texturdatei (soweit vorhanden).</summary>
+    internal static WeaponFiles GtaFiles(string gtaPath, string propsCache, string model, string cacheDir, GtaCatalog cat)
+    {
+        string Get(string f) => Props.ExtractFile(gtaPath, propsCache, f, cacheDir);
+        // Manche Modelle benutzen die Texturdatei eines anderen (weaponarchetypes.meta, txdName)
+        var txd = cat != null && cat.Txds.TryGetValue(model, out var t) ? t : model;
+        return new WeaponFiles
         {
-            var p = Props.ExtractFile(gtaPath, propsCache, f, cacheDir);
-            if (p != null) res.Add(p);
-        }
-        return res;
+            Ydr = Get(model + ".ydr"), Hi = Get(model + "_hi.ydr"),
+            Ytd = Get(txd + ".ytd") ?? Get(model + ".ytd"), YtdHi = Get(txd + "+hi.ytd") ?? Get(model + "+hi.ytd"),
+        };
     }
 
     /// <summary>Für die Vorschau: Waffe in den Cache holen → (Modell, Texturdateien).</summary>
-    public static object GtaExtract(string gtaPath, string propsCache, string model, string cacheDir)
+    public static object GtaExtract(string gtaPath, string propsCache, string cacheFile, string model, string cacheDir)
     {
         model = model.ToLowerInvariant();
-        var files = GtaFiles(gtaPath, propsCache, model, Path.Combine(cacheDir, Session.SafeName(model)));
-        var ydr = files.FirstOrDefault(f => Path.GetFileName(f).Equals(model + ".ydr", StringComparison.OrdinalIgnoreCase))
-                  ?? throw new UserError($"Das Modell {model}.ydr wurde in der GTA-Installation nicht gefunden.");
-        return new { model = ydr, ytds = files.Where(f => f.EndsWith(".ytd", StringComparison.OrdinalIgnoreCase)).ToList() };
+        var files = GtaFiles(gtaPath, propsCache, model, Path.Combine(cacheDir, Session.SafeName(model)), LoadGta(cacheFile));
+        if (files.Ydr == null) throw new UserError($"Das Modell {model}.ydr wurde in der GTA-Installation nicht gefunden.");
+        return new { model = files.Ydr, ytds = files.All.Where(f => f.EndsWith(".ytd", StringComparison.OrdinalIgnoreCase)).ToList() };
     }
 
     /// <summary>Original-GTA-Waffe als Replace ins Paket kopieren (gleiche Dateinamen → ersetzt die Waffe im Spiel).</summary>
-    public static object AddFromGta(string sessionDir, string gtaPath, string propsCache, string model, string cacheDir)
+    public static object AddFromGta(string sessionDir, string gtaPath, string propsCache, string cacheFile, string model, string cacheDir)
     {
         model = model.ToLowerInvariant();
         var s = Stream(sessionDir);
         Directory.CreateDirectory(s);
         if (File.Exists(Path.Combine(s, model + ".ydr"))) throw new UserError($"{model} ist schon geöffnet.");
-        var files = GtaFiles(gtaPath, propsCache, model, Path.Combine(cacheDir, Session.SafeName(model)));
-        if (!files.Any(f => f.EndsWith(".ydr", StringComparison.OrdinalIgnoreCase))) throw new UserError($"Das Modell {model}.ydr wurde in der GTA-Installation nicht gefunden.");
+        var gta = GtaFiles(gtaPath, propsCache, model, Path.Combine(cacheDir, Session.SafeName(model)), LoadGta(cacheFile));
+        if (gta.Ydr == null) throw new UserError($"Das Modell {model}.ydr wurde in der GTA-Installation nicht gefunden.");
         var index = Session.LoadIndex(sessionDir);
-        foreach (var f in files)
+        var added = new List<string>();
+        foreach (var f in gta.All)
         {
             var name = Path.GetFileName(f).ToLowerInvariant();
-            File.Copy(f, Path.Combine(s, name), true);
+            var target = Path.Combine(s, name);
+            // gemeinsame Texturdatei, die schon geöffnet (und evtl. bearbeitet) ist, nicht überschreiben
+            if (name.EndsWith(".ytd") && File.Exists(target)) continue;
+            File.Copy(f, target, true);
             index.RemoveAll(e => e.File.Equals("stream/" + name, StringComparison.OrdinalIgnoreCase));
             index.Add(new Session.IndexEntry { File = "stream/" + name, Origin = "gta/" + name, Source = "gta" });
+            added.Add("stream/" + name);
         }
         Session.SaveIndex(sessionDir, index);
-        return new { model, files = files.Select(f => "stream/" + Path.GetFileName(f).ToLowerInvariant()).ToList() };
+        return new { model, files = added };
     }
 
     // ------------------------------------------------------------------ FiveM-Export
 
-    public static object Export(string sessionDir, string outDir, string resourceName, bool testCommand)
+    public static object Export(string sessionDir, string outDir, string resourceName, bool testCommand, bool skinCommand)
     {
         resourceName = ExportMerge.ResName(string.IsNullOrWhiteSpace(resourceName) ? "waffen" : resourceName);
         var res = Path.Combine(outDir, resourceName);
@@ -501,6 +557,7 @@ public static class Weapons
         var model = (dynamic)Analyze(sessionDir);
         var weaponList = new List<(string name, string label, string text)>();
         foreach (var w in model.weapons) weaponList.Add(((string)w.name, (string)w.label, (string)w.labelText));
+        var skins = (List<WeaponSkins.Skin>)model.skins;
 
         // Namen
         var names = new StringBuilder();
@@ -516,6 +573,11 @@ public static class Weapons
         {
             Directory.CreateDirectory(Path.Combine(res, "client"));
             File.WriteAllText(Path.Combine(res, "client", "names.lua"), names.ToString(), new UTF8Encoding(false));
+        }
+        if (skins.Count > 0)
+        {
+            Directory.CreateDirectory(Path.Combine(res, "client"));
+            File.WriteAllText(Path.Combine(res, "client", WeaponSkins.LuaFile), WeaponSkins.BuildLua(skins, skinCommand), new UTF8Encoding(false));
         }
         if (testCommand)
         {
@@ -544,9 +606,12 @@ public static class Weapons
             fx.AppendLine();
         }
         if (hasNames) fx.AppendLine("client_script 'client/names.lua'");
+        if (skins.Count > 0) fx.AppendLine($"client_script 'client/{WeaponSkins.LuaFile}'");
         if (testCommand) fx.AppendLine("client_script 'client/test.lua'");
         File.WriteAllText(Path.Combine(res, "fxmanifest.lua"), fx.ToString(), new UTF8Encoding(false));
 
+        // Mit weapons.meta sind übrige w_*-Modelle meist Zubehör der Addon-Waffen, kein Replace
+        var replaces = weaponList.Count > 0 ? new List<string>() : ((IEnumerable<object>)model.replaces).Select(x => (string)x).ToList();
         var rd = new StringBuilder();
         rd.AppendLine($"Resource „{resourceName}“ – erstellt mit dem GTA Tool am {DateTime.Now:dd.MM.yyyy HH:mm}");
         rd.AppendLine();
@@ -562,10 +627,24 @@ public static class Weapons
             rd.AppendLine("In eigenen Scripts (Lua):  GiveWeaponToPed(PlayerPedId(), joaat('WEAPON_NAME'), 250, false, true)");
             rd.AppendLine("Inventar-Systeme (ox_inventory, qb-core …) brauchen zusätzlich einen Eintrag mit dem Waffennamen.");
         }
-        else
+        if (skins.Count > 0)
+        {
+            rd.AppendLine("Zusatz-Skins (die Original-Waffen bleiben unverändert):");
+            foreach (var sk in skins) rd.AppendLine($"  {string.Join(", ", sk.Weapons)}  →  {sk.Label}   Komponente: {sk.Component}{(skinCommand ? $"   Befehl: /skin {sk.Command}" : "")}");
+            rd.AppendLine();
+            if (skinCommand) rd.AppendLine("Im Spiel: Waffe in die Hand nehmen, dann /skin (Liste), /skin <name> oder /skin aus (Original).");
+            rd.AppendLine($"Eigenes Script (Client):  exports['{resourceName}']:setSkin('{skins[0].Weapons.FirstOrDefault()}', '{skins[0].Command}')");
+            rd.AppendLine();
+            rd.AppendLine("Wichtig:");
+            rd.AppendLine("  - Nach dem Einbauen oder Ändern den Server ganz neu starten (nicht nur „restart“) – GTA lädt Waffen-Metas nicht zuverlässig im laufenden Spiel nach.");
+            rd.AppendLine($"  - Die Datei {WeaponSkins.WeaponsFile} enthält die Original-Werte der Waffe (Schaden usw.) plus die Skins. Ändert eine andere Resource dieselbe Waffe,");
+            rd.AppendLine("    gilt nur die zuletzt geladene. Alle Skins einer Waffe gehören deshalb in EINE Resource (im GTA Tool einfach zusammen öffnen).");
+            rd.AppendLine();
+        }
+        if (replaces.Count > 0)
         {
             rd.AppendLine("Diese Resource ersetzt vorhandene GTA-Waffen (Replace):");
-            foreach (var x in model.replaces) rd.AppendLine($"  {x}");
+            foreach (var x in replaces) rd.AppendLine($"  {x}");
         }
         if (testCommand)
         {
@@ -573,7 +652,7 @@ public static class Weapons
             rd.AppendLine("Test im Spiel (F8-Konsole oder Chat):  /waffe WEAPON_NAME");
         }
         File.WriteAllText(Path.Combine(res, "LIESMICH.txt"), rd.ToString(), new UTF8Encoding(true));
-        return new { folder = res, files = n, weapons = weaponList.Count, warnings, model = Analyze(sessionDir) };
+        return new { folder = res, files = n, weapons = weaponList.Count, skins = skins.Count, warnings, model = Analyze(sessionDir) };
     }
 
     static string Lua(string s) => (s ?? "").Replace("\\", "\\\\").Replace("'", "\\'");

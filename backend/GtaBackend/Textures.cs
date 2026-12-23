@@ -136,6 +136,38 @@ public static class Textures
 
     public static string ThumbPublic(Texture t, int maxSize) => Thumb(t, maxSize);
 
+    /// <summary>
+    /// Textur als DDS-Datei. Mods haben oft Mipmaps bis 1×1 – für die Stufen unter 4×4 fehlen in GTA-Dateien Bytes, dann lehnt
+    /// texconv (und jedes Bildprogramm) die ganze Datei ab. Unvollständige Stufen am Ende werden deshalb weggelassen.
+    /// </summary>
+    internal static byte[] DdsFile(Texture t)
+    {
+        var dds = DDSIO.GetDDSFile(t);
+        if (dds.Length < 128) return dds;
+        int hdr = dds[84] == 'D' && dds[85] == 'X' && dds[86] == '1' && dds[87] == '0' ? 148 : 128;
+        int block = t.Format switch
+        {
+            TextureFormat.D3DFMT_DXT1 or TextureFormat.D3DFMT_ATI1 => 8,
+            TextureFormat.D3DFMT_DXT3 or TextureFormat.D3DFMT_DXT5 or TextureFormat.D3DFMT_ATI2 or TextureFormat.D3DFMT_BC7 => 16,
+            _ => 0,
+        };
+        int bpp = t.Format switch { TextureFormat.D3DFMT_A8 or TextureFormat.D3DFMT_L8 => 1, TextureFormat.D3DFMT_A1R5G5B5 => 2, _ => 4 };
+        long pos = hdr;
+        int ok = 0;
+        for (int i = 0; i < t.Levels; i++)
+        {
+            long w = Math.Max(1, t.Width >> i), h = Math.Max(1, t.Height >> i);
+            long size = block > 0 ? (w + 3) / 4 * ((h + 3) / 4) * block : w * h * bpp;
+            if (pos + size > dds.Length) break;
+            pos += size;
+            ok++;
+        }
+        if (ok == t.Levels || ok == 0) return dds;
+        Array.Resize(ref dds, (int)pos);
+        BitConverter.GetBytes(ok).CopyTo(dds, 28); // dwMipMapCount
+        return dds;
+    }
+
     static string Thumb(Texture t, int maxSize)
     {
         int mip = 0;
@@ -154,7 +186,7 @@ public static class Textures
         try
         {
             var dds = Path.Combine(tmp, Safe(t.Name) + ".dds");
-            File.WriteAllBytes(dds, DDSIO.GetDDSFile(t));
+            File.WriteAllBytes(dds, DdsFile(t));
             double scale = Math.Min(1.0, maxSize / (double)Math.Max(t.Width, t.Height));
             int tw = Math.Max(4, (int)(t.Width * scale)), th = Math.Max(4, (int)(t.Height * scale));
             Texconv(new[] { "-ft", "png", "-f", "R8G8B8A8_UNORM", "-m", "1", "-w", tw.ToString(), "-h", th.ToString(), "-y", "-o", tmp, "--", dds });
@@ -181,7 +213,7 @@ public static class Textures
         try
         {
             var dds = Path.Combine(tmp, "src.dds");
-            File.WriteAllBytes(dds, DDSIO.GetDDSFile(t));
+            File.WriteAllBytes(dds, DdsFile(t));
             return TextureMaps.LoadPixels(dds, tmp, w, h);
         }
         finally { TryDelete(tmp); }
@@ -224,7 +256,7 @@ public static class Textures
         foreach (var t in list)
         {
             Program.Progress($"Exportiere {t.Name} …", (int)(100.0 * i++ / Math.Max(1, list.Count)));
-            var dds = DDSIO.GetDDSFile(t);
+            var dds = DdsFile(t);
             var baseName = Safe(t.Name);
             if (format == "dds")
             {
@@ -348,7 +380,7 @@ public static class Textures
         var dir = Path.Combine(tmp, "raw_" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(dir);
         var dds = Path.Combine(dir, "t.dds");
-        File.WriteAllBytes(dds, DDSIO.GetDDSFile(t));
+        File.WriteAllBytes(dds, DdsFile(t));
         var outDir = Path.Combine(dir, "out");
         Directory.CreateDirectory(outDir);
         Texconv(new[] { "-f", "B8G8R8A8_UNORM", "-m", "1", "-y", "-o", outDir, "--", dds });

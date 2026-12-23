@@ -372,11 +372,11 @@ const ClothingStudio = (() => {
           }, 'Datei …'),
           h('button.btn', { onclick: async () => { const r = await call('tex:export', { file: t.file, names: [], format: 'png' }, { busyText: 'Wird exportiert …' }); if (r) toast(`Exportiert nach ${r.outDir}`); } }, 'Export'),
           h('button.btn', {
-            title: 'Normal-, Specular-, Roughness-, Metallic-, Displacement- oder Opacity-Map hinzufügen',
+            title: 'Farbtextur, Normal-, Occlusion-, Specular-, Roughness-, Metallic-, Displacement- oder Opacity-Map einbauen',
             disabled: !tex || null,
             onclick: async () => {
               const r = await UI.mapsDialog({ file: t.file, name: tex.name, models: [it.file], mapsInModel: true,
-                hint: 'Normal-, Glanz- und Höhen-Maps werden ins Kleidungsmodell eingebettet und gelten damit für alle Farbvarianten. Opacity ändert nur diese Variante.' });
+                hint: 'Normal-, Glanz- und Höhen-Maps werden ins Kleidungsmodell eingebettet und gelten damit für alle Farbvarianten. Farbe, Occlusion und Opacity ändern nur diese Variante.' });
               if (r) { S.dirty = true; changed(); S.texCache = {}; render(true); }
             },
           }, '🧱 Maps …'),

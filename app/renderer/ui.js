@@ -28,7 +28,7 @@ const UI = (() => {
   }
 
   function toast(text, type = 'ok', ms = 4500) {
-    const t = h('div.toast', text);
+    const t = h('div.toast', { title: 'Anklicken zum Schließen', onclick: () => { if (!String(getSelection())) t.remove(); } }, text);
     if (type !== 'ok') t.classList.add(type);
     document.getElementById('toasts').append(t);
     setTimeout(() => t.remove(), type === 'error' ? Math.max(ms, 8000) : ms);
@@ -68,11 +68,18 @@ const UI = (() => {
 
   function modal({ title, body, buttons = [], wide = false, onClose }) {
     const root = document.getElementById('modal-root');
-    const close = () => { back.remove(); document.removeEventListener('keydown', onKey); onClose && onClose(); };
-    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    let closed = false;
+    const close = () => { if (closed) return; closed = true; back.remove(); document.removeEventListener('keydown', onKey); onClose && onClose(); };
+    // Esc schließt nur den obersten Dialog (nicht alle, die übereinander liegen) und nicht, während gerade gearbeitet wird
+    const onKey = (e) => { if (e.key === 'Escape' && root.lastElementChild === back && !running && !busyCount) { e.stopImmediatePropagation(); close(); } };
+    let running = false;
     const foot = buttons.length
       ? h('div.modal-foot', buttons.map((b) => h(`button.btn${b.primary ? '.primary' : ''}${b.danger ? '.danger' : ''}`, {
-        onclick: async () => { const keep = b.onClick ? await b.onClick(close) : false; if (keep !== true) close(); },
+        onclick: async () => {
+          if (running) return;   // Doppelklick: Aktion nicht zweimal ausführen
+          running = true;
+          try { const keep = b.onClick ? await b.onClick(close) : false; if (keep !== true) close(); } finally { running = false; }
+        },
       }, b.label)))
       : null;
     const box = h(`div.modal${wide ? '.wide' : ''}`,
@@ -101,17 +108,22 @@ const UI = (() => {
   }
 
   /** Sieht der Name nach einer Material-Map aus (nicht nach einer Farbtextur)? */
-  const isMapName = (n) => /_(n|s|h|nrm)$|_(normal|spec|bump|height)(_|$)/i.test(String(n || ''));
+  const isMapName = (n) => /_(n|s|h|nm|nrm|am|dpal|pal)$|_(normal|spec|bump|height)(_|$)/i.test(String(n || ''));
 
   /**
-   * Dialog: Material-Maps (Normal, Specular, Roughness, Metallic, Displacement, Opacity) zu einer Farbtextur hinzufügen.
+   * Dialog: Farbtextur und Material-Maps (Normal, Occlusion, Specular, Roughness, Metallic, Displacement, Opacity) einbauen.
+   * also: weitere Dateien, die dieselben Bilder bekommen ([{ file, maxSize, detailFile }], z. B. die +hi-Texturdatei einer Waffe).
+   * scope: Modelle, die diese Texturdatei benutzen (nur deren Materialien werden angepasst; leer = selbst suchen).
+   * detailFile: unbearbeitete Texturdatei, aus der bei kachelbaren Materialien Kanten und Gravuren übernommen werden.
    * models: Modelldateien, deren Materialien angepasst werden sollen (leer = Ordner der Texturdatei durchsuchen).
    * mapsInModel: Maps ins Modell einbetten (Kleidung: gilt dann für alle Farbvarianten).
    * Liefert das Ergebnis des Backends oder null.
    */
-  function mapsDialog({ file, name, models = [], mapsInModel = false, hint }) {
+  function mapsDialog({ file, name, models = [], mapsInModel = false, scope = [], also = [], maxSize = 0, detailFile = null, title, hint }) {
     const kinds = [
+      { key: 'color', label: 'Farbtextur (Base Color)', icon: '🎨', info: 'Ersetzt die Farbe. Leer lassen = Farbe bleibt, wie sie ist.' },
       { key: 'normal', label: 'Normal-Map', icon: '🟪', info: 'Feine Oberflächen-Details (Beulen, Nähte, Fugen).' },
+      { key: 'occlusion', label: 'Occlusion-Map (AO)', icon: '🌑', info: 'Schatten in Fugen und Ecken. Hell = frei, dunkel = verdeckt.' },
       { key: 'specular', label: 'Specular-Map', icon: '✨', info: 'Wie stark die Fläche glänzt.' },
       { key: 'roughness', label: 'Roughness-Map', icon: '🪨', info: 'Hell = rau/matt, dunkel = glatt.' },
       { key: 'metallic', label: 'Metallic-Map', icon: '🔩', info: 'Hell = Metall.' },
@@ -120,10 +132,56 @@ const UI = (() => {
     ];
     const maps = {};
     let flip = false;
+    let ao = 80;
+    // Dateinamen aus Texturprogrammen (Substance, Poly Haven, Blender …) der passenden Map zuordnen
+    const guess = (p) => {
+      const n = base(p).toLowerCase().replace(/\.[^.]+$/, '');
+      const has = (re) => new RegExp(`(^|[^a-z])(${re})([^a-z]|$)`).test(n);
+      if (has('normal(gl|dx|opengl|directx)?|nor|nrm|norm|n')) return 'normal';
+      if (has('ao|occlusion|ambientocclusion|occ')) return 'occlusion';
+      if (has('roughness|rough|r')) return 'roughness';
+      if (has('metallic|metalness|metal|m')) return 'metallic';
+      if (has('specular|spec|s')) return 'specular';
+      if (has('height|displacement|disp|h')) return 'height';
+      if (has('opacity|alpha|mask')) return 'opacity';
+      if (has('basecolor|base|color|colour|albedo|diffuse|diff|col|d|farbe')) return 'color';
+      return null;
+    };
     return new Promise((resolve) => {
       let result = null;
       const rows = h('div.list');
+      const aoVal = h('span.mono', `${ao} %`);
+      const aoRow = h('label.row.gap-s', { style: { marginTop: '8px', alignItems: 'center' } }, 'Stärke der Occlusion',
+        h('input', { type: 'range', min: 10, max: 100, step: 5, value: ao, style: { flex: '1', maxWidth: '260px' }, oninput: (e) => { ao = Number(e.target.value); aoVal.textContent = `${ao} %`; } }), aoVal);
+      // Kachelbares Material (Gold, Holz, Carbon …) oder fertige, zur UV-Aufteilung passende Textur
+      const tileBox = h('input', { type: 'radio', name: 'mapsart', onchange: () => draw() });
+      const uvBox = h('input', { type: 'radio', name: 'mapsart', checked: true, onchange: () => draw() });
+      const tileSel = h('select', { style: { minWidth: '0' } }, [1, 2, 3, 4, 6, 8, 12].map((n) => h('option', { value: n, selected: n === 3 || null }, `${n}×`)));
+      const keepBox = h('input', { type: 'checkbox', checked: true });
+      const tileRow = h('div.row.gap-s.wrap', { style: { alignItems: 'center', margin: '4px 0 0 24px' } }, h('span.small', 'Muster wiederholen'), tileSel,
+        h('label.check.small', { style: { marginTop: '0' } }, keepBox, 'Details behalten (Kanten, Gravuren, vorhandene Normal-Map)'));
+      const kindBox = h('div', { style: { marginBottom: '8px' } },
+        h('label.check', uvBox, h('span', 'Fertige Textur ', h('span.muted.small', '– passt genau zur Aufteilung dieser Textur'))),
+        h('label.check', tileBox, h('span', 'Kachelbares Material ', h('span.muted.small', '– z. B. Gold, Holz, Carbon von Poliigon, Poly Haven, ambientCG'))),
+        tileRow);
+      const flipBox = h('input', { type: 'checkbox', onchange: (e) => { flip = e.target.checked; } });
+      const several = async () => {
+        const list = await call('dialog:open', { kind: 'images' });
+        if (!list || !list.length) return;
+        const left = [];
+        for (const p of list) {
+          const k = guess(p);
+          if (!k || maps[k]) { left.push(base(p)); continue; }
+          maps[k] = p;
+          if (/poliigon|polyhaven|poly_haven|ambientcg|seamless|tileable|kachel|[_-][124816]+k([_.-]|$)/i.test(base(p))) tileBox.checked = true;
+          if (k === 'normal' && /gl|opengl/i.test(base(p).replace(/^.*nor/i, ''))) { flip = true; flipBox.checked = true; }
+        }
+        draw();
+        if (left.length) toast(`Nicht zugeordnet: ${left.join(', ')} – bitte unten von Hand wählen.`, 'warn', 9000);
+      };
       const draw = () => {
+        tileRow.style.display = tileBox.checked ? '' : 'none';
+        aoRow.style.display = maps.occlusion ? '' : 'none';
         rows.replaceChildren(...kinds.map((k) => h('div.list-row',
           h('span', k.icon),
           h('div.grow', h('div.name', k.label), h('div.muted.small', maps[k.key] ? base(maps[k.key]) : k.info)),
@@ -137,15 +195,18 @@ const UI = (() => {
       };
       draw();
       const body = h('div',
-        h('p.muted.small', `Für die Farbtextur „${name}“. GTA kennt nur Normal-, Glanz- und Höhen-Maps: Specular, Roughness und Metallic werden zu einer GTA-Glanz-Map zusammengerechnet, Opacity kommt in den Alpha-Kanal der Farbtextur. Die Maps werden automatisch in den Materialien eingetragen, die diese Textur benutzen.`),
+        h('p.muted.small', `Für die Textur „${name}“. Alles ist optional – wähle nur, was du hast. GTA kennt nur Normal-, Glanz- und Höhen-Maps: Specular, Roughness und Metallic werden zu einer Glanz-Map zusammengerechnet, Occlusion wird in Farbe und Glanz eingerechnet, Opacity kommt in den Alpha-Kanal. Die Materialien passt das Tool selbst an.`),
         hint ? h('p.muted.small', hint) : null,
+        h('div.row.gap-s', { style: { marginBottom: '8px' } }, h('button.btn.small', { onclick: several, title: 'z. B. pistole_basecolor.png, pistole_normal.png, pistole_ao.png …' }, '📂 Alle Bilder auf einmal wählen (Zuordnung nach Dateinamen)')),
+        kindBox,
         rows,
+        aoRow,
         h('label.row.gap-s', { style: { marginTop: '8px' } },
-          h('input', { type: 'checkbox', onchange: (e) => { flip = e.target.checked; } }),
+          flipBox,
           'Normal-Map ist im OpenGL-Format (Grün umdrehen – z. B. von Blender/Substance „OpenGL“)'),
-        h('p.muted.small', 'Vorher wird eine Sicherung angelegt.'));
+        h('p.muted.small', 'Vorher wird eine Sicherung angelegt. Tipp: Occlusion nur einmal einbauen – jedes weitere Mal wird die Farbe dunkler (oder die Farbtextur gleich mit auswählen).'));
       modal({
-        title: '🧱 Material-Maps hinzufügen',
+        title: title || '🧱 Farbe & Material-Maps',
         body,
         wide: true,
         buttons: [
@@ -155,8 +216,14 @@ const UI = (() => {
             primary: true,
             onClick: async () => {
               if (!Object.keys(maps).length) { toast('Bitte mindestens ein Bild wählen.', 'error'); return true; }
-              const r = await call('tex:addMaps', { file, name, maps, flipGreen: flip, models, mapsInModel }, { busyText: 'Maps werden eingebaut …' });
+              const args = { name, maps, flipGreen: flip, aoStrength: ao / 100, models, mapsInModel, scope, tile: tileBox.checked ? Number(tileSel.value) : 0, keepDetail: keepBox.checked };
+              const r = await call('tex:addMaps', { ...args, file, maxSize, detailFile }, { busyText: 'Maps werden eingebaut …' });
               if (!r) return true;
+              for (const x of also) {
+                const r2 = await call('tex:addMaps', { ...args, file: x.file, maxSize: x.maxSize || 0, detailFile: x.detailFile || null }, { busyText: `Maps werden auch in ${base(x.file)} eingebaut …` });
+                if (r2) r.files = [...new Set([...(r.files || []), ...(r2.files || [])])];
+                else r.warnings = [...(r.warnings || []), `In ${base(x.file)} konnten die Maps nicht eingebaut werden.`];
+              }
               result = r;
               const w = (r.warnings || []);
               toast(`✓ ${r.created.length ? r.created.join(', ') : 'Maps'} eingebaut${r.materials ? ` · ${r.materials} Material(ien) angepasst` : ''}.`, 'ok', 8000);

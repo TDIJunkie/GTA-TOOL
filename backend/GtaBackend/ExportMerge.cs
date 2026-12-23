@@ -69,6 +69,7 @@ public static class ExportMerge
     static bool GeneratedExtra(string rel)
     {
         var n = Path.GetFileName(rel).ToLowerInvariant();
+        if (n == WeaponSkins.LuaFile) return false; // Zusatz-Skins brauchen ihr Script (Skin-Liste, Namen)
         return n is "fxmanifest.lua" or "__resource.lua" or "liesmich.txt" || n.EndsWith(".lua");
     }
 
@@ -185,6 +186,12 @@ public static class ExportMerge
             {
                 var p = MapPath(m.Groups[2].Value, pathMap);
                 if (!Mentions(text, p) && !IsOriginal(p)) addData.Add($"data_file '{m.Groups[1].Value}' '{p}'");
+            }
+            foreach (Match m in Regex.Matches(gtext, @"client_script\s+'([^']+)'"))
+            {
+                if (GeneratedExtra(m.Groups[1].Value)) continue;
+                var p = MapPath(m.Groups[1].Value, pathMap);
+                if (!Mentions(text, p) && !IsOriginal(p)) addData.Add($"client_script '{p}'");
             }
             if (addFiles.Count + addData.Count > 0)
             {

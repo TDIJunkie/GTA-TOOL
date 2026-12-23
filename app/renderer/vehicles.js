@@ -454,8 +454,8 @@ const VehicleStudio = (() => {
           h('button.btn', { title: 'In Paint.NET öffnen – speichern ersetzt die Textur automatisch', onclick: () => editTex(file, t.name) }, 'Ersetzen'),
           h('button.btn', { title: 'Durch eine Bilddatei ersetzen (PNG, JPG, DDS …)', onclick: () => replaceTex(file, t.name, refresh) }, 'Datei …'),
           UI.isMapName(t.name) ? null : h('button.btn', {
-            title: 'Normal-, Specular-, Roughness-, Metallic-, Displacement- oder Opacity-Map hinzufügen',
-            onclick: async () => { const r = await UI.mapsDialog({ file, name: t.name }); if (r) { S.texCache = {}; await refresh(t.name); } },
+            title: 'Farbtextur, Normal-, Occlusion-, Specular-, Roughness-, Metallic-, Displacement- oder Opacity-Map einbauen',
+            onclick: async () => { const r = await UI.mapsDialog({ file, name: t.name, scope: modelsUsing(file) }); if (r) { S.texCache = {}; await refresh(t.name); } },
           }, '🧱 Maps …'),
           h('button.btn.danger', {
             title: 'Diese Textur löschen',
@@ -471,6 +471,17 @@ const VehicleStudio = (() => {
     }
     updateCount();
     return h('div', toolbar, grid);
+  }
+
+  /** Modelle, die diese Texturdatei benutzen (Fahrzeug, Hochdetail, Tuningteile) – nur deren Materialien bekommen neue Maps. */
+  function modelsUsing(file) {
+    const res = new Set();
+    for (const v of (S.model && S.model.vehicles) || []) {
+      const own = v.ytds.includes(file);
+      if (own) { res.add(v.file); res.add(v.hiFile); }
+      for (const p of v.parts) if (own || p.ytd === file) { res.add(p.file); res.add(p.hiFile); }
+    }
+    return [...res].filter(Boolean);
   }
 
   async function editTex(file, name) {

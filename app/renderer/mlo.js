@@ -74,6 +74,7 @@ const MloStudio = (() => {
   }
 
   async function show() {
+    S.lastMloShown = null;   // Kamera neu ausrichten – die 3D-Ansicht hat inzwischen evtl. ein anderes Studio benutzt
     await call('studio:set', { studio: 'mlo' }, { quiet: true });
     renderAll();
   }
@@ -273,8 +274,16 @@ const MloStudio = (() => {
   const curMlo = () => S.model && S.model.mlos.find((x) => x.key === S.mloKey);
   const entity = (id) => S.scene && S.scene.entities.find((e) => e.id === id);
 
+  let sceneSeq = 0;
   async function loadScene(keepCamera) {
-    S.scene = await call('mlo:scene', { key: S.mloKey });
+    // Großes Interior lädt lange: Wird inzwischen ein anderes Studio oder Interior geöffnet, hier aufhören – die 3D-Ansicht
+    // und die Sitzung im Hintergrund gehören dann schon dem anderen.
+    const my = ++sceneSeq;
+    const gone = () => my !== sceneSeq || App.view !== 'mlo';
+    if (!keepCamera && window.Viewer3D) { window.Viewer3D.clear(); window.Viewer3D.sceneClear(); }
+    const sc = await call('mlo:scene', { key: S.mloKey });
+    if (gone()) return;
+    S.scene = sc;
     if (!S.scene) return;
     const status = document.querySelector('#ms-content .viewer-status');
     const items = [];
@@ -287,7 +296,10 @@ const MloStudio = (() => {
       if (!glbCache.has(key)) {
         glbCache.set(key, window.api.invoke('mlo:archGlb', { name: a.name, version: S.version[a.name] || 0 }).then((r) => (r.ok ? r.data.glb : null)));
       }
-      items.push({ name: a.name, glb: await glbCache.get(key) });
+      const glb = await glbCache.get(key);
+      if (!glb) glbCache.delete(key);   // Fehler nicht merken – beim nächsten Mal neu versuchen
+      if (gone()) return;
+      items.push({ name: a.name, glb });
     }
     const V = window.Viewer3D;
     await V.sceneLoad(items, S.scene.entities, { keepCamera });
@@ -297,6 +309,7 @@ const MloStudio = (() => {
     const miss = S.scene.archetypes.filter((a) => a.source === 'missing').length;
     if (status) status.textContent = `${S.scene.entities.length} Objekte · ${S.scene.archetypes.length} Modelle${miss ? ` · ${miss} nicht gefunden (orange Boxen)` : ''}`;
     renderMissing();
+    return true;
   }
 
   /** Hinweis: Objekte, deren Modell weder im Paket noch in GTA existiert (z. B. Türen aus einem Extra-Paket). */
@@ -390,7 +403,8 @@ const MloStudio = (() => {
       V.mount(viewer);
       V.sceneOn((id) => { S.entityId = id; renderEntity(); highlightList(); }, onMoved);
       const keep = S.scene && S.lastMloShown === S.mloKey;
-      if (!S.scene || !keep) await loadScene(false); else await loadScene(true);
+      const done = await loadScene(!!(S.scene && keep));
+      if (!done) return;
       S.lastMloShown = S.mloKey;
       V.sceneMode(S.mode);
       renderEntity(); renderList();
@@ -803,7 +817,7 @@ const MloStudio = (() => {
           }, 'Datei …'),
           h('button.btn', { onclick: async () => { const r = await call('tex:export', { file, names: [t.name], format: 'png' }, { busyText: 'Wird exportiert …' }); if (r) toast(`Exportiert nach ${r.outDir}`); } }, 'Export'),
           UI.isMapName(t.name) ? null : h('button.btn', {
-            title: 'Normal-, Specular-, Roughness-, Metallic-, Displacement- oder Opacity-Map hinzufügen',
+            title: 'Farbtextur, Normal-, Occlusion-, Specular-, Roughness-, Metallic-, Displacement- oder Opacity-Map einbauen',
             onclick: async () => {
               const r = await UI.mapsDialog({ file, name: t.name });
               if (r) { S.texCache = {}; for (const f of r.files || []) changedFile(f); refresh(); }

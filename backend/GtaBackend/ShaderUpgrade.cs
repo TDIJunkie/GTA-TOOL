@@ -146,6 +146,8 @@ public static class ShaderUpgrade
         "parallax", "cable", "clouds", "sky", "minimap", "radar", "ptfx", "silhouettelayer", "distance", "albedo", "blend",
         "batch", "tnt", "um", "wrinkle", "palette", "dpm", "cubemap", "reflect", "detail", "wet", "lod", "fur", "enveff",
     };
+    // Diese Modelle funktionieren nur mit Shadern ihrer eigenen Familie (Knochen, Tönung, Lack …) – nie auf einen Welt-Shader wechseln
+    static readonly string[] Bound = { "vehicle", "weapon", "ped", "cloth" };
     static readonly HashSet<string> Neutral = new(StringComparer.OrdinalIgnoreCase) { "default", "normal", "spec", "diffspec", "pxm" };
 
     /// <summary>Passenden Ziel-Shader wählen: hat alle benötigten Map-Plätze und ist dem jetzigen Shader möglichst ähnlich.</summary>
@@ -162,6 +164,7 @@ public static class ShaderUpgrade
             if (!tp.Contains(Diffuse) || !need.All(tp.Contains)) continue;
             var tok = t.Name.Split('_').ToHashSet(StringComparer.OrdinalIgnoreCase);
             if (tok.Any(x => Families.Contains(x) && !curTok.Contains(x))) continue;
+            if (Bound.Any(x => curTok.Contains(x) && !tok.Contains(x))) continue;
             int score = 0;
             score += 100 * curTok.Count(x => !tok.Contains(x));                       // Eigenschaft ginge verloren (z. B. emissive)
             score += 10 * tok.Count(x => !curTok.Contains(x) && !Neutral.Contains(x)); // zusätzliche Eigenschaft
@@ -252,8 +255,16 @@ public static class ShaderUpgrade
                     var cur = ps.Select(ParamHash).ToHashSet();
                     if (need.All(cur.Contains)) continue;
                     var curHash = NameHash(sh.Element("Name")?.Value);
-                    var t = Pick(curHash, cur, need.Union(cur.Where(c => c == Bump || c == Spec || c == Height)).ToHashSet());
+                    var want = need.Union(cur.Where(c => c == Bump || c == Spec || c == Height)).ToHashSet();
+                    var t = Pick(curHash, cur, want);
                     var curLabel = names.TryGetValue(curHash, out var cn) ? cn : sh.Element("Name")?.Value;
+                    if (t == null && want.Contains(Height) && !cur.Contains(Height))
+                    {
+                        // Höhen-Maps gibt es nur für wenige Materialien → wenigstens Normal- und Glanz-Map ermöglichen
+                        want.Remove(Height);
+                        if (want.All(cur.Contains)) { failed.Add($"{diff} ({curLabel})"); continue; }
+                        t = Pick(curHash, cur, want);
+                    }
                     if (t == null) { failed.Add($"{diff} ({curLabel})"); continue; }
 
                     // ---- Shader neu aufbauen: Reihenfolge und Standardwerte aus der GTA-Vorlage, vorhandene Werte übernehmen

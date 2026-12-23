@@ -33,7 +33,8 @@ if (process.env.GTA_TOOL_HIDDEN) {
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 let settings = {};
 function loadSettings() {
-  try { settings = JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); } catch { settings = {}; }
+  const read = (f) => { try { const s = JSON.parse(fs.readFileSync(f, 'utf8')); return s && typeof s === 'object' ? s : null; } catch { return null; } };
+  settings = read(settingsFile()) || read(`${settingsFile()}.bak`) || {};
   let changed = false;
   if (!settings.gtaPath) { settings.gtaPath = detectGta(); changed = true; }
   if (!settings.blenderPath) { settings.blenderPath = detectBlender(); changed = true; }
@@ -43,7 +44,17 @@ function loadSettings() {
 }
 function saveSettings() {
   fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
-  fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2));
+  // Erst vollständig schreiben, dann austauschen – sonst wären nach einem Absturz mitten im Schreiben alle Server und Pfade weg
+  const file = settingsFile(), tmp = `${file}.neu`;
+  const text = JSON.stringify(settings, null, 2);
+  try {
+    fs.writeFileSync(tmp, text);
+    try { fs.copyFileSync(file, `${file}.bak`); } catch { /* noch keine vorhanden */ }
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    logLine(`[einstellungen] ${e.message}`);
+    fs.writeFileSync(file, text);
+  }
 }
 
 /** Ordnername einer Resource (wie im Backend: Session.SafeName). */
@@ -199,13 +210,30 @@ function detectBlender() {
 let backend = null;
 let backendBuf = '';
 let nextId = 1;
+let backendStarts = 0;
 const pending = new Map();
+function failPending(text) {
+  for (const p of pending.values()) p.reject(new Error(text));
+  pending.clear();
+}
 
 function startBackend() {
-  backend = spawn(BACKEND_EXE, [], {
+  backendBuf = '';   // Rest einer abgebrochenen Zeile des vorigen Prozesses verwerfen
+  const proc = spawn(BACKEND_EXE, [], {
     env: { ...process.env, GTA_TOOL_TEXCONV: TEXCONV },
     windowsHide: true,
   });
+  backend = proc;
+  proc.stdin.on('error', (e) => logLine(`[backend] Eingabe: ${e.message}`));
+  proc.on('error', (e) => {
+    // Programm fehlt oder wird blockiert (z. B. Virenscanner) – verständlich melden statt endlos neu zu starten
+    logLine(`[backend] Start fehlgeschlagen: ${e.message}`);
+    if (backend === proc) backend = null;
+    failPending('Das Backend konnte nicht gestartet werden.');
+    send('toast', { type: 'error', text: 'Das Backend (GtaBackend.exe) konnte nicht gestartet werden. Bitte das GTA Tool neu installieren und prüfen, ob ein Virenscanner die Datei blockiert.' });
+  });
+  // Die GTA-Schlüssel liegen nur im Backend-Prozess → nach einem Neustart erneut laden
+  if (backendStarts++ > 0) loadKeys();
   backend.stdout.setEncoding('utf8');
   backend.stdout.on('data', (chunk) => {
     backendBuf += chunk;
@@ -229,8 +257,7 @@ function startBackend() {
   backend.stderr.on('data', (d) => logLine('[backend] ' + d.toString()));
   backend.on('exit', (code) => {
     logLine(`[backend] beendet (${code})`);
-    for (const p of pending.values()) p.reject(new Error('Das Backend wurde unerwartet beendet. Bitte die Aktion wiederholen.'));
-    pending.clear();
+    failPending('Das Backend wurde unerwartet beendet. Bitte die Aktion wiederholen.');
     backend = null;
     if (!app.isQuitting) setTimeout(startBackend, 500);
   });
@@ -247,6 +274,9 @@ function call(method, params = {}) {
 
 const logFile = () => path.join(app.getPath('userData'), 'gta-tool.log');
 function logLine(text) {
+  try {
+    if (!logLine.checked) { logLine.checked = true; if (fs.existsSync(logFile()) && fs.statSync(logFile()).size > 5 * 1024 * 1024) fs.renameSync(logFile(), `${logFile()}.alt`); }
+  } catch { /* egal */ }
   try { fs.appendFileSync(logFile(), `${new Date().toISOString()} ${text.trim()}\n`); } catch { /* egal */ }
 }
 
@@ -296,16 +326,20 @@ function cleanupSession() {
   sessionDir = null;
 }
 function cleanupOldSessions() {
-  try {
-    for (const d of fs.readdirSync(TEMP_ROOT)) {
+  let dirs = [];
+  try { dirs = fs.readdirSync(TEMP_ROOT); } catch { /* gibt es noch nicht */ }
+  for (const d of dirs) {
+    // je Ordner einzeln: ein gesperrter Ordner darf das Aufräumen der übrigen nicht verhindern
+    try {
       const full = path.join(TEMP_ROOT, d);
       const age = Date.now() - fs.statSync(full).mtimeMs;
       if (age > 24 * 3600 * 1000) fs.rmSync(full, { recursive: true, force: true });
-    }
-  } catch { /* gibt es noch nicht */ }
+    } catch { /* gesperrt */ }
+  }
 }
-const backupDir = () => path.join(sessionDir, 'backup');
-const abs = (rel) => (path.isAbsolute(rel) ? rel : path.join(sessionDir, rel));
+const openSession = () => { if (!sessionDir) throw new Error('Es ist nichts geöffnet. Bitte zuerst Dateien öffnen.'); return sessionDir; };
+const backupDir = () => path.join(openSession(), 'backup');
+const abs = (rel) => (path.isAbsolute(rel) ? rel : path.join(openSession(), rel));
 
 // ------------------------------------------------------------------ Dateiüberwachung (Textur bearbeiten)
 
@@ -838,8 +872,10 @@ function registerIpc() {
     rememberImport(paths);
     if (!add || !sessionDir) newSessionDir();
     const r = await call('session.open', { paths, sessionDir });
+    // mehrere Skin-Resources zusammen geöffnet → zu einer vereinen (sonst überschreiben sie sich im Spiel)
+    const mg = await call('weapon.skinMerge', { sessionDir });
     const model = await call('weapon.analyze', { sessionDir });
-    return { ...model, warnings: [...(r.warnings || []).filter((w) => !/keine verwendbaren/.test(w)), ...model.warnings] };
+    return { ...model, merged: mg.merged, warnings: [...(r.warnings || []).filter((w) => !/keine verwendbaren/.test(w)), ...model.warnings] };
   });
   handle('weapon:analyze', async () => call('weapon.analyze', { sessionDir }));
   handle('weapon:setLabel', async ({ weapon, text }) => call('weapon.setLabel', { sessionDir, weapon, text, backupDir: backupDir() }));
@@ -851,7 +887,7 @@ function registerIpc() {
   handle('weapon:gtaBuild', async () => call('weapon.gtaBuild', { gtaPath: settings.gtaPath || '', cacheFile: weaponCache(), propsCache: propsCache() }));
   handle('weapon:gtaSearch', async ({ term, parts }) => call('weapon.gtaSearch', { cacheFile: weaponCache(), term: term || '', parts: parts ? 'true' : 'false' }));
   handle('weapon:gtaPreview', async ({ model }) => {
-    const x = await call('weapon.gtaExtract', { gtaPath: settings.gtaPath || '', propsCache: propsCache(), model, cacheDir: weaponDir() });
+    const x = await call('weapon.gtaExtract', { gtaPath: settings.gtaPath || '', propsCache: propsCache(), cacheFile: weaponCache(), model, cacheDir: weaponDir() });
     const outFile = path.join(TEMP_ROOT, 'gta-vorschau', 'waffen', `${String(model).replace(/[^\w.-]/g, '_')}-${Date.now()}.glb`);
     fs.mkdirSync(path.dirname(outFile), { recursive: true });
     const info = await call('model.glb', { file: x.model, ytds: x.ytds, outFile, attachYft: null, attachBone: null, livery: null, hideBones: [], variantTexture: 'false' });
@@ -861,11 +897,24 @@ function registerIpc() {
   });
   handle('weapon:addFromGta', async ({ model }) => {
     if (!sessionDir) newSessionDir();
-    return call('weapon.addFromGta', { sessionDir, gtaPath: settings.gtaPath || '', propsCache: propsCache(), model, cacheDir: weaponDir() });
+    return call('weapon.addFromGta', { sessionDir, gtaPath: settings.gtaPath || '', propsCache: propsCache(), cacheFile: weaponCache(), model, cacheDir: weaponDir() });
   });
-  handle('weapon:export', async ({ outDir, resourceName, testCommand }) => {
+  // Unbearbeitete Texturdateien der GTA-Waffe (Details für kachelbare Materialien); leer, wenn es kein GTA-Modell ist
+  handle('weapon:originalYtds', async ({ model }) => {
+    try { return { ytds: (await call('weapon.gtaExtract', { gtaPath: settings.gtaPath || '', propsCache: propsCache(), cacheFile: weaponCache(), model, cacheDir: weaponDir() })).ytds }; } catch { return { ytds: [] }; }
+  });
+  // Zusatz-Skins: Original-Waffe bleibt, der Skin kommt als eigene Komponente dazu
+  handle('weapon:skinInfo', async ({ model }) => call('weapon.skinInfo', { sessionDir: sessionDir || '', cacheFile: weaponCache(), model }));
+  handle('weapon:skinCreate', async ({ model, label, magazines }) => {
+    if (!sessionDir) newSessionDir();
+    return call('weapon.skinCreate', { sessionDir, gtaPath: settings.gtaPath || '', propsCache: propsCache(), cacheFile: weaponCache(), cacheDir: weaponDir(),
+      model, label, magazines: magazines === false ? 'false' : 'true', backupDir: backupDir() });
+  });
+  handle('weapon:skinLabel', async ({ component, text }) => call('weapon.skinLabel', { sessionDir, component, text }));
+  handle('weapon:skinDelete', async ({ component }) => call('weapon.skinDelete', { sessionDir, component, backupDir: backupDir() }));
+  handle('weapon:export', async ({ outDir, resourceName, testCommand, skinCommand }) => {
     rememberExportDir(outDir);
-    return call('weapon.export', { sessionDir, outDir, resourceName, testCommand: testCommand ? 'true' : 'false' });
+    return call('weapon.export', { sessionDir, outDir, resourceName, testCommand: testCommand ? 'true' : 'false', skinCommand: skinCommand === false ? 'false' : 'true' });
   });
 
   // ------------------------------------------------ Animationen
@@ -964,12 +1013,17 @@ function registerIpc() {
   handle('tex:add', async ({ file, images }) => call('textures.add', { file: abs(file), images, backupDir: backupDir() }));
   handle('tex:remove', async ({ file, names }) => call('textures.remove', { file: abs(file), names, backupDir: backupDir() }));
   // Material-Maps (Normal, Glanz, Roughness, Metallic, Höhe, Deckkraft) zu einer Farbtextur hinzufügen
-  handle('tex:addMaps', async ({ file, name, maps, flipGreen, models, mapsInModel }) => {
+  handle('tex:addMaps', async ({ file, name, maps, flipGreen, aoStrength, maxSize, tile, keepDetail, detailFile, models, mapsInModel, scope }) => {
     send('progress', { text: 'Maps werden eingebaut …' });
     const m = maps || {};
-    return call('textures.addMaps', { file: abs(file), name, normal: m.normal || '', specular: m.specular || '', roughness: m.roughness || '',
-      metallic: m.metallic || '', height: m.height || '', opacity: m.opacity || '', flipGreen: flipGreen ? 'true' : 'false',
-      models: (models || []).map(abs), mapsInModel: mapsInModel ? 'true' : 'false', backupDir: backupDir() });
+    const pick = {};
+    for (const k of ['color', 'normal', 'occlusion', 'specular', 'roughness', 'metallic', 'height', 'opacity']) pick[k] = m[k] || '';
+    const r = await call('textures.addMaps', { file: abs(file), name, ...pick, flipGreen: flipGreen ? 'true' : 'false',
+      aoStrength: aoStrength === undefined ? 1 : Number(aoStrength), maxSize: Math.round(Number(maxSize) || 0),
+      tile: Math.round(Number(tile) || 0), keepDetail: keepDetail === false ? 'false' : 'true', detailFile: detailFile ? abs(detailFile) : '',
+      models: (models || []).map(abs), scope: (scope || []).map(abs), mapsInModel: mapsInModel ? 'true' : 'false', backupDir: backupDir() });
+    // Pfade wie überall in der Oberfläche: relativ zur Sitzung
+    return { ...r, files: (r.files || []).map((f) => path.relative(sessionDir, f).split(path.sep).join('/')) };
   });
   handle('tex:transform', async ({ file, names, ox, oy, rep }) => call('textures.transform', { file: abs(file), names: names || [], ox, oy, rep, backupDir: backupDir() }));
   // Textur aus einer Datei in eine andere übernehmen (Waffen: normale ⇄ +hi-Texturdatei gleich halten)

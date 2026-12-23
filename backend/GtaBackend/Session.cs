@@ -718,7 +718,10 @@ public static class Session
     {
         if (string.IsNullOrEmpty(backupDir) || !File.Exists(file)) return;
         Directory.CreateDirectory(backupDir);
-        var target = Path.Combine(backupDir, $"{DateTime.Now:yyyyMMdd-HHmmss}_{Path.GetFileName(file)}");
+        // Mehrere Schritte in derselben Sekunde: die erste (ursprüngliche) Fassung nie überschreiben
+        var stamp = $"{DateTime.Now:yyyyMMdd-HHmmss}";
+        var target = Path.Combine(backupDir, $"{stamp}_{Path.GetFileName(file)}");
+        for (int n = 2; File.Exists(target); n++) target = Path.Combine(backupDir, $"{stamp}-{n}_{Path.GetFileName(file)}");
         File.Copy(file, target, true);
     }
 }

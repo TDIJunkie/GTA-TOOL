@@ -3,11 +3,12 @@ using CodeWalker.GameFiles;
 namespace GtaBackend;
 
 /// <summary>
-/// Material-Maps (Normal, Specular, Roughness, Metallic, Displacement, Opacity) zu einer Farbtextur hinzufügen.
+/// Material-Maps (Farbe, Normal, Occlusion, Specular, Roughness, Metallic, Displacement, Opacity) zu einer Farbtextur hinzufügen.
 /// GTA kennt nur Normal (BumpSampler), Glanz (SpecSampler) und Höhe (HeightSampler, Parallax-Shader):
 ///  - Specular/Roughness/Metallic werden zu einer GTA-Glanz-Map zusammengerechnet
 ///    (R/G/B = Glanzstärke, A = Glätte = 1 − Roughness).
-///  - Opacity wandert in den Alpha-Kanal der Farbtextur.
+///  - Occlusion (AO) kennt GTA bei Modellen nicht als eigene Map → wird in Farbe und Glanz eingerechnet.
+///  - Opacity wandert in den Alpha-Kanal der Farbtextur (außer bei Waffen mit Tönungs-Palette: dort steuert Alpha die Tönung).
 ///  - Displacement wird zur Höhen-Map.
 /// Die Maps werden neben die Farbtextur gelegt und in allen Materialien eingetragen, die diese Farbtextur benutzen.
 /// </summary>
@@ -21,6 +22,23 @@ public static class TextureMaps
     static readonly Kind SpecKind = new("Glanz-Map (Specular)", "_s", H("SpecSampler"), TextureFormat.D3DFMT_DXT5);
     static readonly Kind HeightKind = new("Höhen-Map (Displacement)", "_h", H("HeightSampler"), TextureFormat.D3DFMT_DXT1);
 
+    public static readonly string[] Keys = { "color", "normal", "occlusion", "specular", "roughness", "metallic", "height", "opacity" };
+
+    public class Request
+    {
+        public string File, Name, BackupDir;
+        public Dictionary<string, string> Maps = new();
+        public bool FlipGreen;
+        public float AoStrength = 1f;             // 0…1
+        public int MaxSize;                       // größte Kantenlänge der neuen Texturen, 0 = wie das Bild
+        public int Tile;                          // > 0: kachelbares Material, so oft über die Breite wiederholt (0 = Bilder passen zur UV-Aufteilung)
+        public bool KeepDetail = true;            // kachelbares Material: Kanten/Gravuren der vorhandenen Textur und Normal-Map behalten
+        public string DetailFile;                 // Texturdatei, aus der diese Details kommen (Original-Waffe) – leer = die bearbeitete Datei
+        public List<string> Models = new();       // genau diese Modelle anpassen (Kleidung)
+        public bool MapsInModel;
+        public List<string> Scope = new();        // Modelle, die diese Texturdatei benutzen – leer = ganzer Ordner
+    }
+
     class Hit
     {
         public Textures.Container C;
@@ -29,12 +47,11 @@ public static class TextureMaps
         public string DiffName;
     }
 
-    public static object Add(string file, string name, Dictionary<string, string> maps, bool flipGreen,
-        List<string> models, bool mapsInModel, string backupDir) => Add(file, name, maps, flipGreen, models, mapsInModel, backupDir, null);
+    public static object Add(Request q) => Add(q, null);
 
-    static object Add(string file, string name, Dictionary<string, string> maps, bool flipGreen,
-        List<string> models, bool mapsInModel, string backupDir, List<string> upgraded)
+    static object Add(Request q, List<string> upgraded)
     {
+        var (file, name, maps, models, mapsInModel, backupDir) = (q.File, q.Name, q.Maps, q.Models, q.MapsInModel, q.BackupDir);
         var given = maps.Where(kv => !string.IsNullOrWhiteSpace(kv.Value)).ToDictionary(kv => kv.Key, kv => kv.Value);
         if (given.Count == 0) throw new UserError("Bitte mindestens eine Map auswählen.");
         foreach (var kv in given)
@@ -56,7 +73,11 @@ public static class TextureMaps
             var foreignRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // Map-Namen, die andere Materialien benutzen
             var hits = new List<Hit>();
 
-            IEnumerable<string> candidates = explicitModels ? models : ScanModels(file);
+            // Verschiedene Modelle benutzen oft gleiche Texturnamen aus verschiedenen Dateien. Ist bekannt, welche Modelle zu dieser
+            // Texturdatei gehören (Scope), werden nur die angepasst – sonst würden fremde Modelle auf Maps verweisen, die sie nicht haben.
+            var scope = q.Scope.Where(m => File.Exists(m)).ToList();
+            void Collect(IEnumerable<string> candidates)
+            {
             var candList = candidates.Where(m => !SamePath(m, file)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             int ci = 0;
             foreach (var m in candList)
@@ -68,7 +89,7 @@ public static class TextureMaps
                 if (!explicitModels && Textures.TexList(mc).Any(t => Eq(t.Name, name))) continue;
                 containers.Add(mc);
             }
-
+            hits.Clear();
             foreach (var c in containers)
                 foreach (var sg in c.ShaderGroups)
                     foreach (var sh in sg.Shaders?.data_items ?? Array.Empty<ShaderFX>())
@@ -76,6 +97,10 @@ public static class TextureMaps
                         var d = TexName(sh, DiffuseSampler);
                         if (d != null && Eq(d, name)) hits.Add(new Hit { C = c, Group = sg, Shader = sh, DiffName = name });
                     }
+            }
+            Collect(explicitModels ? models : scope.Count > 0 ? scope : diffC.Ytd == null ? Array.Empty<string>() : ScanModels(file));
+            if (hits.Count == 0 && !explicitModels && scope.Count > 0 && diffC.Ytd != null)
+                Collect(ScanModels(file).Where(m => !scope.Any(s => SamePath(s, m))));
 
             // Kleidung: die Variante (b, c …) steht nicht im Shader – dann alle Materialien des Modells
             if (hits.Count == 0 && explicitModels)
@@ -116,7 +141,7 @@ public static class TextureMaps
                     if (done.Count > 0)
                     {
                         Textures.TryDelete(tmp);
-                        return Add(file, name, maps, flipGreen, models, mapsInModel, backupDir, done);
+                        return Add(q, done);
                     }
                     upgraded = new List<string>();
                 }
@@ -162,23 +187,44 @@ public static class TextureMaps
                 return set;
             }
 
+            // ---- Kachelbares Material: alles in der Größe der Farbtextur, Details aus der Original-Textur
+            bool tile = q.Tile > 0;
+            int tw = diff.Width, th = diff.Height;
+            if (tile && q.MaxSize > 0) while (Math.Max(tw, th) > q.MaxSize) { tw /= 2; th /= 2; }
+            (byte[] px, int w, int h) Img(string image) => tile ? LoadTiled(image, tmp, tw, th, q.Tile) : LoadCapped(image, tmp, q.MaxSize);
+            float[] detail = null;
+            byte[] oldNormal = null;
+            if (tile && q.KeepDetail)
+            {
+                List<Texture> source = null;
+                if (!string.IsNullOrEmpty(q.DetailFile) && File.Exists(q.DetailFile))
+                    try { source = Textures.TexList(Textures.Open(q.DetailFile)); } catch { }
+                Texture FindTex(string n) => n == null ? null : source?.FirstOrDefault(x => Eq(x.Name, n)) ?? (source == null ? diffList.Concat(destList).FirstOrDefault(x => Eq(x.Name, n)) : null);
+                detail = Detail(PixelsAt(FindTex(name) ?? diff, tmp, tw, th), tw, th);
+                var nName = hits.Select(x => TexName(x.Shader, NormalKind.Sampler)).FirstOrDefault(n => n != null);
+                if (given.ContainsKey("normal") && FindTex(nName) is { } nt) oldNormal = PixelsAt(nt, tmp, tw, th);
+            }
+
             // ---- Bilder vorbereiten
             Program.Progress("Maps werden umgerechnet …", 50);
             var pngs = new Dictionary<Kind, string>();
             if (given.TryGetValue("normal", out var nImg))
             {
-                var (px, w, h) = LoadPixels(nImg, tmp, 0, 0);
-                for (int i = 0; i < px.Length; i += 4) { if (flipGreen) px[i + 1] = (byte)(255 - px[i + 1]); px[i + 3] = 255; }
+                var (px, w, h) = Img(nImg);
+                for (int i = 0; i < px.Length; i += 4) { if (q.FlipGreen) px[i + 1] = (byte)(255 - px[i + 1]); px[i + 3] = 255; }
+                if (oldNormal != null) BlendNormals(px, oldNormal);
                 pngs[NormalKind] = SavePng(tmp, "normal", px, w, h);
             }
             given.TryGetValue("specular", out var sImg);
             given.TryGetValue("roughness", out var rImg);
             given.TryGetValue("metallic", out var mImg);
+            given.TryGetValue("occlusion", out var aoImg);
+            var ao = float.IsNaN(q.AoStrength) ? 1f : Math.Clamp(q.AoStrength, 0f, 1f);
             if (sImg != null || rImg != null || mImg != null)
-                pngs[SpecKind] = BuildSpec(sImg, rImg, mImg, tmp);
+                pngs[SpecKind] = BuildSpec(sImg, rImg, mImg, aoImg, ao, Img, detail, tmp);
             if (given.TryGetValue("height", out var hImg))
             {
-                var (px, w, h) = LoadPixels(hImg, tmp, 0, 0);
+                var (px, w, h) = Img(hImg);
                 for (int i = 0; i < px.Length; i += 4) { var l = Lum(px, i); px[i] = px[i + 1] = px[i + 2] = l; px[i + 3] = 255; }
                 pngs[HeightKind] = SavePng(tmp, "height", px, w, h);
             }
@@ -198,23 +244,55 @@ public static class TextureMaps
                 pngs[k] = SavePng(tmp, "flat" + k.Suffix, px, 4, 4);
             }
 
-            // ---- Opacity → Alpha der Farbtextur
-            if (given.TryGetValue("opacity", out var oImg))
+            // ---- Farbtextur: neues Bild, eingerechnete Occlusion, Opacity → Alpha
+            given.TryGetValue("color", out var cImg);
+            given.TryGetValue("opacity", out var oImg);
+            bool tinted = hits.Any(x => WeaponTint.Names(x.Shader).pal != null);
+            if (tinted && oImg != null)
             {
-                Program.Progress("Deckkraft wird eingerechnet …", 60);
-                var px = Textures.FullPixels(diff, tmp);
-                var (op, _, _) = LoadPixels(oImg, tmp, diff.Width, diff.Height);
-                for (int i = 0; i < px.Length && i < op.Length; i += 4)
-                    px[i + 3] = (byte)(Lum(op, i) * op[i + 3] / 255);
-                var png = SavePng(tmp, "opacity", px, diff.Width, diff.Height);
-                var fmt = HasAlpha(diff.Format) ? diff.Format : TextureFormat.D3DFMT_DXT5;
+                warnings.Add("Opacity-Map übersprungen: Bei dieser Waffe steuert der Alpha-Kanal die Waffen-Tönung (Tint), nicht die Durchsichtigkeit.");
+                oImg = null;
+            }
+            if (cImg != null || aoImg != null || oImg != null)
+            {
+                Program.Progress("Farbtextur wird berechnet …", 60);
+                int w = diff.Width, h = diff.Height;
+                byte[] px;
+                if (cImg != null)
+                {
+                    (px, w, h) = Img(cImg);
+                    if (detail != null)
+                        for (int i = 0; i < px.Length; i += 4)
+                            for (int c = 0; c < 3; c++) px[i + c] = (byte)Math.Clamp((int)Math.Round(px[i + c] * detail[i / 4]), 0, 255);
+                    if (tinted) for (int i = 3; i < px.Length; i += 4) px[i] = 255; // eigene Farben nicht von der Waffen-Tönung umfärben lassen
+                }
+                else px = Textures.FullPixels(diff, tmp);
+                if (aoImg != null)
+                {
+                    var ap = tile ? LoadTiled(aoImg, tmp, w, h, q.Tile).px : LoadPixels(aoImg, tmp, w, h).px;
+                    for (int i = 0; i < px.Length && i < ap.Length; i += 4)
+                    {
+                        float k = 1f - ao * (1f - Lum(ap, i) / 255f);
+                        for (int c = 0; c < 3; c++) px[i + c] = (byte)Math.Clamp((int)Math.Round(px[i + c] * k), 0, 255);
+                    }
+                }
+                if (oImg != null)
+                {
+                    var op = tile ? LoadTiled(oImg, tmp, w, h, q.Tile).px : LoadPixels(oImg, tmp, w, h).px;
+                    for (int i = 0; i < px.Length && i < op.Length; i += 4) px[i + 3] = (byte)(Lum(op, i) * op[i + 3] / 255);
+                }
+                var png = SavePng(tmp, "farbe", px, w, h);
+                bool needAlpha = false;
+                for (int i = 3; i < px.Length && !needAlpha; i += 4) needAlpha = px[i] < 250;
+                var fmt = needAlpha && !HasAlpha(diff.Format) ? TextureFormat.D3DFMT_DXT5 : diff.Format;
                 var neu = Textures.BuildTexture(png, diff.Name, fmt, keepFormatFromDds: false);
                 diffList[diffList.IndexOf(diff)] = neu;
                 foreach (var c in containers) Textures.RelinkShaders(c, diff, neu);
                 diff = neu;
                 diffChanged = true;
                 if (!modified.Contains(diffC)) modified.Add(diffC);
-                created.Add($"{neu.Name} (Deckkraft im Alpha-Kanal)");
+                var what = new[] { cImg != null ? "Farbe" : null, aoImg != null ? "Occlusion eingerechnet" : null, oImg != null ? "Deckkraft im Alpha-Kanal" : null }.Where(x => x != null);
+                created.Add($"{neu.Name} ({string.Join(", ", what)})");
             }
 
             // ---- Maps erzeugen und in die Materialien eintragen
@@ -268,8 +346,7 @@ public static class TextureMaps
                 }
                 if (hits.Count == 0) Make(name + kind.Suffix);
                 if (noSlot.Count > 0)
-                    warnings.Add($"{kind.Label}: Für das Material „{string.Join("“, „", noSlot)}“ gibt es keinen passenden GTA-Shader mit diesem Platz. " +
-                        "Die Map liegt in der Texturdatei, wirkt im Spiel aber nicht.");
+                    warnings.Add($"{kind.Label}: Für das Material „{string.Join("“, „", noSlot)}“ gibt es keinen passenden GTA-Shader mit diesem Platz – die Map wurde weggelassen.");
             }
 
             // ---- Speichern
@@ -303,12 +380,18 @@ public static class TextureMaps
 
     // ------------------------------------------------------------- Glanz-Map
 
-    static string BuildSpec(string sImg, string rImg, string mImg, string tmp)
+    static string BuildSpec(string sImg, string rImg, string mImg, string aoImg, float ao, Func<string, (byte[] px, int w, int h)> load, float[] detail, string tmp)
     {
         var first = sImg ?? rImg ?? mImg;
-        var (basePx, w, h) = LoadPixels(first, tmp, 0, 0);
-        byte[] Get(string img) => img == null ? null : img == first ? basePx : LoadPixels(img, tmp, w, h).px;
-        var s = Get(sImg); var r = Get(rImg); var m = Get(mImg);
+        var (basePx, w, h) = load(first);
+        byte[] Get(string img)
+        {
+            if (img == null) return null;
+            if (img == first) return basePx;
+            var r = load(img);
+            return r.w == w && r.h == h ? r.px : LoadPixels(img, tmp, w, h).px;
+        }
+        var s = Get(sImg); var r = Get(rImg); var m = Get(mImg); var occ = Get(aoImg);
         // Alpha der Specular-Map als Glätte nutzen, wenn sie eine hat (und keine Roughness kommt)
         bool sAlpha = s != null && r == null && Enumerable.Range(0, s.Length / 4).Any(i => s[i * 4 + 3] < 250);
         var o = new byte[w * h * 4];
@@ -323,6 +406,8 @@ public static class TextureMaps
             }
             double gloss = r != null ? 1.0 - Lum(r, i) / 255.0 : sAlpha ? s[i + 3] / 255.0 : 0.5;
             if (r != null && s == null) inten *= 0.4 + 0.6 * gloss; // raue Flächen glänzen schwächer
+            if (occ != null) inten *= 1.0 - ao * (1.0 - Lum(occ, i) / 255.0);     // verdeckte Stellen glänzen nicht
+            if (detail != null) inten *= Math.Clamp(detail[i / 4], 0.35f, 1f);    // Fugen und Gravuren glänzen weniger
             var b = (byte)Math.Clamp((int)Math.Round(inten * 255), 0, 255);
             o[i] = o[i + 1] = o[i + 2] = b;
             o[i + 3] = (byte)Math.Clamp((int)Math.Round(gloss * 255), 0, 255);
@@ -384,6 +469,82 @@ public static class TextureMaps
         var px = new byte[rw * rh * 4];
         Buffer.BlockCopy(raw, hdr, px, 0, px.Length);
         return (px, rw, rh);
+    }
+
+    /// <summary>Wie LoadPixels in Originalgröße, aber höchstens maxSize Pixel an der längeren Kante (0 = egal).</summary>
+    static (byte[] px, int w, int h) LoadCapped(string image, string tmp, int maxSize)
+    {
+        var r = LoadPixels(image, tmp, 0, 0);
+        int big = Math.Max(r.w, r.h);
+        if (maxSize <= 0 || big <= maxSize) return r;
+        double k = maxSize / (double)big;
+        return LoadPixels(image, tmp, Math.Max(4, (int)Math.Round(r.w * k)), Math.Max(4, (int)Math.Round(r.h * k)));
+    }
+
+    /// <summary>Kachelbares Bild n-mal über die Breite wiederholen (Kacheln bleiben quadratisch), Ergebnis w×h.</summary>
+    static (byte[] px, int w, int h) LoadTiled(string image, string tmp, int w, int h, int n)
+    {
+        int s = Math.Max(4, (int)Math.Round(w / (double)n));
+        var (src, _, _) = LoadPixels(image, tmp, s, s); // auf Kachelgröße verkleinern (sauber gefiltert), dann wiederholen
+        var o = new byte[w * h * 4];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                Buffer.BlockCopy(src, (y % s * s + x % s) * 4, o, (y * w + x) * 4, 4);
+        return (o, w, h);
+    }
+
+    static byte[] PixelsAt(Texture t, string tmp, int w, int h)
+    {
+        var px = Textures.FullPixels(t, tmp);
+        if (t.Width == w && t.Height == h) return px;
+        for (int i = 3; i < px.Length; i += 4) px[i] = 255; // Alpha würde beim Skalieren in die Farbe eingehen
+        return LoadPixels(SavePng(tmp, "groesse", px, t.Width, t.Height), tmp, w, h).px;
+    }
+
+    /// <summary>
+    /// Helligkeits-Details einer Textur als Faktor je Pixel (1 = normal, darunter Fugen/Gravuren/Schatten, darüber Kanten).
+    /// Verglichen wird mit der Umgebung und der üblichen Helligkeit der Textur – so bleiben die Details, aber nicht die alte Farbe.
+    /// </summary>
+    static float[] Detail(byte[] px, int w, int h)
+    {
+        int n = w * h;
+        var l = new float[n];
+        var hist = new int[256];
+        for (int i = 0; i < n; i++) { var v = Lum(px, i * 4); l[i] = v / 255f; if (v > 8) hist[v]++; }
+        long total = hist.Sum(x => (long)x), acc = 0;
+        int p = 255;
+        for (int v = 0; v < 256 && total > 0; v++) { acc += hist[v]; if (acc >= total * 0.7) { p = v; break; } }
+        float usual = Math.Max(0.02f, p / 255f);
+        // Umgebungs-Helligkeit über Summentabelle
+        int r = Math.Max(4, w / 24);
+        var sum = new double[(w + 1) * (h + 1)];
+        for (int y = 0; y < h; y++)
+        {
+            double row = 0;
+            for (int x = 0; x < w; x++) { row += l[y * w + x]; sum[(y + 1) * (w + 1) + x + 1] = sum[y * (w + 1) + x + 1] + row; }
+        }
+        var f = new float[n];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                int x0 = Math.Max(0, x - r), x1 = Math.Min(w, x + r + 1), y0 = Math.Max(0, y - r), y1 = Math.Min(h, y + r + 1);
+                double around = (sum[y1 * (w + 1) + x1] - sum[y0 * (w + 1) + x1] - sum[y1 * (w + 1) + x0] + sum[y0 * (w + 1) + x0]) / ((x1 - x0) * (y1 - y0));
+                f[y * w + x] = Math.Clamp((float)(l[y * w + x] / (0.5 * around + 0.5 * usual + 0.01)), 0.2f, 1.25f);
+            }
+        return f;
+    }
+
+    /// <summary>Feine Material-Normal-Map (px) mit der vorhandenen Normal-Map der Waffe verbinden (Ergebnis in px, BGRA).</summary>
+    static void BlendNormals(byte[] px, byte[] old)
+    {
+        for (int i = 0; i + 3 < px.Length && i + 3 < old.Length; i += 4)
+        {
+            float ax = old[i + 2] / 127.5f - 1, ay = old[i + 1] / 127.5f - 1, bx = px[i + 2] / 127.5f - 1, by = px[i + 1] / 127.5f - 1;
+            float az = MathF.Sqrt(Math.Max(0.01f, 1 - ax * ax - ay * ay)), bz = MathF.Sqrt(Math.Max(0.01f, 1 - bx * bx - by * by));
+            float x = ax + bx, y = ay + by, z = az * bz, len = MathF.Sqrt(x * x + y * y + z * z);
+            byte B(float v) => (byte)Math.Clamp((int)Math.Round((v / len + 1) * 127.5f), 0, 255);
+            px[i + 2] = B(x); px[i + 1] = B(y); px[i] = B(z);
+        }
     }
 
     static string SavePng(string tmp, string name, byte[] px, int w, int h)

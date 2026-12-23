@@ -6,7 +6,7 @@ const WeaponStudio = (() => {
 
   const S = {
     model: null,       // Ergebnis von weapon.analyze
-    sel: null,         // { type: 'overview' } | { type: 'weapon', name } | { type: 'model', name } | { type: 'file', file }
+    sel: null,         // { type: 'overview' } | { type: 'weapon', name } | { type: 'skin', name: Komponente } | { type: 'model', name } | { type: 'file', file }
     dirty: false,
     blender: {},
     texCache: {},
@@ -41,6 +41,7 @@ const WeaponStudio = (() => {
       if (paths.length) open(paths, !!S.model);
     });
     $('ws-gta').addEventListener('click', () => gtaDialog());
+    $('ws-skin').addEventListener('click', () => gtaDialog('skin'));
     window.api.on('tex:updated', async ({ file, name }) => {
       if (App.view !== 'weapon' || !S.model || !ownsFile(file)) return;
       S.dirty = true; delete S.texCache[file]; updateStatus();
@@ -84,7 +85,8 @@ const WeaponStudio = (() => {
       title: 'Weitere Waffen hinzufügen',
       body: h('p.muted', 'Die Dateien kommen zu den bereits geöffneten dazu.'),
       buttons: [
-        { label: '🔫 Original-GTA-Waffe', onClick: () => gtaDialog() },
+        { label: '🎨 Zusatz-Skin', onClick: () => gtaDialog('skin') },
+        { label: '♻ Original-GTA-Waffe', onClick: () => gtaDialog() },
         { label: '🌐 Vom Server (SFTP/FTP)', onClick: () => Sftp.importTo(WeaponStudio, true) },
         { label: '📁 Ordner importieren', onClick: () => pickAndOpen('folder', true) },
         { label: '🗜 ZIP / RAR', onClick: () => pickAndOpen('archive', true) },
@@ -102,7 +104,10 @@ const WeaponStudio = (() => {
     if (!add) { S.dirty = false; S.sel = null; }
     S.texCache = {};
     if (!S.sel || !findSel()) S.sel = firstSel();
-    toast(m.weapons.length ? `${m.weapons.length} Waffe(n) geladen.` : `${m.replaces.length} Waffenmodell(e) geladen (Replace).`);
+    const what = [m.weapons.length ? `${m.weapons.length} Waffe(n)` : '', m.skins.length ? `${m.skins.length} Zusatz-Skin(s)` : '',
+      m.replaces.length ? `${m.replaces.length} Waffenmodell(e)${m.weapons.length ? '' : ' (Replace)'}` : ''].filter(Boolean);
+    toast(`${what.join(', ') || `${m.models.length} Modell(e)`} geladen.`);
+    if (m.merged) toast('Die Zusatz-Skins aus mehreren Resources wurden zu einer zusammengefasst. Bitte auf dem Server nur noch die neu exportierte Resource benutzen.', 'info', 12000);
     for (const w of m.warnings.slice(0, 4)) toast(w, 'warn', 9000);
     renderAll();
   }
@@ -110,6 +115,7 @@ const WeaponStudio = (() => {
   function firstSel() {
     const m = S.model;
     if (m.weapons.length) return { type: 'weapon', name: m.weapons[0].name };
+    if (m.skins.length) return { type: 'skin', name: m.skins[0].component };
     if (m.replaces.length) return { type: 'model', name: m.replaces[0] };
     return { type: 'overview' };
   }
@@ -134,6 +140,7 @@ const WeaponStudio = (() => {
   // ================================================================ Rendering
 
   const findWeapon = (name) => S.model && S.model.weapons.find((w) => w.name === name);
+  const findSkin = (name) => S.model && S.model.skins.find((x) => x.component === name);
   const findModel = (name) => S.model && S.model.models.find((m) => m.name === name);
   const modelByFile = (file) => S.model && S.model.models.find((m) => m.file === file);
   const title = (w) => w.labelText || w.name;
@@ -142,6 +149,7 @@ const WeaponStudio = (() => {
     if (!S.model || !S.sel) return null;
     if (S.sel.type === 'overview') return S.sel;
     if (S.sel.type === 'weapon') return findWeapon(S.sel.name) ? S.sel : null;
+    if (S.sel.type === 'skin') return findSkin(S.sel.name) ? S.sel : null;
     if (S.sel.type === 'model') return findModel(S.sel.name) ? S.sel : null;
     if (S.sel.type === 'file') return [...S.model.ytds.map((y) => y.file), ...S.model.metas.map((x) => x.file)].includes(S.sel.file) ? S.sel : null;
     return null;
@@ -164,6 +172,7 @@ const WeaponStudio = (() => {
     const m = S.model;
     const parts = [];
     if (m.weapons.length) parts.push(`${m.weapons.length} Waffe(n)`);
+    if (m.skins.length) parts.push(`${m.skins.length} Zusatz-Skin(s)`);
     if (m.replaces.length) parts.push(m.weapons.length ? `${m.replaces.length} weitere Waffenmodell(e)` : `${m.replaces.length} ersetzte GTA-Waffe(n)`);
     parts.push(`${m.ytds.length} Texturdatei(en)`);
     $('ws-status-text').textContent = parts.join(' · ') + (S.dirty ? ' · ● Änderungen nicht exportiert' : '');
@@ -180,6 +189,10 @@ const WeaponStudio = (() => {
     if (m.weapons.length) {
       tree.append(h('div.tree-label', `🔫 Waffen (${m.weapons.length})`));
       for (const w of m.weapons) tree.append(item('🔫', title(w), { type: 'weapon', name: w.name }, w.encrypted ? h('span.lock', '🔒') : !w.file ? h('span.lock', { title: 'Modell nicht im Paket' }, '⚠') : null, w.name));
+    }
+    if (m.skins.length) {
+      tree.append(h('div.tree-label', `🎨 Zusatz-Skins (${m.skins.length})`));
+      for (const x of m.skins) tree.append(item('🎨', `${x.label} – ${skinWeapon(x)}`, { type: 'skin', name: x.component }, null, x.component));
     }
     if (m.replaces.length) {
       tree.append(h('div.tree-label', m.weapons.length ? '🧩 Weitere Waffenmodelle' : '♻ Ersetzte GTA-Waffen'));
@@ -208,6 +221,7 @@ const WeaponStudio = (() => {
     let node;
     if (!s || s.type === 'overview') node = viewOverview();
     else if (s.type === 'weapon') node = await viewWeapon(findWeapon(s.name));
+    else if (s.type === 'skin') node = await viewSkin(findSkin(s.name));
     else if (s.type === 'model') node = await viewModel(findModel(s.name));
     else if (s.file.endsWith('.ytd')) node = await viewYtd(s.file);
     else node = viewMeta(s.file);
@@ -239,9 +253,13 @@ const WeaponStudio = (() => {
         'Das Modell (.ydr) enthält die Form, die Texturdatei (.ytd) die Bilder. Das „_hi“-Modell ist die detailreiche Fassung, die man in der Hand und in der Ego-Perspektive sieht. ',
         'Addon-Waffen brauchen außerdem Metas: weapons.meta (Werte), weaponarchetypes.meta (Modell ↔ Textur), oft weaponcomponents.meta (Magazine, Aufsätze) und weaponanimations.meta.'),
       h('div.actions',
-        action('🔫', 'Original-GTA-Waffe laden', 'Als Vorlage für eigene Texturen (Replace)', () => gtaDialog()),
+        action('🎨', 'Zusatz-Skin für Original-Waffe', 'Normale Waffe bleibt, dein Skin kommt dazu', () => gtaDialog('skin')),
+        action('♻', 'Original-Waffe ersetzen', 'Aussehen einer GTA-Waffe austauschen (Replace)', () => gtaDialog()),
         action('➕', 'Weitere Dateien öffnen', 'Dateien, Ordner oder vom Server', addDialog),
-        action('📦', 'Als FiveM-Resource exportieren', 'Fertiges Script mit Test-Befehl /waffe', exportDialog)),
+        action('📦', 'Als FiveM-Resource exportieren', 'Fertiges Script für deinen Server', exportDialog)),
+      m.skins.length ? h('div.section', h('div.section-head', h('h3', 'Zusatz-Skins')),
+        h('div.list', m.skins.map((x) => h('div.list-row.clickable', { onclick: () => select({ type: 'skin', name: x.component }) },
+          h('span', '🎨'), h('div.grow', h('div.name', x.label), h('div.muted.small', `${skinWeapon(x)} · /skin ${x.command}`)))))) : null,
       m.weapons.length ? h('div.section', h('div.section-head', h('h3', 'Alle Waffen')),
         h('div.list', m.weapons.map((w) => h('div.list-row.clickable', { onclick: () => select({ type: 'weapon', name: w.name }) },
           h('span', '🔫'),
@@ -296,15 +314,111 @@ const WeaponStudio = (() => {
     return wrap;
   }
 
+  // ---------------------------------------------------------------- Zusatz-Skin
+
+  const skinWeapon = (x) => x.weapons.map((w) => w.replace(/^WEAPON_/, '')).join(', ') || '–';
+
+  async function viewSkin(x) {
+    const mdl = findModel(x.model);
+    const wrap = h('div', h('div.content-head', h('div.title-block', h('h1', `🎨 ${x.label}`),
+      h('div.subtitle', `Zusatz-Skin für ${x.weapons.join(', ')} · Modell ${x.model}`))));
+    if (!mdl) { wrap.append(h('div.notice.warn', `Das Modell ${x.model}.ydr fehlt.`), h('div.actions', action('🗑', 'Skin löschen', 'Skin aus dem Paket entfernen', () => deleteSkin(x)))); return wrap; }
+    wrap.append(h('div.notice.info', 'Die normale Waffe bleibt unverändert – dieser Skin kommt als Auswahl dazu. Im Spiel: Waffe in die Hand nehmen und ', h('code', `/skin ${x.command}`), ' eingeben, mit ', h('code', '/skin aus'), ' kommt das Original zurück.'));
+    if (S.blender[mdl.file] === 'open' || (mdl.hi && S.blender[mdl.hi] === 'open')) wrap.append(h('div.notice.info', 'In Blender geöffnet – „Speichern & zurück zum GTA Tool“ übernimmt das Modell automatisch.'));
+    wrap.append(viewer3d(mdl));
+    const main = await mainTextures(mdl);
+    wrap.append(h('div.actions',
+      ...main.map((tx) => action('🧱', main.length > 1 ? `Farbe & Maps: ${tx.name}` : 'Farbe & Maps einbauen', 'Farbtextur, Normal, Occlusion, Roughness, Metallic …', () => mapsFor(tx.file, tx.name))),
+      action('✏', 'Name ändern', 'Anzeigename des Skins', () => skinLabelDialog(x)),
+      action('🗑', 'Skin löschen', 'Modell, Texturen und Einträge entfernen', () => deleteSkin(x))));
+    if (x.magazines.length) {
+      wrap.append(h('div.section', h('div.section-head', h('h3', `Magazine dieses Skins (${x.magazines.length})`)),
+        h('div.list', x.magazines.map((n) => h(`div.list-row${findModel(n) ? '.clickable' : ''}`, { onclick: findModel(n) ? () => select({ type: 'model', name: n }) : null },
+          h('span', '🔋'), h('div.grow', h('div.name', n), h('div.muted.small', 'Eigene Texturdatei – anklicken zum Bearbeiten')))))));
+    }
+    const code = `GiveWeaponComponentToPed(PlayerPedId(), joaat('${x.weapons[0] || 'WEAPON_…'}'), joaat('${x.component}'))`;
+    wrap.append(h('details.mount-panel', { open: S.codeOpen || null, ontoggle: (e) => { S.codeOpen = e.target.open; } },
+      h('summary', '🧾 Im eigenen Script benutzen (Lua)'),
+      h('pre.code', code),
+      h('button.btn.small', { onclick: async () => { try { await navigator.clipboard.writeText(code); toast('Code kopiert.'); } catch { toast('Kopieren nicht möglich.', 'error'); } } }, '📋 Code kopieren')));
+    wrap.append(h('details.mount-panel', h('summary', '🧊 Modell bearbeiten (optional)'), h('div.actions', ...modelActions(mdl))));
+    await appendTextures(wrap, mdl);
+    return wrap;
+  }
+
+  /** Die eigentlichen Farbtexturen einer Waffe (größte zuerst) – ohne Maps, Paletten und Aufkleber. */
+  async function mainTextures(mdl) {
+    const file = mdl.ytds.find((y) => !y.endsWith('+hi.ytd')) || mdl.ytds[0];
+    if (!file) return [];
+    if (!S.texCache[file]) { const i = await call('tex:list', { file }, { quiet: true }); if (i) S.texCache[file] = i; }
+    const all = ((S.texCache[file] || {}).textures || []).filter((x) => !UI.isMapName(x.name) && !/decal/i.test(x.name));
+    all.sort((a, b) => b.width * b.height - a.width * a.height);
+    return all.slice(0, 3).map((x) => ({ file, name: x.name }));
+  }
+
+  function skinLabelDialog(x) {
+    const input = h('input', { type: 'text', value: x.label, maxlength: 40 });
+    modal({
+      title: 'Name des Skins',
+      body: h('div', h('div.field', h('label', 'Anzeigename'), input), h('p.muted.small', `Der Befehl bleibt /skin ${x.command}.`)),
+      buttons: [{ label: 'Abbrechen' }, {
+        label: 'Speichern', primary: true, onClick: async () => {
+          const r = await call('weapon:skinLabel', { component: x.component, text: input.value });
+          if (!r) return true;
+          await changed();
+          return false;
+        },
+      }],
+    });
+    setTimeout(() => { input.focus(); input.select(); }, 30);
+  }
+
+  async function deleteSkin(x) {
+    if (!await UI.confirm(`Skin „${x.label}“ löschen?`, 'Modell, Magazine, Texturen und Meta-Einträge dieses Skins werden entfernt. Die Original-Waffe ist davon nicht betroffen.', 'Löschen', { danger: true })) return;
+    const r = await call('weapon:skinDelete', { component: x.component }, { busyText: 'Wird gelöscht …' });
+    if (r) { toast('Skin gelöscht.'); await changed(); }
+  }
+
+  /** Schritt 2 nach der Waffenauswahl: Name des Skins, dann anlegen. false = angelegt. */
+  function skinCreateDialog(item, info) {
+    return new Promise((resolve) => {
+      let ok = false;
+      const input = h('input', { type: 'text', maxlength: 40, placeholder: 'z. B. Gold, Tarnung, Polizei' });
+      const mags = h('input', { type: 'checkbox', checked: true });
+      const save = async () => {
+        if (!input.value.trim()) { toast('Bitte einen Namen eingeben.', 'warn'); return true; }
+        const r = await call('weapon:skinCreate', { model: item.model, label: input.value, magazines: mags.checked }, { busyText: 'Skin wird angelegt …' });
+        if (!r) return true;
+        ok = true;
+        for (const w of r.warnings) toast(w, 'warn', 9000);
+        toast(`Skin „${input.value.trim()}“ angelegt. Jetzt mit „Farbe & Maps einbauen“ gestalten.`, 'ok', 8000);
+        await changed({ type: 'skin', name: r.component });
+        return false;
+      };
+      modal({
+        title: `🎨 Zusatz-Skin für ${item.text || item.name || item.model}`,
+        body: h('div',
+          h('p.muted', 'Das Tool legt eine Kopie der Waffe an. Danach baust du deine Farbtextur und Maps ein. Die normale Waffe bleibt, wie sie ist.'),
+          h('div.field', h('label', 'Name des Skins'), input),
+          info.magazines ? h('label.check', mags, ` Magazine mitnehmen (${info.magazines}) – damit du sie passend zum Skin einfärben kannst`) : null),
+        buttons: [{ label: 'Abbrechen' }, { label: '✓ Skin anlegen', primary: true, onClick: save }],
+        onClose: () => resolve(ok),
+      });
+      setTimeout(() => input.focus(), 30);
+    });
+  }
+
   // ---------------------------------------------------------------- Modell (Replace, Aufsatz, Geschoss …)
 
   async function viewModel(mdl) {
     const users = mdl.usedBy.map((n) => findWeapon(n)).filter(Boolean);
-    const isReplace = !S.model.weapons.length && mdl.name.startsWith('w_');
+    const skins = S.model.skins.filter((x) => x.model === mdl.name || x.magazines.includes(mdl.name));
+    const isReplace = !S.model.weapons.length && !skins.length && mdl.name.startsWith('w_');
     const wrap = h('div', h('div.content-head', h('div.title-block', h('h1', mdl.name),
       h('div.subtitle', `${base(mdl.file)} · ${kb(mdl.size)}${mdl.hi ? ' · mit Hochdetail-Modell (_hi)' : ''}`))));
     if (mdl.encrypted) { wrap.append(h('div.notice.warn', 'Dieses Modell ist verschlüsselt (FiveM-Escrow) und kann weder angezeigt noch bearbeitet werden.')); return wrap; }
     if (isReplace) wrap.append(h('div.notice.info', `Ersetzt im Spiel das GTA-Modell „${mdl.name}“ – überall, wo diese Waffe vorkommt.`));
+    if (skins.length) wrap.append(h('div.notice.info', 'Gehört zum Zusatz-Skin: ', ...skins.map((x) => h('button.btn.small', { onclick: () => select({ type: 'skin', name: x.component }) }, `🎨 ${x.label}`))));
     if (users.length) wrap.append(h('div.notice.info', 'Gehört zu: ', ...users.map((w) => h('button.btn.small', { onclick: () => select({ type: 'weapon', name: w.name }) }, `🔫 ${title(w)}`))));
     if (S.blender[mdl.file] === 'open' || (mdl.hi && S.blender[mdl.hi] === 'open')) wrap.append(h('div.notice.info', 'In Blender geöffnet – „Speichern & zurück zum GTA Tool“ übernimmt das Modell automatisch.'));
     wrap.append(viewer3d(mdl));
@@ -377,6 +491,30 @@ const WeaponStudio = (() => {
     if (!mdl.ytds.length) wrap.append(h('div.notice.info', 'Dieses Modell hat keine eigene Texturdatei (.ytd) – Texturen sind eingebettet oder kommen aus GTA.'));
   }
 
+  /** Farbe & Maps einbauen – in die gewählte und (falls vorhanden) die Partner-Texturdatei (normal ⇄ +hi). */
+  async function mapsFor(file, name) {
+    const sib = hiSibling(file);
+    const both = !!sib && await siblingHas(sib, name);
+    // +hi sieht man in der Hand (volle Schärfe), die normale Datei nur aus der Entfernung
+    const limit = (f) => (both && !f.endsWith('+hi.ytd') ? 1024 : 2048);
+    const users = S.model.models.filter((m) => m.ytds.includes(file) || (both && m.ytds.includes(sib)));
+    // Details für kachelbare Materialien immer aus der unbearbeiteten GTA-Waffe → man kann beliebig oft neu probieren
+    const own = base(file).replace(/(\+hi)?\.ytd$/, '');
+    const skin = S.model.skins.find((x) => x.model === own || x.magazines.includes(own));
+    const orig = await call('weapon:originalYtds', { model: skin ? own.slice(0, -(skin.command.length + 1)) : own }, { quiet: true });
+    const detail = (f) => ((orig && orig.ytds) || []).find((y) => /\+hi\.ytd$/i.test(y) === f.endsWith('+hi.ytd')) || null;
+    const r = await UI.mapsDialog({
+      file, name, maxSize: limit(file), detailFile: detail(file),
+      scope: users.flatMap((m) => [m.file, m.hi]).filter(Boolean),
+      also: both ? [{ file: sib, maxSize: limit(sib), detailFile: detail(sib) }] : [],
+      hint: `Eigene Textur malen? Vorher die Textur unten exportieren und als Vorlage nehmen. Größere Bilder werden auf 2048 Pixel verkleinert.${both ? ' Normale und Hochdetail-Texturdatei werden zusammen angepasst.' : ''}`,
+    });
+    if (!r) return;
+    S.dirty = true; S.texCache = {};
+    updateStatus();
+    render(true);
+  }
+
   async function textureSection(file, t, embedded) {
     let info = S.texCache[file];
     if (!info) { info = await call('tex:list', { file }, { quiet: true }); if (info) S.texCache[file] = info; }
@@ -423,23 +561,8 @@ const WeaponStudio = (() => {
           }, 'Datei …'),
           h('button.btn', { onclick: async () => { const r = await call('tex:export', { file, names: [tx.name], format: 'png' }, { busyText: 'Wird exportiert …' }); if (r) toast(`Exportiert nach ${r.outDir}`); } }, 'Export'),
           UI.isMapName(tx.name) ? null : h('button.btn', {
-            title: 'Normal-, Specular-, Roughness-, Metallic-, Displacement- oder Opacity-Map hinzufügen',
-            onclick: async () => {
-              let maps = null;
-              const r = await UI.mapsDialog({ file, name: tx.name });
-              if (!r) return;
-              // Partner-Datei (+hi) bekommt dieselben Maps – die Bilder liefert die gerade bearbeitete Datei
-              const sib = hiSibling(file);
-              if (sib && await siblingHas(sib, tx.name)) {
-                const names = [tx.name, ...r.created.map((n) => n.replace(/ \(.*\)$/, ''))].filter((n, i, a) => a.indexOf(n) === i);
-                for (const n of names) await call('tex:copyTo', { file, name: n, target: sib }, { quiet: true, busyText: `Wird auch in ${base(sib)} übernommen …` });
-                delete S.texCache[sib];
-                maps = sib;
-              }
-              S.texCache = {};
-              if (maps) toast(`Maps auch in ${base(maps)} übernommen.`);
-              refresh();
-            },
+            title: 'Farbtextur, Normal-, Occlusion-, Specular-, Roughness-, Metallic- oder Displacement-Map einbauen',
+            onclick: () => mapsFor(file, tx.name),
           }, '🧱 Maps …'),
           h('button.btn.danger', {
             disabled: (!info.embedded && info.textures.length < 2) || null,
@@ -470,6 +593,7 @@ const WeaponStudio = (() => {
   }
 
   const META_INFO = {
+    weaponskins: 'Original-Werte der GTA-Waffen, ergänzt um deine Zusatz-Skins (wird vom Tool gepflegt).',
     weapons: 'Werte der Waffe: Schaden, Magazin, Reichweite, Sound, Modell, Anzeigename, Aufsätze.',
     weaponcomponents: 'Magazine, Zielfernrohre, Schalldämpfer und andere Aufsätze.',
     weaponarchetypes: 'Meldet die Waffenmodelle beim Spiel an (Modell ↔ Texturdatei, Sichtweite).',
@@ -534,8 +658,12 @@ const WeaponStudio = (() => {
     return !!r;
   }
 
-  /** Original-GTA-Waffe suchen, in 3D ansehen und als Replace laden (gleicher Name → ersetzt die Waffe im Spiel). */
-  async function gtaDialog() {
+  /**
+   * Original-GTA-Waffe suchen und in 3D ansehen, dann
+   *  mode 'skin': Zusatz-Skin anlegen (Original bleibt) – sonst als Replace laden (gleicher Name → ersetzt die Waffe im Spiel).
+   */
+  async function gtaDialog(mode) {
+    const skin = mode === 'skin';
     if (!await ensureGtaCatalog()) return;
     const search = h('input', { type: 'text', placeholder: 'Waffe suchen, z. B. Pistole, Karabiner, w_ar_ …', style: { width: '100%', marginBottom: '6px' } });
     const partsCb = h('input', { type: 'checkbox' });
@@ -579,18 +707,24 @@ const WeaponStudio = (() => {
     partsCb.addEventListener('change', load);
     load();
     modal({
-      title: '🔫 Original-GTA-Waffe laden',
+      title: skin ? '🎨 Zusatz-Skin: Waffe wählen' : '♻ Original-GTA-Waffe ersetzen',
       wide: true,
       onClose: () => { if (S.model && App.view === 'weapon') setTimeout(() => render(true), 0); },
       body: h('div',
-        h('p.muted', 'Die Waffe wird mit Modellen und Texturen aus deiner GTA-Installation geladen – unter ihrem Original-Namen. Danach kannst du Texturen ersetzen, hinzufügen oder löschen. Beim Export entsteht eine Replace-Resource: Sie ersetzt das Aussehen dieser Waffe im Spiel.'),
+        h('p.muted', skin ? 'Wähle die Waffe, die einen zusätzlichen Skin bekommen soll. Die normale Waffe bleibt unverändert – Spieler können zwischen Original und Skin wechseln.' : 'Die Waffe wird mit Modellen und Texturen aus deiner GTA-Installation geladen – unter ihrem Original-Namen. Danach kannst du Texturen ersetzen, hinzufügen oder löschen. Beim Export entsteht eine Replace-Resource: Sie ersetzt das Aussehen dieser Waffe im Spiel.'),
         h('div.row.gap', { style: { alignItems: 'stretch' } },
-          h('div', { style: { flex: '1', minWidth: '0' } }, search, h('label.check', { style: { margin: '0 0 6px' } }, partsCb, h('span', 'Auch Einzelteile zeigen (Magazine, Zielfernrohre, Aufsätze)')), list),
+          h('div', { style: { flex: '1', minWidth: '0' } }, search, skin ? null : h('label.check', { style: { margin: '0 0 6px' } }, partsCb, h('span', 'Auch Einzelteile zeigen (Magazine, Zielfernrohre, Aufsätze)')), list),
           h('div', { style: { flex: '1.2', minWidth: '0' } }, viewer))),
       buttons: [
         { label: 'Abbrechen' },
-        { label: '✓ Laden', primary: true, onClick: async () => {
+        { label: skin ? 'Weiter ›' : '✓ Laden', primary: true, onClick: async () => {
           if (!chosen) { toast('Bitte eine Waffe auswählen.', 'warn'); return true; }
+          if (skin) {
+            const info = await call('weapon:skinInfo', { model: chosen.model });
+            if (!info) return true;
+            if (!info.possible) { toast(info.reason, 'warn', 9000); return true; }
+            return !await skinCreateDialog(chosen, info);
+          }
           const r = await call('weapon:addFromGta', { model: chosen.model }, { busyText: 'Waffe wird geladen …' });
           if (!r) return true;
           toast(`„${chosen.text || chosen.model}“ geladen (${r.files.length} Dateien).`);
@@ -606,11 +740,13 @@ const WeaponStudio = (() => {
     if (!S.model) return;
     const settings = await call('settings:get');
     const w0 = S.model.weapons[0];
-    const defName = w0 ? w0.name.toLowerCase().replace(/^weapon_/, '') : 'waffen';
+    const defName = w0 ? w0.name.toLowerCase().replace(/^weapon_/, '') : S.model.skins.length ? 'waffen_skins' : 'waffen';
     const orig = S.model.original || await Sftp.originalName();
     const nameIn = h('input', { type: 'text', value: orig || defName });
     const dirIn = h('input', { type: 'text', value: (settings && (settings.lastResourceDir || settings.lastExportDir)) || '', placeholder: 'Bitte Ordner wählen …' });
     const testCmd = h('input', { type: 'checkbox', checked: !!S.model.weapons.length });
+    const skins = S.model.skins;
+    const skinCmd = h('input', { type: 'checkbox', checked: true });
     const localField = h('div.field', h('label', 'Zielordner'), h('div.input-row', dirIn, h('button.btn', {
       onclick: async () => { const r = await call('dialog:open', { kind: 'outdir' }); if (r && r[0]) dirIn.value = r[0]; },
     }, 'Durchsuchen …')));
@@ -624,7 +760,9 @@ const WeaponStudio = (() => {
         h('div.field', h('label', 'Name der Resource'), nameIn),
         target.el,
         localField,
-        orig || !S.model.weapons.length ? null : h('label.check', testCmd, ' Test-Befehl einbauen (', h('code', '/waffe WEAPON_NAME'), ')')),
+        orig || !S.model.weapons.length ? null : h('label.check', testCmd, ' Test-Befehl einbauen (', h('code', '/waffe WEAPON_NAME'), ')'),
+        skins.length ? h('label.check', skinCmd, h('span', 'Befehl ', h('code', '/skin'), ' für alle Spieler einbauen (Skin wählen, wird gemerkt). Ohne Haken nur über eigene Scripts.')) : null,
+        skins.length ? h('div.notice.info', h('b', 'Zusatz-Skins: '), 'Alle Skins derselben Waffe gehören in eine Resource. Ändert eine andere Resource (z. B. für Schaden) dieselbe Original-Waffe, gilt nur die zuletzt geladene. Nach dem Einbauen den Server ganz neu starten.') : null),
       buttons: [
         { label: 'Abbrechen' },
         {
@@ -632,16 +770,17 @@ const WeaponStudio = (() => {
           onClick: async () => {
             const resourceName = nameIn.value.trim();
             const r = await Sftp.runExport(target.get(), resourceName,
-              (outDir) => call('weapon:export', { outDir, resourceName, testCommand: !orig && testCmd.checked && S.model.weapons.length > 0 }, { busyText: 'Resource wird erstellt …' }));
+              (outDir) => call('weapon:export', { outDir, resourceName, testCommand: !orig && testCmd.checked && S.model.weapons.length > 0, skinCommand: skinCmd.checked }, { busyText: 'Resource wird erstellt …' }));
             if (!r) return true;
             S.model = r.model; S.dirty = false; renderAll(true);
             modal({
               title: '✓ Export fertig',
               body: h('div', Sftp.resultPath(r),
-                h('p', `${r.weapons ? `${r.weapons} Waffe(n) · ` : ''}${r.files} Dateien`),
+                h('p', `${r.weapons ? `${r.weapons} Waffe(n) · ` : ''}${r.skins ? `${r.skins} Zusatz-Skin(s) · ` : ''}${r.files} Dateien`),
                 r.warnings.length ? h('div.notice.warn', h('ul', r.warnings.map((x) => h('li', x)))) : null,
                 h('div.notice.info', r.remote ? 'server.cfg: ' : 'Ordner nach „resources“ kopieren → server.cfg: ', h('code', `ensure ${base(r.folder)}`),
-                  !orig && testCmd.checked && S.model.weapons.length ? h('span', ' · Im Spiel testen: ', h('code', `/waffe ${S.model.weapons[0].name}`)) : null)),
+                  !orig && testCmd.checked && S.model.weapons.length ? h('span', ' · Im Spiel testen: ', h('code', `/waffe ${S.model.weapons[0].name}`)) : null,
+                  r.skins && skinCmd.checked ? h('span', ' · Skin im Spiel: Waffe in die Hand nehmen, dann ', h('code', `/skin ${S.model.skins[0].command}`)) : null)),
               buttons: Sftp.resultButtons(r),
             });
             return false;

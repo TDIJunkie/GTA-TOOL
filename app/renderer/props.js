@@ -363,9 +363,9 @@ const PropStudio = (() => {
           }, 'Datei …'),
           h('button.btn', { onclick: async () => { const r = await call('tex:export', { file, names: [t.name], format: 'png' }, { busyText: 'Wird exportiert …' }); if (r) toast(`Exportiert nach ${r.outDir}`); } }, 'Export'),
           UI.isMapName(t.name) ? null : h('button.btn', {
-            title: 'Normal-, Specular-, Roughness-, Metallic-, Displacement- oder Opacity-Map hinzufügen',
+            title: 'Farbtextur, Normal-, Occlusion-, Specular-, Roughness-, Metallic-, Displacement- oder Opacity-Map einbauen',
             onclick: async () => {
-              const r = await UI.mapsDialog({ file, name: t.name });
+              const r = await UI.mapsDialog({ file, name: t.name, scope: S.model.props.filter((p) => p.ytds.includes(file)).flatMap((p) => [p.file, p.hi]).filter(Boolean) });
               if (r) { S.texCache = {}; refresh(); }
             },
           }, '🧱 Maps …'),

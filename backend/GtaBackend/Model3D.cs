@@ -709,7 +709,9 @@ public static class Model3D
                 texName = b.FallbackDiffuse.Name;
             if (b.FallbackDiffuse != null && kind == "basic" && texName != b.FallbackDiffuse.Name && texName.Contains("diff", StringComparison.OrdinalIgnoreCase))
                 texName = b.FallbackDiffuse.Name;
-            int img = ImageFor(b, texName);
+            // Waffen: Standard-Tönung aus der Palette einrechnen – sonst wäre z. B. die schwarze Pistole weiß
+            var (_, tintPal) = WeaponTint.Names(shader);
+            int img = ImageFor(b, texName, tintPal);
             if (img >= 0)
             {
                 mat.Texture = img;
@@ -758,20 +760,27 @@ public static class Model3D
         return new[] { g, g, g, alpha };
     }
 
-    static int ImageFor(Builder b, string name)
+    static int ImageFor(Builder b, string name, string tintPalette = null)
     {
-        if (b.ImgIndex.TryGetValue(name, out var i)) return i;
+        var key = tintPalette == null ? name : name + "|tint";
+        if (b.ImgIndex.TryGetValue(key, out var i)) return i;
         int idx = -1;
         if (b.TexByName.TryGetValue(name, out var t))
         {
             try
             {
-                var png = TexturePng(t, TextureLimit);
+                byte[] png = null;
+                if (tintPalette != null && b.TexByName.TryGetValue(tintPalette, out var pal))
+                {
+                    var (px, w, h) = Textures.PixelsMax(t, TextureLimit);
+                    if (WeaponTint.Bake(px, pal)) png = Png.EncodeBgra(px, w, h);
+                }
+                png ??= TexturePng(t, TextureLimit);
                 if (png != null) { idx = b.Images.Count; b.Images.Add(png); }
             }
             catch (Exception ex) { Program.Log($"3D-Textur {name}: {ex.Message}"); }
         }
-        b.ImgIndex[name] = idx;
+        b.ImgIndex[key] = idx;
         return idx;
     }
 

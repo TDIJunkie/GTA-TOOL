@@ -526,3 +526,28 @@ danach 3D-Editor im Tool, GLB/FBX-Import/Export (Sollumz-Ersatz), neues Prop/MLO
   Farbtexturen nie überschrieben (GTA nutzt die Farbtextur oft auch als SpecSampler). Kleidung: Maps eingebettet in die .ydd (alle Varianten).
 - Löschen überall (`UI.deleteTextures`), auch eingebettete Texturen in .yft/.ydr/.ydd; leeres eingebettetes Wörterbuch wird entfernt.
 - Getestet: police.ytd/.yft (Shader zeigen auf police_badges_n/_s), jbib_005_u.ydd (3 Materialien), GLB-Vorschau unverändert, IPC-Weg über die App.
+
+### Stand 23.12.2026 – Zusatz-Skins für Original-Waffen, Farbe & Maps, Fehlerbehebungen
+- [x] **Zusatz-Skins** (Wunsch Nutzer): Weapon Studio → „🎨 Zusatz-Skin für Original-Waffe“. Original bleibt, Skin ist eine eigene Komponente
+      wie Rockstars VARMOD_LUXE. Backend `WeaponSkins.cs` (`weapon.skinInfo/skinCreate/skinLabel/skinDelete/skinMerge`):
+  - Kopie von Modell, _hi, .ytd, +hi.ytd und Magazinen als `<modell>_<skin>`; Komponente `COMPONENT_<WAFFE>_SKIN_<NAME>` vom Typ
+    `CWeaponComponentVariantModelInfo` (Magazine über ExtraComponents); Original-CWeaponInfo (neueste Fassung aus der Installation) + Eintrag am
+    Bone `gun_root`. Grenzen aus den GTA-Metas: 7 AttachPoints, 12 Komponenten je Punkt. Nicht für Wurfwaffen/Geräte (98 Waffen möglich).
+  - Metas immer `gtatool_skins_{weapons,components,archetypes}.meta` (Wiedererkennung). data_file: weapons = `WEAPONINFO_FILE_PATCH`.
+    Zwei Resources, die dieselbe Waffe patchen, überschreiben sich → alle Skins einer Waffe in eine Resource; beim gemeinsamen Öffnen
+    vereint `Consolidate` sie automatisch.
+  - Export: `client/gtatool_skins.lua` (AddTextEntry, Exports `setSkin`/`getSkins`, optional Befehl `/skin`, Auswahl per KVP gemerkt).
+    Wird auch in erhaltene Original-Resources übernommen (`ExportMerge`, client_script-Eintrag).
+  - Waffen-Katalog `gta-waffen.json` hat jetzt eine Version (2) → wird einmalig neu eingelesen (~8 s).
+- [x] **Waffen-Tönung** (`WeaponTint.cs`): Farbtexturen vieler Waffen sind fast weiß, Alpha 32–160 = Spalte der Palette `_dpal`, Zeile = Tint.
+      Alpha 255 = keine Tönung (an 8 Rockstar-Skins geprüft). Skins bekommen die Standard-Tönung eingerechnet; 3D-Vorschau zeigt echte Farben.
+- [x] **Farbe & Maps** (`TextureMaps.Request`): neu Farbtextur, Occlusion (in Farbe + Glanz eingerechnet, Stärke einstellbar), mehrere Bilder auf
+      einmal (Zuordnung nach Dateinamen), **kachelbares Material** (Poliigon usw.: n-mal wiederholen, Kanten/Gravuren/Normal-Map der Original-Textur bleiben).
+      Waffen: normale und +hi-Datei werden je in passender Größe gebaut (vorher bekam +hi die kleine Fassung).
+- [x] **Fehler behoben**: Maps änderten Materialien fremder Modelle mit gleichem Texturnamen (jetzt `scope`) · Displacement stellte Waffen/Fahrzeuge/Kleidung
+      auf einen Gebäude-Shader um (`ShaderUpgrade.Bound`) · Texturen mit Mipmaps bis 1×1 ließen sich nicht anzeigen/exportieren/bearbeiten (`Textures.DdsFile`) ·
+      nach Backend-Absturz fehlten die GTA-Schlüssel · Sicherungen derselben Sekunde überschrieben sich · settings.json wird sicher geschrieben (.bak) ·
+      Esc schloss alle Dialoge, Doppelklick führte Aktionen zweimal aus · Hinweise verdeckten Knöpfe (jetzt oben rechts) ·
+      MLO: Ansicht zoomte wegen einzelner weit entfernter Objekte ins Nichts, Laden lief nach Studio-Wechsel weiter.
+- Getestet: Backend + Oberfläche per CDP (alle Studios öffnen/exportieren), Lua mit nachgebauten FiveM-Funktionen. **Zusatz-Skins im Spiel noch ungetestet.**
+- Testhinweis: `location.reload()` wird von `will-navigate` blockiert → App neu starten. Mit `--use-angle=swiftshader` bleibt die Grafikkarte frei.

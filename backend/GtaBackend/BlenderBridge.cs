@@ -47,7 +47,7 @@ public static class BlenderBridge
                     if (t == null) continue;
                     var target = Path.Combine(texDir, Textures.Safe(t.Name) + ".dds");
                     if (File.Exists(target)) continue; // erste YTD (Fahrzeug) gewinnt
-                    File.WriteAllBytes(target, DDSIO.GetDDSFile(t));
+                    File.WriteAllBytes(target, Textures.DdsFile(t));
                     count++;
                 }
             }
@@ -88,7 +88,7 @@ public static class BlenderBridge
                 foreach (var t in ytd.TextureDict?.Textures?.data_items ?? Array.Empty<Texture>())
                 {
                     if (t == null) continue;
-                    File.WriteAllBytes(Path.Combine(texDir, Textures.Safe(t.Name) + ".dds"), DDSIO.GetDDSFile(t));
+                    File.WriteAllBytes(Path.Combine(texDir, Textures.Safe(t.Name) + ".dds"), Textures.DdsFile(t));
                     count++;
                 }
             }
