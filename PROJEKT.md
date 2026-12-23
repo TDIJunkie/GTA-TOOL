@@ -562,7 +562,7 @@ danach 3D-Editor im Tool, GLB/FBX-Import/Export (Sollumz-Ersatz), neues Prop/MLO
     `aufkleber_<8hex>`; nur Fahrzeug, MLO, Prop). Aufkleber sind einzeln löschbar.
   - Backend `LiveEdit.cs`: `live.pixels/png/apply/stickers/removeStickers`. Unveränderte 4×4-Blöcke bleiben in allen Mipmaps bitgleich.
     Waffen und `ped_palette`-Kleidung: Palette wird für die Vorschau eingerechnet, bemalte Stellen bekommen Alpha 255 (keine Tönung).
-  - „Letztes Übernehmen zurücknehmen“: Sicherung in `<Sitzung>/live-undo` (max. 5 Schritte).
+  - „Letzte Änderung zurücknehmen“: Sicherung in `<Sitzung>/live-undo` (max. 5 Schritte).
 - [x] **Formen & Muster** (Wunsch Nutzer): Leiste unter der 3D-Ansicht mit 64 Vorlagen (Streifen, Wellen & Effekte, Formen, Muster), `liveshapes.js`.
   - Vorlagen werden bei jeder Änderung neu gezeichnet (Farben, Anzahl, Dicke …, „Neu würfeln“). `band` = passt sich der Länge an, `tile` = nahtlos
     kachelbar (Naht je Muster gemessen). Neue Vorlage = ein Eintrag in `GROUPS` + Zeichenfunktion.
@@ -574,3 +574,10 @@ danach 3D-Editor im Tool, GLB/FBX-Import/Export (Sollumz-Ersatz), neues Prop/MLO
       Sammeldateien .ydd (`Props.SingleModel`, jetzt auch bei „GTA-Objekt als Vorlage“ im Prop Studio).
 - Getestet: alle fünf Studios per CDP (Ziehen, Anpassen, Übernehmen, Schließen), Fahrzeug-Rücknahme bitgleich, 12 Texturen ohne Änderung
   außerhalb des bemalten Bereichs. **Im Spiel noch ungetestet** (vor allem Aufkleber und eigene Kopien aus .yft).
+
+### Stand 24.12.2026 – Folierung im Live-Editor wählen und anlegen (Version 0.7.1)
+- [x] Abschnitt „Folierung“ im Live-Editor (Fahrzeuge): Folien mit Vorschaubild umschalten, „Ohne Folie“, „➕ Neue Folie“ (leer), „⧉ Kopie von Folie X“,
+      dazu Auswahl „Als Tuningteil“, wenn das Auto Folien als Tuningteile mitbringt (nur auswählen, nicht neu anlegen).
+  - `liverySource(v)` in `vehicles.js` liefert die Folien (`spec.skins`), `switchSkin`/`rehang` in `liveedit.js` wechseln und hängen Bilder samt Verlauf um.
+  - Liegen noch nicht übernommene Bilder auf der Folie, fragt das Tool: mitnehmen, erst übernehmen oder abbrechen.
+  - `live:newLivery` läuft über `withUndo`, eine neue Folie lässt sich also zurücknehmen. Backend: `Livery.Create` mit `copyYtd`/`copyName`.

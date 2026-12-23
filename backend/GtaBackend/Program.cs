@@ -125,7 +125,7 @@ public static class Program
         "livery.info" => Livery.Info(p.Str("yft"), p.StrList("ytds")),
         "livery.template" => Livery.Template(p.Str("yft"), p.Int("size", 2048), p.Str("outFile"), p.Str("bgYtd"), p.Str("bgName")),
         "livery.add" => Livery.Add(p.Str("ytd"), p.Str("base"), p.StrList("images"), p.Str("backupDir")),
-        "livery.create" => Livery.Create(p.Str("ytd"), p.Str("base"), p.Int("size", 2048), p.Str("backupDir")),
+        "livery.create" => Livery.Create(p.Str("ytd"), p.Str("base"), p.Int("size", 2048), p.Str("backupDir"), p.Str("copyYtd"), p.Str("copyName")),
         "livery.remove" => Livery.Remove(p.Str("ytd"), p.Str("base"), p.Str("name"), p.Str("backupDir")),
         "audio.info" => Audio.Info(p.Str("sessionDir")),
         "audio.setName" => Audio.SetAudioName(p.Str("sessionDir"), p.Str("model"), p.Str("audioName"), p.Str("backupDir")),

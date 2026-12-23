@@ -518,6 +518,8 @@ const VehicleStudio = (() => {
 
   // ---------------------------------------------------------------- Folierungen (Livery)
 
+  const LIVERY_PART = 'Lackierung (Livery)';
+
   async function viewLivery(v) {
     if (!v) return h('p', 'Fahrzeug nicht gefunden.');
     const wrap = h('div',
@@ -525,7 +527,7 @@ const VehicleStudio = (() => {
     const info = await call('livery:info', { yft: v.file, ytds: v.ytds });
     if (!info) return wrap;
     const list = info.liveries;
-    const liveryMods = v.parts.filter((p) => p.category === 'Lackierung (Livery)');
+    const liveryMods = v.parts.filter((p) => p.category === LIVERY_PART);
     const base = info.bases[0];
     const target = list.length ? list[0].ytd : info.targetYtd;
     // Vorlage/neue Folie: mindestens 2048 px (Platzhalter-Folien sind oft winzig)
@@ -929,25 +931,59 @@ const VehicleStudio = (() => {
   /** Eingebettete Texturen gibt es im normalen Modell und in der _hi-Fassung – beide gleich halten. */
   const twin = (a, b) => (t) => (a && b && (t.file === a || t.file === b) ? [{ file: t.file === a ? b : a, name: t.name }] : []);
 
+  /**
+   * Folien-Auswahl für den Live-Editor: Folien auf dem Lack (Texturen <basis>_1, _2 …) und Folien, die das Auto als Tuningteil mitbringt.
+   * choose/choosePart stellen nur ein – scene() liefert danach die 3D-Beschreibung, refresh() liest die Folien neu aus den Dateien.
+   */
+  function liverySource(v) {
+    let info = null, before = null;
+    const mounted = () => S.mounted[v.model] || (S.mounted[v.model] = {});
+    const src = {
+      slot: false, items: [], current: '-',
+      parts: v.parts.filter((p) => p.category === LIVERY_PART && !p.encrypted).map((p) => ({ id: p.name, name: p.label && p.label !== p.name ? `${p.label} (${p.name})` : p.name })),
+      get part() { return mounted()[LIVERY_PART] || ''; },
+      choose(id) { S.liveryFor = v.model; S.liveryShown = id; src.current = id; },
+      choosePart(id) { if (id) mounted()[LIVERY_PART] = id; else delete mounted()[LIVERY_PART]; },
+      scene() { const c = carSpec(v); return { main: c.main, extras: c.extras.map((x) => ({ ...x, editable: true })) }; },
+      async refresh() {
+        const r = await call('livery:info', { yft: v.file, ytds: v.ytds }, { quiet: true });
+        if (!r) return;
+        info = r; src.slot = r.supported;
+        const seen = new Set();
+        src.items = r.liveries.filter((l) => !seen.has(l.name) && seen.add(l.name)).map((l) => ({ id: l.name, name: `Folie ${l.number}`, thumb: l.thumb, empty: !!l.empty, ytd: l.ytd, size: Math.max(l.width, l.height) }));
+        if (!src.slot) return;
+        const has = (id) => src.items.some((l) => l.id === id), want = liveryFor(v);
+        const first = src.items.find((l) => !l.empty) || src.items[0];
+        src.choose(!first ? '-' : want === '-' || has(want) ? want : has(before) ? before : first.id);
+      },
+      /** Neue Folie: leer oder als Kopie (copy = Eintrag aus items). Danach ist sie ausgewählt; refresh() liest sie ein. */
+      async create(copy) {
+        const target = src.items.length ? src.items[0].ytd : info && info.targetYtd;
+        if (!target) { toast('Dieses Auto hat keine Texturdatei (.ytd), in die eine Folie passt.', 'warn'); return null; }
+        const r = await call('live:newLivery', {
+          ytd: target, base: info.bases[0], size: Math.max(2048, ...src.items.map((l) => l.size)), keys: [v.model],
+          copyYtd: copy ? copy.ytd : null, copyName: copy ? copy.id : null,
+        }, { busyText: 'Neue Folie wird angelegt …' });
+        if (!r) return null;
+        before = src.current; src.choose(r.name); liveDone.onApplied();
+        return r.name;
+      },
+    };
+    return src;
+  }
+
   async function liveCar(v) {
-    const info = await call('livery:info', { yft: v.file, ytds: v.ytds }, { quiet: true });
-    let note = 'Auf dem Lack wird das Bild ein „Aufkleber“ – scharf und nur an dieser Stelle. Teile mit eigener Textur werden direkt bemalt.';
-    if (info && info.supported) {
-      const list = info.liveries, target = list.length ? list[0].ytd : info.targetYtd;
-      let cur = list.find((l) => l.name === liveryFor(v)) || list.find((l) => !l.empty) || list[0];
-      if (!cur && target && await UI.confirm('Folie anlegen?', 'Dieses Auto hat einen Platz für Folien, aber noch keine Folie. Soll eine leere Folie angelegt werden? Deine Bilder kommen dann in die Folie und sind im Spiel im Tuning-Menü wählbar. „Abbrechen“ = Bilder als Aufkleber fest auf den Lack setzen.', 'Leere Folie anlegen')) {
-        const r = await call('livery:create', { ytd: target, base: info.bases[0], size: 2048 }, { busyText: 'Leere Folie wird angelegt …' });
-        if (r) { cur = { name: r.name }; liveDone.onApplied(); }
-      }
-      if (cur) {
-        S.liveryFor = v.model; S.liveryShown = cur.name;
-        note = `Du bearbeitest die Folie „${cur.name}“. Sie liegt über dem Lack; durchsichtige Stellen zeigen die Lackfarbe. Andere Folien wählst du unter „Folierungen“.`;
-      }
+    const skins = liverySource(v);
+    await skins.refresh();
+    if (skins.slot && !skins.items.length && v.ytds.length && await UI.confirm('Folie anlegen?', 'Dieses Auto hat einen Platz für Folien, aber noch keine Folie. Soll eine leere Folie angelegt werden? Deine Bilder kommen dann in die Folie und sind im Spiel im Tuning-Menü wählbar. „Abbrechen“ = Bilder als Aufkleber fest auf den Lack setzen.', 'Leere Folie anlegen')) {
+      if (await skins.create(null)) await skins.refresh();
     }
-    const spec = carSpec(v), shown = v.hiFile || v.file, other = v.hiFile && v.hiFile !== v.file ? v.file : null;
+    const shown = v.hiFile || v.file, other = v.hiFile && v.hiFile !== v.file ? v.file : null;
     return window.LiveEdit.open({
-      title: v.displayName, main: spec.main, extras: spec.extras.map((x) => ({ ...x, editable: true })), paint: S.paint, keys: [v.model],
-      partners: twin(shown, other), decals: { models: [shown, other].filter(Boolean), ytd: mainYtd(v), vehicle: true }, prefer: 'sticker', note, ...liveDone,
+      title: v.displayName, ...skins.scene(), skins, paint: S.paint, keys: [v.model],
+      partners: twin(shown, other), decals: { models: [shown, other].filter(Boolean), ytd: mainYtd(v), vehicle: true }, prefer: 'sticker',
+      note: skins.slot ? null : 'Auf dem Lack wird das Bild ein „Aufkleber“ – scharf und nur an dieser Stelle. Teile mit eigener Textur werden direkt bemalt. Eigene Folien zum Auswählen gehen bei diesem Auto nicht, weil das Modell keinen Platz dafür hat.',
+      ...liveDone,
     });
   }
 

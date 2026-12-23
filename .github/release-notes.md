@@ -1,22 +1,22 @@
 ## Neu in dieser Version / What's new
 
 **🇩🇪**
-- **Neu: 🎨 Live-Editor** für Fahrzeuge, Kleidung, Interiors, Props und Waffen – Bilder, Logos und Texturen direkt aus dem Ordner auf das 3D-Modell ziehen und dort mit der Maus verschieben, vergrößern und drehen. Dazu Texte, Umfärben, Hintergrund entfernen, Farbe, Deckkraft und mehrere Ebenen.
-- **✨ Formen & Muster**: 64 fertige Vorlagen mit freien Farben – Streifen, Rennstreifen, Wellen, Flammen, Sterne, Tarnmuster, Karo, Carbon … „Ganze Länge“ zieht einen Streifen über das komplette Teil.
-- **In die Textur oder als Aufkleber**: Bei Fahrzeugen, Props und Interiors kann ein Bild auch als eigener, scharfer Aufkleber aufs Modell. Aufkleber lassen sich einzeln wieder entfernen.
-- **Zurücknehmen**: Das letzte Übernehmen lässt sich mit einem Klick rückgängig machen.
-- **Original-GTA-Kleidung gestalten** – als neues Teil (Addon) oder als Ersatz für das Original (Replace), auf Wunsch für alle Farbvarianten gleichzeitig.
-- **Interiors**: Original-GTA-Objekte als eigene Kopie ins Paket holen und gestalten.
-- *Der Live-Editor ist neu – Rückmeldungen willkommen, vor allem zu Aufklebern im Spiel.*
+- **Folierung im Live-Editor auswählen**: Alle Folien des Autos erscheinen mit Vorschaubild, ein Klick wechselt sie am 3D-Modell. Auch „Ohne Folie“ und Folien, die das Auto als Tuningteil mitbringt.
+- **Neue Folierungen anlegen**, direkt im Live-Editor: leer oder als Kopie einer vorhandenen Folie.
+- **Bilder mitnehmen**: Liegen beim Wechseln noch nicht übernommene Bilder auf der Folie, fragt das Tool, ob sie mitkommen oder zuerst übernommen werden sollen.
+- **Zurücknehmen** macht jetzt auch das Anlegen einer Folie rückgängig.
+- *Neue Folien brauchen ein Auto, dessen Modell einen Platz für Folien hat. Sonst gehen weiterhin Aufkleber.*
+
+Der Live-Editor selbst und die Formen & Muster kamen mit [Version 0.7.0](https://github.com/TDIJunkie/GTA-TOOL/releases/tag/v0.7.0).
 
 **🇬🇧**
-- **New: 🎨 Live editor** for vehicles, clothing, interiors, props and weapons – drag images, logos and textures from a folder straight onto the 3D model, then move, scale and rotate them with the mouse. Also text, recolouring, background removal, colour, opacity and multiple layers.
-- **✨ Shapes & patterns**: 64 ready-made templates in any colour – stripes, racing stripes, waves, flames, stars, camouflage, checks, carbon … “Ganze Länge” stretches a stripe over the whole part.
-- **Into the texture or as a sticker**: on vehicles, props and interiors an image can also be added as a separate, sharp sticker. Stickers can be removed one by one.
-- **Undo**: the last “Übernehmen” can be reverted with one click.
-- **Design original GTA clothing** – as a new item (add-on) or replacing the original, for all colour variants at once if you like.
-- **Interiors**: copy original GTA objects into your package and design them.
-- *The live editor is new – feedback is welcome, especially on how stickers look in game.*
+- **Choose the livery in the live editor**: all liveries of the car are shown with a preview, one click switches them on the 3D model. Also “Ohne Folie” (no livery) and liveries that come as tuning parts.
+- **Create new liveries** right in the live editor: empty or as a copy of an existing one.
+- **Take images along**: if there are images on the livery you haven't applied yet, the tool asks whether to move them to the other livery or apply them first.
+- **Undo** now also reverts creating a livery.
+- *New liveries need a car whose model has a livery slot. Otherwise stickers still work.*
+
+The live editor itself and the shapes & patterns arrived with [version 0.7.0](https://github.com/TDIJunkie/GTA-TOOL/releases/tag/v0.7.0).
 
 ---
 

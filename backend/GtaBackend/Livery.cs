@@ -295,9 +295,22 @@ public static class Livery
         return new { added = names };
     }
 
-    /// <summary>Neue, leere (durchsichtige) Folie anlegen.</summary>
-    public static object Create(string ytd, string bas, int size, string backupDir)
+    /// <summary>Neue Folie anlegen: leer (durchsichtig) oder als genaue Kopie einer vorhandenen (copyYtd/copyName).</summary>
+    public static object Create(string ytd, string bas, int size, string backupDir, string copyYtd = null, string copyName = null)
     {
+        if (!string.IsNullOrEmpty(copyName))
+        {
+            var from = Textures.TexList(Textures.Open(copyYtd)).FirstOrDefault(t => string.Equals(t.Name, copyName, StringComparison.OrdinalIgnoreCase))
+                ?? throw new UserError($"Folie {copyName} nicht gefunden.");
+            var target = Textures.Open(ytd);
+            var all = Textures.TexList(target);
+            var copy = DDSIO.GetTexture(DDSIO.GetDDSFile(from));
+            copy.Name = $"{bas}_{NextNumber(all, bas)}";
+            copy.NameHash = JenkHash.GenHash(copy.Name.ToLowerInvariant());
+            all.Add(copy);
+            Textures.Write(target, all, backupDir);
+            return new { name = copy.Name };
+        }
         if (size < 256) size = 2048;
         var tmp = Textures.TempDir();
         try

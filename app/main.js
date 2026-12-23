@@ -1150,6 +1150,11 @@ function registerIpc() {
     fs.rmSync(dir, { recursive: true, force: true });
     return { files: st.files.map((f) => inSession(f.file)), label: st.label, count: undoList().length };
   });
+  handle('live:newLivery', async ({ ytd, base, size, copyYtd, copyName, keys }) => {
+    notBlocked(keys);
+    const y = abs(ytd);
+    return withUndo([y], 'Neue Folie', () => call('livery.create', { ytd: y, base, size: size || 2048, copyYtd: copyName ? abs(copyYtd) : '', copyName: copyName || '', backupDir: backupDir() }));
+  });
   handle('live:stickers', async ({ file, ytds }) => call('live.stickers', { file: abs(file), ytds: (ytds || []).map(abs) }));
   handle('live:removeStickers', async ({ models, names, ytds, keys }) => {
     notBlocked(keys);

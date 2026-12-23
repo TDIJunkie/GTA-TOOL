@@ -23,7 +23,7 @@ Jeder Export ist eine fertige Resource (`fxmanifest.lua`, `stream/`, `data/` …
 
 ### 🎨 Live-Editor
 
-Bei Fahrzeugen, Kleidung, Interiors, Props und Waffen öffnet „🎨 Live-Editor“ das Modell groß in 3D. Bilder, Logos und Texturen **einfach aus dem Ordner auf das Modell ziehen** und dort mit der Maus verschieben, vergrößern und drehen. Dazu fertige **Formen & Muster** (Streifen, Rennstreifen, Wellen, Flammen, Sterne, Tarnmuster, Karo, Carbon … mit freien Farben), Texte, Umfärben, Hintergrund entfernen, Farbe und Deckkraft, beide Seiten auf einmal und mehrere Ebenen. „Übernehmen“ schreibt alles in die echten Dateien und lässt sich zurücknehmen. Bei Kleidung geht das mit **Addon-Kleidung und Original-GTA-Kleidung** (als Addon oder als Replace), auf Wunsch für alle Farbvarianten gleichzeitig.
+Bei Fahrzeugen, Kleidung, Interiors, Props und Waffen öffnet „🎨 Live-Editor“ das Modell groß in 3D. Bilder, Logos und Texturen **einfach aus dem Ordner auf das Modell ziehen** und dort mit der Maus verschieben, vergrößern und drehen. Dazu fertige **Formen & Muster** (Streifen, Rennstreifen, Wellen, Flammen, Sterne, Tarnmuster, Karo, Carbon … mit freien Farben), Texte, Umfärben, Hintergrund entfernen, Farbe und Deckkraft, beide Seiten auf einmal und mehrere Ebenen. Bei Fahrzeugen wählst du die **Folierung** direkt im Live-Editor und legst dort neue an – leer oder als Kopie. „Übernehmen“ schreibt alles in die echten Dateien und lässt sich zurücknehmen. Bei Kleidung geht das mit **Addon-Kleidung und Original-GTA-Kleidung** (als Addon oder als Replace), auf Wunsch für alle Farbvarianten gleichzeitig.
 
 ### 🌐 Direkt mit dem Server arbeiten (SFTP)
 
@@ -76,7 +76,7 @@ Every export is a complete resource (`fxmanifest.lua`, `stream/`, `data/` …) t
 
 ### 🎨 Live editor
 
-For vehicles, clothing, interiors, props and weapons, “🎨 Live-Editor” opens the model in a large 3D view. **Drag images, logos and textures straight onto the model**, then move, scale and rotate them with the mouse. It also offers ready-made **shapes & patterns** (stripes, racing stripes, waves, flames, stars, camouflage, checks, carbon … in any colour), text, recolouring, background removal, colour and opacity, mirroring to the other side and multiple layers. “Übernehmen” writes everything to the real files and can be undone. For clothing it works with **add-on and original GTA clothing** (as add-on or replace), for all colour variants at once if you like.
+For vehicles, clothing, interiors, props and weapons, “🎨 Live-Editor” opens the model in a large 3D view. **Drag images, logos and textures straight onto the model**, then move, scale and rotate them with the mouse. It also offers ready-made **shapes & patterns** (stripes, racing stripes, waves, flames, stars, camouflage, checks, carbon … in any colour), text, recolouring, background removal, colour and opacity, mirroring to the other side and multiple layers. For vehicles you can switch the **livery** right in the live editor and create new ones – empty or as a copy. “Übernehmen” writes everything to the real files and can be undone. For clothing it works with **add-on and original GTA clothing** (as add-on or replace), for all colour variants at once if you like.
 
 ### 🌐 Work directly with your server (SFTP)
 

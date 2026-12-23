@@ -138,6 +138,7 @@ const placeholder = (() => {
  *   partners(target) → [{ file, name }] (Dateien, die immer mitgeändert werden, z. B. +hi),
  *   variants(target) → [{ file, name }] (nur auf Wunsch, Farbvarianten), variantsLabel,
  *   decals: { models, ytd, vehicle } | null, prefer: 'paint' | 'sticker', spread, note,
+ *   skins: Folien-Auswahl (nur Fahrzeuge, siehe liverySource in vehicles.js),
  *   onApplied(files), onClose(changed)
  * }
  */
@@ -227,6 +228,100 @@ async function openEditor(spec) {
       return true;
     } catch (e) { toast(`Das Modell konnte nicht angezeigt werden: ${e.message}`, 'error'); return false; }
     finally { UI.done(); }
+  }
+
+  // ---- Folierung wählen & anlegen (Fahrzeuge)
+  const skins = spec.skins || null;
+  const skinName = (id) => (skins.items.find((x) => x.id === id) || { name: 'Ohne Folie' }).name;
+  const skinKeys = () => new Set(engine.prims.filter((p) => p.livery && p.key).map((p) => p.key));
+  /** Nach dem Wechsel: Bilder der alten Folie auf die neue umhängen – auch im Verlauf. Was keine Fläche mehr hat, fällt weg. */
+  function rehang(old, oldW) {
+    const p = engine.prims.find((x) => x.livery && x.key), key = p ? p.key : null;
+    const have = new Set(engine.prims.filter((x) => x.editable && x.key).map((x) => x.key));
+    const fit = (d) => {
+      for (const l of d.layers) if (old.has(l.target) && l.target !== key) { l.target = key; if (l.density && p && oldW) l.density = Math.round((l.density * p.gta.w) / oldW); }
+      d.layers = d.layers.filter((l) => l.kind !== 'paint' || have.has(l.target));
+      for (const k of old) if (k !== key) delete d.res[k];
+      return d;
+    };
+    fit(st.doc); saved = JSON.stringify(st.doc);
+    const history = (list, end) => list.map((x) => JSON.stringify(fit(JSON.parse(x)))).filter((x, i, a) => x !== (i + 1 < a.length ? a[i + 1] : end));
+    st.undo = history(st.undo, saved); st.redo = history(st.redo, saved);
+    if (!layer()) st.sel = null;
+  }
+  /** Es liegen noch Bilder auf der bisherigen Folie: Was soll mit ihnen passieren? → 'apply' | 'move' | 'drop' | null */
+  const askLayers = (n, from, to) => new Promise((resolve) => {
+    const pick = (v) => () => resolve(v), many = n > 1;
+    UI.modal({
+      title: 'Was soll mit deinen Bildern passieren?',
+      body: h('p', `Auf „${from}“ ${many ? `liegen noch ${n} Bilder, die` : 'liegt noch ein Bild, das'} noch nicht übernommen ${many ? 'sind' : 'ist'}.`),
+      buttons: [
+        { label: 'Abbrechen', onClick: pick(null) },
+        to ? { label: `Auf „${to}“ mitnehmen`, onClick: pick('move') } : { label: 'Verwerfen', danger: true, onClick: pick('drop') },
+        { label: `Erst auf „${from}“ übernehmen`, primary: true, onClick: pick('apply') },
+      ],
+      onClose: pick(null),
+    });
+  });
+  /**
+   * go() stellt die neue Folie ein oder legt sie an (falsch = abgebrochen). from/to: Namen für die Rückfrage (to leer = Bilder können nicht mit).
+   * held: Bilder, die am Bisherigen hängen; files: go() ändert Dateien.
+   */
+  async function switchSkin(go, { from, to, held, files }) {
+    if (st.switching) return;
+    st.switching = true;
+    try {
+      commit();
+      const what = held.length ? await askLayers(held.length, from, to) : 'move';
+      if (!what || st.closing) { drawPanel(); return; }
+      if (what === 'apply') { await apply(go); drawPanel(); return; }
+      const old = skinKeys(), was = engine.prims.find((p) => p.livery && p.key), oldW = was && was.gta.w;
+      if (!await go()) { drawPanel(); return; }
+      if (what === 'drop') st.doc.layers = st.doc.layers.filter((l) => !held.includes(l));
+      if (files) { st.changed = true; await skins.refresh(); }
+      Object.assign(spec, skins.scene());
+      if (await loadModel(true)) rehang(old, oldW);
+      touch(); drawPanel(); buttons();
+    } finally { st.switching = false; }
+  }
+  const onSkin = () => { const k = skinKeys(); return st.doc.layers.filter((l) => l.kind === 'paint' && k.has(l.target)); };
+  function chooseSkin(id) {
+    if (id === skins.current) return undefined;
+    return switchSkin(() => { skins.choose(id); return true; }, { from: skinName(skins.current), to: id === '-' ? null : skinName(id), held: onSkin() });
+  }
+  function newSkin(copy) {
+    return switchSkin(async () => {
+      const name = await skins.create(copy);
+      const label = name && `Folie ${(name.match(/\d+$/) || [''])[0]}`;
+      if (name) toast(copy ? `✓ ${label} angelegt – eine Kopie von ${copy.name}.` : `✓ ${label} angelegt. Zieh jetzt deine Bilder auf das Auto.`, 'ok', 7000);
+      return !!name;
+    }, { from: skinName(skins.current), to: 'Neue Folie', held: onSkin(), files: true });
+  }
+  function choosePart(id) {
+    // Bilder, die nur auf angebauten Teilen liegen, können nicht mitkommen
+    const main = new Set(engine.prims.filter((p) => p.isMain && p.key).map((p) => p.key));
+    return switchSkin(() => { skins.choosePart(id); return true; }, { from: 'Tuningteil', to: null, held: st.doc.layers.filter((l) => l.kind === 'paint' && !main.has(l.target)) });
+  }
+  function skinSection() {
+    if (!skins || !(skins.slot || skins.parts.length)) return null;
+    const cur = skins.items.find((x) => x.id === skins.current), out = [];
+    const bare = engine.prims.some((p) => p.isMain && !p.child && p.gta.kind === 'paint' && !p.livery);   // Lack ohne Folien-Fläche
+    if (skins.slot) {
+      if (skins.items.length) {
+        out.push(h('div.live-skins', [{ id: '-', name: 'Ohne Folie' }, ...skins.items].map((x) => h(`button.live-skin${x.id === skins.current ? '.on' : ''}`, { title: x.id === '-' ? 'Nur der Lack' : x.id, onclick: () => chooseSkin(x.id) },
+          h('span.pic', x.thumb ? h('img', { src: x.thumb, draggable: 'false' }) : h('span', x.id === '-' ? '🚗' : '?')), h('span.name', `${x.name}${x.empty ? ' (leer)' : ''}`)))));
+      }
+      out.push(h('p.muted.small', { style: { margin: 0 } }, cur ? `Bilder auf dem Lack kommen in „${cur.name}“. Durchsichtige Stellen zeigen die Lackfarbe.${bare ? ' Dieses Auto hat auch Lackteile ohne Folie – dort werden Bilder zu Aufklebern.' : ''}`
+        : skins.items.length ? 'Ohne Folie werden Bilder zu Aufklebern fest auf dem Lack – man sieht sie dann bei jeder Folie.' : 'Dieses Auto hat noch keine Folie. Ohne Folie werden Bilder zu Aufklebern fest auf dem Lack.'),
+      h('div.row.gap-s.wrap',
+        h('button.btn.small', { onclick: () => newSkin(null), title: 'Leere Folie anlegen und gleich bearbeiten' }, '➕ Neue Folie'),
+        cur ? h('button.btn.small', { onclick: () => newSkin(cur), title: 'Neue Folie, die genauso aussieht – das Original bleibt, wie es ist' }, `⧉ Kopie von ${cur.name}`) : null));
+    }
+    if (skins.parts.length) {
+      out.push(h('label.live-field', { title: 'Dieses Auto bringt Folien als eigenes Tuningteil mit' }, h('span.live-label', 'Als Tuningteil'), h('select', { 'data-f': 'skinpart', onchange: (e) => choosePart(e.target.value) },
+        h('option', { value: '' }, 'Keine'), skins.parts.map((p) => h('option', { value: p.id, selected: p.id === skins.part || null }, p.name)))));
+    }
+    return section('Folierung', ...out);
   }
 
   // ---- Platzieren
@@ -577,7 +672,10 @@ async function openEditor(spec) {
     const keep = panel.scrollTop, focus = document.activeElement && panel.contains(document.activeElement) ? document.activeElement.dataset.f : null;
     fields = [];
     const l = layer(), lib = [...LIB.values()].filter((x) => !x.hidden).reverse();
+    const skinList = panel.querySelector('.live-skins'), skinTop = skinList && st.skinShown === skins.current ? skinList.scrollTop : null;
+    const skinSec = skinSection();
     const parts = [
+      ...(skinSec ? [skinSec] : []),
       section('Bild auf das Modell ziehen',
         h('div.row.gap-s.wrap',
           h('button.btn.small', { onclick: choose }, '📁 Bild wählen …'),
@@ -603,9 +701,15 @@ async function openEditor(spec) {
       parts.push(section('Eingebaute Aufkleber', h('div.live-layers', st.stickers.map((s, i) => h('div.live-layer', h('img', { src: s.thumb || '' }), h('span.grow.name', `Aufkleber ${i + 1}`),
         h('button.icon', { title: 'Aus dem Modell entfernen', onclick: () => removeSticker(s) }, '✕'))))));
     }
-    if (st.undoCount) parts.push(section(null, h('button.btn.small', { onclick: undoApply }, '↩ Letztes Übernehmen zurücknehmen')));
+    if (st.undoCount) parts.push(section(null, h('button.btn.small', { onclick: undoApply, title: `Stellt die Dateien vor dem letzten „Übernehmen“${skins ? ' (oder Anlegen einer Folie)' : ''} wieder her` }, '↩ Letzte Änderung zurücknehmen')));
     panel.replaceChildren(...parts);
     panel.scrollTop = keep;
+    const list = panel.querySelector('.live-skins');
+    if (list) {   // Rollstand der Folien behalten, nach einem Wechsel die gewählte zeigen
+      const on = list.querySelector('.on');
+      list.scrollTop = skinTop !== null ? skinTop : on ? on.offsetTop - list.offsetTop - 4 : 0;
+      st.skinShown = skins.current;
+    }
     if (focus) { const n = panel.querySelector(`[data-f="${focus}"]`); if (n) n.focus(); }
   }
 
@@ -724,7 +828,8 @@ async function openEditor(spec) {
   }
 
   // ---- Übernehmen
-  async function apply() {
+  /** then: läuft nach dem Schreiben und vor dem Neuladen (z. B. auf eine andere Folie wechseln). */
+  async function apply(then) {
     commit();
     if (!st.doc.layers.some((l) => l.visible !== false)) { toast('Es liegt noch kein Bild auf dem Modell.', 'info'); return; }
     let res = null, r = null;
@@ -741,12 +846,14 @@ async function openEditor(spec) {
     if (!r.files.length) { toast('Es hat sich nichts geändert – das Bild trifft keine sichtbare Stelle der Textur.', 'warn', 8000); return; }
     const names = [...new Set(r.files.map(UI.base))];
     toast(`✓ Übernommen: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` und ${names.length - 3} weitere Dateien` : ''}`, 'ok', 7000);
-    fresh(r.files);
+    await fresh(r.files, then);
   }
-  async function fresh(files) {
+  async function fresh(files, then) {
     st.changed = true;
     st.doc = { layers: [], res: {} }; st.sel = null; st.undo = []; st.redo = []; saved = JSON.stringify(st.doc);
     if (spec.onApplied) await spec.onApplied(files);
+    if (then) await then();
+    if (skins) { await skins.refresh(); Object.assign(spec, skins.scene()); }
     await loadModel(true);
     drawPanel(); buttons(); drawHandles();
   }
@@ -754,7 +861,7 @@ async function openEditor(spec) {
     if (st.doc.layers.length && !await UI.confirm('Zurücknehmen?', 'Die Bilder, die gerade auf dem Modell liegen und noch nicht übernommen sind, gehen dabei verloren.', 'Zurücknehmen')) return;
     const r = await call('live:undo', { keys: spec.keys || [] }, { busyText: 'Wird zurückgenommen …' });
     if (!r) return;
-    toast('↩ Der Stand vor dem letzten Übernehmen ist wieder da.');
+    toast('↩ Der Stand vor der letzten Änderung ist wieder da.');
     fresh(r.files);
   }
   async function removeSticker(s) {
