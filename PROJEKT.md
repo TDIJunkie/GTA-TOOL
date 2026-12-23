@@ -527,7 +527,7 @@ danach 3D-Editor im Tool, GLB/FBX-Import/Export (Sollumz-Ersatz), neues Prop/MLO
 - Löschen überall (`UI.deleteTextures`), auch eingebettete Texturen in .yft/.ydr/.ydd; leeres eingebettetes Wörterbuch wird entfernt.
 - Getestet: police.ytd/.yft (Shader zeigen auf police_badges_n/_s), jbib_005_u.ydd (3 Materialien), GLB-Vorschau unverändert, IPC-Weg über die App.
 
-### Stand 23.12.2026 – Zusatz-Skins für Original-Waffen, Farbe & Maps, Fehlerbehebungen
+### Stand 23.12.2026 – Zusatz-Skins für Original-Waffen, Farbe & Maps, Fehlerbehebungen (Version 0.6.0)
 - [x] **Zusatz-Skins** (Wunsch Nutzer): Weapon Studio → „🎨 Zusatz-Skin für Original-Waffe“. Original bleibt, Skin ist eine eigene Komponente
       wie Rockstars VARMOD_LUXE. Backend `WeaponSkins.cs` (`weapon.skinInfo/skinCreate/skinLabel/skinDelete/skinMerge`):
   - Kopie von Modell, _hi, .ytd, +hi.ytd und Magazinen als `<modell>_<skin>`; Komponente `COMPONENT_<WAFFE>_SKIN_<NAME>` vom Typ

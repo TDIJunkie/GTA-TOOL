@@ -1,16 +1,22 @@
 ## Neu in dieser Version / What's new
 
 **🇩🇪**
-- **Vehicle Studio: Blaulicht & Extras** – jedes Fahrzeug als Polizei, Sheriff, Rettungsdienst, Feuerwehr, Abschlepp oder Zivil einstellen. Blaulicht an/aus mit Farbe (blau, rot/blau, gelb …), Blinkmuster und Sirenen-Ton; die nötigen Einträge in carcols/carvariations/vehicles.meta macht das Tool selbst.
-- **Extras**: alle Extras des Fahrzeugs sehen, in der Vorschau ein-/ausblenden und festlegen, welche beim Spawnen immer an sind.
-- **Teile aufs Auto setzen**: Lichtbalken, Gitter, Rufnummern usw. (aus dem Paket, als Datei oder GTA-Objekt) per Maus verschieben und drehen und dann fest als Extra einbauen – Blender arbeitet dabei unsichtbar im Hintergrund.
-- **In Blender**: Blaulicht-Punkte setzen, Blaulichter oder Extras entfernen, eigene Teile als Extra einbauen.
+- **Weapon Studio: Zusatz-Skins für Original-Waffen** – die normale Waffe bleibt, dein Skin kommt als Auswahl dazu. Im Spiel mit `/skin <name>` anlegen, mit `/skin aus` zurück zum Original. *Neu – Rückmeldungen willkommen. Nach dem Einbauen den Server ganz neu starten.*
+- **Farbe & Material-Maps** in allen Studios: Farbtextur, Normal, Occlusion, Specular, Roughness, Metallic, Displacement und Opacity. Alle Bilder auf einmal wählen – das Tool ordnet sie nach Dateinamen zu und passt die Materialien selbst an.
+- **Kachelbare Materialien** (Gold, Holz, Carbon …): Kanten und Gravuren der vorhandenen Textur bleiben sichtbar.
+- **Blender ist jetzt optional**: Blaulicht, Extras, Teile einbauen und Kleidung männlich ⇄ weiblich laufen direkt im Tool.
+- **Server-Verbindung** jetzt auch per FTP und FTPS (zusätzlich zu SFTP).
+- **Texturen löschen** in allen Studios, auch im Modell eingebettete.
+- **Behoben**: manche Texturen ließen sich nicht anzeigen oder exportieren · leere 3D-Ansicht bei Interiors mit weit entfernten Objekten · falsche Farben in der Waffen-Vorschau · fehlende GTA-Schlüssel nach einem Fehler im Hintergrund.
 
 **🇬🇧**
-- **Vehicle Studio: emergency lights & extras** – set any vehicle up as police, sheriff, EMS, fire, tow or civilian. Emergency lights on/off with colour (blue, red/blue, amber …), flash pattern and siren sound; the tool writes the carcols/carvariations/vehicles.meta entries itself.
-- **Extras**: see all extras of a vehicle, hide/show them in the preview and choose which are always on when spawning.
-- **Place parts on the car**: lightbars, cages, call signs etc. (from the pack, a file or a GTA object) – move and rotate with the mouse, then build them in as extras; Blender runs invisibly in the background.
-- **In Blender**: add emergency light points, remove lights or extras, turn your own parts into extras.
+- **Weapon Studio: additional skins for original weapons** – the normal weapon stays, your skin is added as an option. In game use `/skin <name>` to apply it and `/skin off` to go back to the original. *New – feedback welcome. Fully restart the server after installing.*
+- **Colour & material maps** in every studio: base colour, normal, occlusion, specular, roughness, metallic, displacement and opacity. Pick all images at once – the tool matches them by file name and adjusts the materials itself.
+- **Tileable materials** (gold, wood, carbon …): edges and engravings of the existing texture stay visible.
+- **Blender is now optional**: emergency lights, extras, building in parts and converting clothing male ⇄ female run directly in the tool.
+- **Server connection** now also via FTP and FTPS (in addition to SFTP).
+- **Delete textures** in every studio, including those embedded in models.
+- **Fixed**: some textures could not be shown or exported · empty 3D view for interiors with far-away objects · wrong colours in the weapon preview · missing GTA keys after a background error.
 
 ---
 
