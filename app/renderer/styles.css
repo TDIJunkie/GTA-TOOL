@@ -451,3 +451,12 @@ pre.code {
 .live-seg button.on { background: var(--accent); color: var(--accent-text); font-weight: 600; }
 .live-seg button:disabled { opacity: .4; cursor: default; }
 .live-warn { color: var(--warn); margin: 0; }
+.live-modes:empty { display: none; }
+.live-modes .live-seg button { padding: 7px 14px; white-space: nowrap; }
+.live-handles .mid { fill: rgba(61,187,132,.85); stroke: #fff; cursor: move; }
+.live-handles .face { cursor: grab; }
+.live-handles .cross { stroke: #fff; stroke-width: 2; fill: none; }
+.live-shape.solid img { background: var(--panel-2); padding: 4px; }
+.live-nums { display: flex; gap: 6px; }
+.live-nums label { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); }
+.live-nums input.num { width: 100%; min-width: 0; }

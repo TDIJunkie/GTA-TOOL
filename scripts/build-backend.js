@@ -23,6 +23,7 @@ if (dev && fs.existsSync(exe) && fs.statSync(exe).mtimeMs > newestMtime(path.joi
   process.exit(0);
 }
 
+require('./patch-codewalker')();
 console.log('> Backend wird veröffentlicht …');
 fs.rmSync(out, { recursive: true, force: true });
 execSync(`dotnet publish "${path.join(root, 'backend', 'GtaBackend', 'GtaBackend.csproj')}" -c Release -o "${out}" -p:DebugType=none -p:GenerateDocumentationFile=false`, { stdio: 'inherit' });

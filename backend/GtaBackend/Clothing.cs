@@ -293,6 +293,9 @@ public static class Clothing
                     File.WriteAllBytes(Path.Combine(texDir, Textures.Safe(t.Name) + ".dds"), Textures.DdsFile(t));
                     count++;
                 }
+                // Variante b, c …: Das Modell nennt nur Variante a – unter diesem Namen sucht Blender das Bild
+                foreach (var (inModel, inYtd) in BlenderTextures.VariantNames(file, Path.Combine(sessionDir, src)))
+                    File.Copy(Path.Combine(texDir, Textures.Safe(inYtd) + ".dds"), Path.Combine(texDir, Textures.Safe(inModel) + ".dds"), false);
             }
             catch (Exception ex) { Program.Log($"Kleidung DDS: {ex.Message}"); }
         }
@@ -302,7 +305,7 @@ public static class Clothing
     static string Stem(Item it) => it.Prop ? $"{it.Comp}_{it.Index:000}" : $"{it.Comp}_{it.Index:000}_{it.Suffix}";
 
     /// <summary>Ergebnis aus Blender (gleiches Kleidungsstück) zurück übernehmen.</summary>
-    public static object ApplyWork(string sessionDir, string id, string exportDir, string backupDir)
+    public static object ApplyWork(string sessionDir, string id, string exportDir, string ytd, string backupDir)
     {
         var it = Find(sessionDir, id);
         var stem = Stem(it);
@@ -313,10 +316,15 @@ public static class Clothing
         using (var fs = File.OpenRead(f)) fs.ReadExactly(head);
         if (head[0] != 'R' || head[1] != 'S' || head[2] != 'C' || head[3] != '7') throw new UserError("Die Datei aus Blender ist ungültig.");
         var target = Path.Combine(sessionDir, it.File);
+        var src = string.IsNullOrEmpty(ytd) ? it.Textures.FirstOrDefault()?.File : ytd;
+        var pics = new BlenderTextures(sessionDir, exportDir, src == null ? new() : new() { src }, backupDir);
+        pics.Remember(target);
+        if (src != null) pics.Aliases = BlenderTextures.VariantNames(target, Path.Combine(sessionDir, src));
         Session.Backup(target, backupDir);
         File.Copy(f, target, true);
+        pics.Apply(new List<string> { target });
         try { File.Delete(f); } catch { }
-        return new { applied = Path.GetFileName(target) };
+        return new { applied = Path.GetFileName(target), textures = pics.Textures, changed = pics.Changed, warnings = pics.Warnings };
     }
 
     /// <summary>Angepasstes Modell als Kleidungsstück für das andere Geschlecht anlegen (Texturen werden kopiert).</summary>

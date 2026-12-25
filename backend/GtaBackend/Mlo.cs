@@ -297,49 +297,11 @@ public static class Mlo
             var world = Matrix.RotationQuaternion(new Quaternion(mloRot[0], mloRot[1], mloRot[2], mloRot[3])) * Matrix.Translation(mloPos[0], mloPos[1], mloPos[2]);
             toLocal = Matrix.Invert(world);
         }
-        void Tri(Vector3 a, Vector3 b, Vector3 c) { if (!Inside(a) && !Inside(b) && !Inside(c)) return; int i = pts.Count; pts.Add(a); pts.Add(b); pts.Add(c); tris.Add(i); tris.Add(i + 1); tris.Add(i + 2); }
-        void Box(Vector3 mn, Vector3 mx, Matrix tf)
+        Collision.Tessellate(rootBounds, toLocal, (a, b, c) =>
         {
-            var c = new Vector3[8];
-            for (int i = 0; i < 8; i++) c[i] = Vector3.TransformCoordinate(new Vector3((i & 1) == 0 ? mn.X : mx.X, (i & 2) == 0 ? mn.Y : mx.Y, (i & 4) == 0 ? mn.Z : mx.Z), tf);
-            int[][] f = { new[] { 0, 1, 3, 2 }, new[] { 4, 6, 7, 5 }, new[] { 0, 4, 5, 1 }, new[] { 2, 3, 7, 6 }, new[] { 0, 2, 6, 4 }, new[] { 1, 5, 7, 3 } };
-            foreach (var q in f) { Tri(c[q[0]], c[q[1]], c[q[2]]); Tri(c[q[0]], c[q[2]], c[q[3]]); }
-        }
-        void Walk(Bounds b, Matrix parent)
-        {
-            if (b == null) return;
-            if (b is BoundComposite comp)
-            {
-                var kids = comp.Children?.data_items;
-                if (kids == null) return;
-                for (int i = 0; i < kids.Length; i++) Walk(kids[i], parent);
-                return;
-            }
-            if (b is BoundGeometry g && g.Polygons != null)
-            {
-                foreach (var p in g.Polygons)
-                {
-                    switch (p)
-                    {
-                        case BoundPolygonTriangle t:
-                            Tri(Vector3.TransformCoordinate(g.GetVertexPos(t.vertIndex1), parent),
-                                Vector3.TransformCoordinate(g.GetVertexPos(t.vertIndex2), parent),
-                                Vector3.TransformCoordinate(g.GetVertexPos(t.vertIndex3), parent));
-                            break;
-                        case BoundPolygonBox bx:
-                            var vs = new[] { bx.boxIndex1, bx.boxIndex2, bx.boxIndex3, bx.boxIndex4 }.Select(ix => g.GetVertexPos(ix)).ToArray();
-                            var mn = Vector3.Min(Vector3.Min(vs[0], vs[1]), Vector3.Min(vs[2], vs[3]));
-                            var mx = Vector3.Max(Vector3.Max(vs[0], vs[1]), Vector3.Max(vs[2], vs[3]));
-                            Box(mn, mx, parent);
-                            break;
-                    }
-                }
-                return;
-            }
-            if (b is BoundBox || b is BoundSphere || b is BoundCapsule || b is BoundCylinder)
-                Box(b.BoxMin, b.BoxMax, b.Transform * parent);
-        }
-        Walk(rootBounds, toLocal);
+            if (!Inside(a) && !Inside(b) && !Inside(c)) return;
+            int i = pts.Count; pts.Add(a); pts.Add(b); pts.Add(c); tris.Add(i); tris.Add(i + 1); tris.Add(i + 2);
+        });
         if (tris.Count == 0)
             throw new UserError(cMin != null ? "Diese Kollision liegt nicht im Bereich des Interiors." : "Die Kollision enthält keine darstellbaren Flächen.");
         Directory.CreateDirectory(Path.GetDirectoryName(outFile)!);
@@ -475,13 +437,25 @@ public static class Mlo
         var file = Path.Combine(sessionDir, ymapRel);
         var ym = LoadYmap(file);
         var ent = ym.AllEntities?.Where(e => e.IsMlo).Skip(index).FirstOrDefault() ?? throw new UserError("Platzierung nicht gefunden.");
+        static Matrix Pose(YmapEntityDef e) { var d = e._CEntityDef; return Matrix.RotationQuaternion(Quaternion.Normalize(new Quaternion(d.rotation.X, d.rotation.Y, d.rotation.Z, d.rotation.W))) * Matrix.Translation(d.position); }
+        var before = Pose(ent);
         if (pos != null) ent.SetPosition(new Vector3(pos[0], pos[1], pos[2]));
         if (rot != null) ent.SetOrientation(Quaternion.Normalize(new Quaternion(rot[0], rot[1], rot[2], rot[3])));
         ym.CalcExtents();
         var bytes = ym.Save();
         Session.Backup(file, backupDir);
         File.WriteAllBytes(file, bytes);
-        return new { ok = true, note = "Hinweis: Kollisionen (.ybn) liegen in Weltkoordinaten und werden beim Verschieben nicht mitbewegt." };
+        // Im Live-Editor eingefügte Kollision (eigene Datei) wandert mit
+        RegisterNames(sessionDir);
+        var stream = Stream(sessionDir);
+        bool moved = Collision.Move(Path.Combine(stream, ArchName(ent._CEntityDef.archetypeName) + Collision.ExtraSuffix + ".ybn"), Matrix.Invert(before) * Pose(ent), backupDir);
+        bool others = Directory.GetFiles(stream, "*.ybn").Any(f => !f.EndsWith(Collision.ExtraSuffix + ".ybn", StringComparison.OrdinalIgnoreCase));
+        return new
+        {
+            ok = true, moved,
+            note = (moved ? "Die im Live-Editor eingefügte Kollision wurde mitbewegt. " : "")
+                + (others || !moved ? "Hinweis: Andere Kollisionen (.ybn) liegen in Weltkoordinaten und werden beim Verschieben nicht mitbewegt." : ""),
+        };
     }
 
     // ------------------------------------------------------------------ Eigenes Modell einfügen
@@ -502,10 +476,10 @@ public static class Mlo
             File.Copy(ytd, Path.Combine(s, txd + ".ytd"), true);
         }
         // Bounding-Box aus dem Modell
-        var bmin = new Vector3(-0.5f); var bmax = new Vector3(0.5f);
+        var bmin = new Vector3(-0.5f); var bmax = new Vector3(0.5f); bool bound = false;
         try
         {
-            (bmin, bmax, _, _) = PropPack.ModelInfo(target);
+            (bmin, bmax, bound, _) = PropPack.ModelInfo(target);
         }
         catch { }
         var (y, _, file) = Find(sessionDir, key);
@@ -519,6 +493,7 @@ public static class Mlo
         bd.bbMin = bmin; bd.bbMax = bmax;
         bd.bsCentre = (bmin + bmax) * 0.5f; bd.bsRadius = (bmax - bmin).Length() * 0.5f;
         bd.hdTextureDist = 100;
+        if (bd.assetType == rage__fwArchetypeDef__eAssetType.ASSET_TYPE_DRAWABLE) Collision.Link(ref bd, name, bound);
         a._BaseArchetypeDef = bd;
         JenkIndex.Ensure(name);
         if (txd != null) JenkIndex.Ensure(txd);

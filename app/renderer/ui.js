@@ -258,5 +258,13 @@ const UI = (() => {
   };
   const base = (p) => String(p || '').split(/[\\/]/).pop();
 
-  return { h, toast, busy, done, progress, call, modal, confirm, kb, base, mapsDialog, deleteTextures, isMapName };
+  /** Meldung nach „Speichern & zurück“ in Blender – nennt auch die mitgekommenen Texturen. */
+  function blenderDone({ textures, warnings }, what) {
+    const t = textures || [];
+    const names = t.slice(0, 4).join(', ') + (t.length > 4 ? ` und ${t.length - 4} weitere` : '');
+    toast(`✓ ${what || 'Aus Blender übernommen'}${t.length ? ` – mit ${t.length === 1 ? 'geänderter Textur' : `${t.length} geänderten Texturen`}: ${names}` : ''}.`, 'ok', t.length ? 8000 : 4500);
+    for (const w of warnings || []) toast(w, 'warn', 12000);
+  }
+
+  return { h, blenderDone, toast, busy, done, progress, call, modal, confirm, kb, base, mapsDialog, deleteTextures, isMapName };
 })();

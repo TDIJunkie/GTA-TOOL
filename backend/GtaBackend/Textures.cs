@@ -433,7 +433,7 @@ public static class Textures
     }
 
     /// <summary>Erzeugt aus einem Bild (PNG/JPG/TGA/BMP/DDS) eine GTA-Textur mit Mipmaps.</summary>
-    internal static Texture BuildTexture(string image, string name, TextureFormat format, bool keepFormatFromDds, bool pow2 = true)
+    internal static Texture BuildTexture(string image, string name, TextureFormat format, bool keepFormatFromDds, bool pow2 = true, (int w, int h)? size = null)
     {
         if (!File.Exists(image)) throw new UserError($"Bild nicht gefunden: {image}");
         byte[] dds;
@@ -454,7 +454,8 @@ public static class Textures
                 bool bc = pow2 && fmt.StartsWith("BC");
                 // 1. Durchgang: Größe bestimmen
                 var args1 = new List<string> { "-f", fmt, "-m", "1", "-y", "-o", outDir };
-                if (bc) args1.Add("-pow2");
+                if (size is { } s1) args1.AddRange(new[] { "-w", s1.w.ToString(), "-h", s1.h.ToString() });
+                else if (bc) args1.Add("-pow2");
                 args1.AddRange(new[] { "--", src });
                 Texconv(args1.ToArray());
                 var first = Path.Combine(outDir, "src.dds");
@@ -467,7 +468,8 @@ public static class Textures
                 if (mips > 1)
                 {
                     var args2 = new List<string> { "-f", fmt, "-m", mips.ToString(), "-y", "-o", outDir };
-                    if (bc) args2.Add("-pow2");
+                    if (size is { } s2) args2.AddRange(new[] { "-w", s2.w.ToString(), "-h", s2.h.ToString() });
+                    else if (bc) args2.Add("-pow2");
                     args2.AddRange(new[] { "--", src });
                     Texconv(args2.ToArray());
                 }

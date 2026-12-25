@@ -395,7 +395,7 @@ async function openInBlender({ model, ytds }) {
   send('blender', { model, state: 'open' });
 
   let lastErr = null;
-  const poll = setInterval(async () => {
+  const look = async () => {
     let st;
     try { st = JSON.parse(fs.readFileSync(statusFile, 'utf8')); } catch { return; }
     if (st.event === 'error' && st.error && st.error !== lastErr) {
@@ -405,16 +405,19 @@ async function openInBlender({ model, ytds }) {
     if (st.last && st.last > entry.lastExport) {
       entry.lastExport = st.last;
       try {
-        const res = await call('blender.apply', { sessionDir: sd, exportDir: prep.exportDir, model, backupDir: path.join(sd, 'backup') });
-        send('blender', { model, state: 'applied', files: res.applied, warnings: res.warnings || [] });
+        const res = await call('blender.apply', { sessionDir: sd, exportDir: prep.exportDir, model, ytds, backupDir: path.join(sd, 'backup') });
+        send('blender', { model, state: 'applied', files: res.applied, textures: res.textures || [], warnings: res.warnings || [] });
       } catch (e) {
         send('blender', { model, state: 'error', error: e.message });
       }
     }
-  }, 1000);
+  };
+  let queue = Promise.resolve();   // nacheinander: „geschlossen“ erst melden, wenn das Übernehmen fertig ist
+  const check = () => (queue = queue.then(look, look));
+  const poll = setInterval(check, 1000);
 
-  proc.on('exit', () => {
-    clearInterval(poll);
+  proc.on('exit', async () => {
+    clearInterval(poll); await check().catch(() => {});
     blenderSessions.delete(model);
     send('blender', { model, state: 'closed' });
   });
@@ -494,7 +497,8 @@ function registerIpc() {
     const extra = ((opened && opened.warnings) || []).filter((w) => !m.warnings.includes(w));
     return { ...m, warnings: [...extra, ...m.warnings] };
   });
-  handle('mlo:analyze', async () => call('mlo.analyze', { sessionDir }));
+  // „…:analyze“ immer mit der eigenen Sitzung: Blender meldet sich auch zurück, wenn gerade ein anderes Studio offen ist
+  handle('mlo:analyze', async () => call('mlo.analyze', { sessionDir: sessions.mlo }));
   handle('mlo:scene', async ({ key }) => call('mlo.scene', { sessionDir, key, propsCache: propsCache() }));
   handle('mlo:archGlb', async ({ name, version }) => {
     const out = path.join(sessionDir, 'vorschau', 'mlo', `${name.replace(/[^\w.-]/g, '_')}-${version || 0}.glb`);
@@ -645,7 +649,7 @@ function registerIpc() {
     const entry = { proc, lastExport: 0 };
     blenderSessions.set(key, entry);
     let lastErr = null;
-    const poll = setInterval(async () => {
+    const look = async () => {
       let st;
       try { st = JSON.parse(fs.readFileSync(statusFile, 'utf8')); } catch { return; }
       if (st.event === 'error' && st.error && st.error !== lastErr) { lastErr = st.error; send('blender', { model: key, state: 'error', error: st.error, studio: 'mlo' }); }
@@ -656,8 +660,11 @@ function registerIpc() {
           send('blender', { model: key, state: 'applied', name: n, warnings: res.warnings || [], files: [], studio: 'mlo' });
         } catch (e) { send('blender', { model: key, state: 'error', error: e.message, studio: 'mlo' }); }
       }
-    }, 1000);
-    proc.on('exit', () => { clearInterval(poll); blenderSessions.delete(key); send('blender', { model: key, state: 'closed', studio: 'mlo' }); });
+    };
+    let queue = Promise.resolve();   // nacheinander: „geschlossen“ erst melden, wenn das Übernehmen fertig ist
+    const check = () => (queue = queue.then(look, look));
+    const poll = setInterval(check, 1000);
+    proc.on('exit', async () => { clearInterval(poll); await check().catch(() => {}); blenderSessions.delete(key); send('blender', { model: key, state: 'closed', studio: 'mlo' }); });
     proc.on('error', (e) => { clearInterval(poll); blenderSessions.delete(key); send('blender', { model: key, state: 'error', error: e.message, studio: 'mlo' }); });
     return { ok: true, key, reopened: !!(reopen && fs.existsSync(blend)), surroundings: envInfo };
   });
@@ -691,19 +698,22 @@ function registerIpc() {
     const entry = { proc, lastExport: 0 };
     blenderSessions.set(file, entry);
     let lastErr = null;
-    const poll = setInterval(async () => {
+    const look = async () => {
       let st;
       try { st = JSON.parse(fs.readFileSync(statusFile, 'utf8')); } catch { return; }
       if (st.event === 'error' && st.error && st.error !== lastErr) { lastErr = st.error; send('blender', { model: file, state: 'error', error: st.error, studio }); }
       if (st.last && st.last > entry.lastExport) {
         entry.lastExport = st.last;
         try {
-          const res = await call('blender.applyFile', { sessionDir: sd, file, exportDir, backupDir: path.join(sd, 'backup') });
-          send('blender', { model: file, state: 'applied', files: [res.applied], studio });
+          const res = await call('blender.applyFile', { sessionDir: sd, file, exportDir, ytds: ytds || [], backupDir: path.join(sd, 'backup') });
+          send('blender', { model: file, state: 'applied', files: [res.applied], textures: res.textures, changed: res.changed, warnings: res.warnings, studio });
         } catch (e) { send('blender', { model: file, state: 'error', error: e.message, studio }); }
       }
-    }, 1000);
-    proc.on('exit', () => { clearInterval(poll); blenderSessions.delete(file); send('blender', { model: file, state: 'closed', studio }); });
+    };
+    let queue = Promise.resolve();   // nacheinander: „geschlossen“ erst melden, wenn das Übernehmen fertig ist
+    const check = () => (queue = queue.then(look, look));
+    const poll = setInterval(check, 1000);
+    proc.on('exit', async () => { clearInterval(poll); await check().catch(() => {}); blenderSessions.delete(file); send('blender', { model: file, state: 'closed', studio }); });
     proc.on('error', (e) => { clearInterval(poll); blenderSessions.delete(file); send('blender', { model: file, state: 'error', error: e.message, studio }); });
     return { ok: true, surroundings: envInfo };
   });
@@ -718,7 +728,7 @@ function registerIpc() {
     return call('clothing.analyze', { sessionDir, cacheFile: catalogFile() });
   });
   handle('clothing:new', async () => { if (!sessionDir) newSessionDir(); return call('clothing.analyze', { sessionDir, cacheFile: catalogFile() }); });
-  handle('clothing:analyze', async () => call('clothing.analyze', { sessionDir, cacheFile: catalogFile() }));
+  handle('clothing:analyze', async () => call('clothing.analyze', { sessionDir: sessions.clothing, cacheFile: catalogFile() }));
   handle('clothing:base', async () => call('freemode.base', { gtaPath: settings.gtaPath || '', cacheDir: path.join(freemodeDir(), 'koerper') }));
   handle('clothing:toAddon', async ({ ids, collection }) => call('clothing.toAddon', { sessionDir, ids, collection, backupDir: backupDir() }));
   handle('clothing:toReplace', async ({ id, index }) => call('clothing.toReplace', { sessionDir, id, index, backupDir: backupDir() }));
@@ -792,19 +802,22 @@ function registerIpc() {
     const entry = { proc, lastExport: 0 };
     blenderSessions.set(id, entry);
     let lastErr = null;
-    const poll = setInterval(async () => {
+    const look = async () => {
       let st;
       try { st = JSON.parse(fs.readFileSync(statusFile, 'utf8')); } catch { return; }
       if (st.event === 'error' && st.error && st.error !== lastErr) { lastErr = st.error; send('blender', { model: id, state: 'error', error: st.error }); }
       if (st.last && st.last > entry.lastExport) {
         entry.lastExport = st.last;
         try {
-          const res = await call('clothing.applyWork', { sessionDir: sd, id, exportDir, backupDir: path.join(sd, 'backup') });
-          send('blender', { model: id, state: 'applied', files: [res.applied], studio: 'clothing' });
+          const res = await call('clothing.applyWork', { sessionDir: sd, id, exportDir, ytd: ytd || '', backupDir: path.join(sd, 'backup') });
+          send('blender', { model: id, state: 'applied', files: [res.applied], textures: res.textures, changed: res.changed, warnings: res.warnings, studio: 'clothing' });
         } catch (e) { send('blender', { model: id, state: 'error', error: e.message }); }
       }
-    }, 1000);
-    proc.on('exit', () => { clearInterval(poll); blenderSessions.delete(id); send('blender', { model: id, state: 'closed' }); });
+    };
+    let queue = Promise.resolve();   // nacheinander: „geschlossen“ erst melden, wenn das Übernehmen fertig ist
+    const check = () => (queue = queue.then(look, look));
+    const poll = setInterval(check, 1000);
+    proc.on('exit', async () => { clearInterval(poll); await check().catch(() => {}); blenderSessions.delete(id); send('blender', { model: id, state: 'closed' }); });
     proc.on('error', (e) => { clearInterval(poll); blenderSessions.delete(id); send('blender', { model: id, state: 'error', error: e.message }); });
     return { ok: true };
   });
@@ -818,7 +831,7 @@ function registerIpc() {
     return { ...model, warnings: [...(r.warnings || []).filter((w) => !/keine verwendbaren/.test(w)), ...model.warnings] };
   });
   handle('prop:new', async () => { if (!sessionDir) newSessionDir(); return call('prop.analyze', { sessionDir }); });
-  handle('prop:analyze', async () => call('prop.analyze', { sessionDir }));
+  handle('prop:analyze', async () => call('prop.analyze', { sessionDir: sessions.prop }));
   handle('prop:details', async ({ file }) => call('prop.details', { sessionDir, file }));
   handle('prop:ensureArchetypes', async ({ ytypName }) => call('prop.ensureArchetypes', { sessionDir, ytypName: ytypName || '', backupDir: backupDir() }));
   handle('prop:setLod', async ({ name, lodDist }) => call('prop.setLod', { sessionDir, name, lodDist, backupDir: backupDir() }));
@@ -852,7 +865,7 @@ function registerIpc() {
     const entry = { proc, lastExport: 0 };
     blenderSessions.set(key, entry);
     let lastErr = null;
-    const poll = setInterval(async () => {
+    const look = async () => {
       let st;
       try { st = JSON.parse(fs.readFileSync(statusFile, 'utf8')); } catch { return; }
       if (st.event === 'error' && st.error && st.error !== lastErr) { lastErr = st.error; send('blender', { model: key, state: 'error', error: st.error, studio: 'prop' }); }
@@ -863,8 +876,11 @@ function registerIpc() {
           send('blender', { model: key, state: 'applied', files: [res.file], name: n, studio: 'prop' });
         } catch (e) { send('blender', { model: key, state: 'error', error: e.message, studio: 'prop' }); }
       }
-    }, 1000);
-    proc.on('exit', () => { clearInterval(poll); blenderSessions.delete(key); send('blender', { model: key, state: 'closed', studio: 'prop' }); });
+    };
+    let queue = Promise.resolve();   // nacheinander: „geschlossen“ erst melden, wenn das Übernehmen fertig ist
+    const check = () => (queue = queue.then(look, look));
+    const poll = setInterval(check, 1000);
+    proc.on('exit', async () => { clearInterval(poll); await check().catch(() => {}); blenderSessions.delete(key); send('blender', { model: key, state: 'closed', studio: 'prop' }); });
     proc.on('error', (e) => { clearInterval(poll); blenderSessions.delete(key); send('blender', { model: key, state: 'error', error: e.message, studio: 'prop' }); });
     return { ok: true, key };
   });
@@ -883,7 +899,7 @@ function registerIpc() {
     const model = await call('weapon.analyze', { sessionDir });
     return { ...model, merged: mg.merged, warnings: [...(r.warnings || []).filter((w) => !/keine verwendbaren/.test(w)), ...model.warnings] };
   });
-  handle('weapon:analyze', async () => call('weapon.analyze', { sessionDir }));
+  handle('weapon:analyze', async () => call('weapon.analyze', { sessionDir: sessions.weapon }));
   handle('weapon:setLabel', async ({ weapon, text }) => call('weapon.setLabel', { sessionDir, weapon, text, backupDir: backupDir() }));
   // Normales Modell auch als Hochdetail-Modell (_hi, in der Hand/Ego-Perspektive) übernehmen
   handle('weapon:copyToHi', async ({ file, hi }) => call('file.replace', { file: abs(hi), source: abs(file), backupDir: backupDir() }));
@@ -931,7 +947,7 @@ function registerIpc() {
     const model = await call('anim.analyze', { sessionDir });
     return { ...model, warnings: [...(r.warnings || []).filter((w) => !/keine verwendbaren/.test(w)), ...model.warnings] };
   });
-  handle('anim:analyze', async () => call('anim.analyze', { sessionDir }));
+  handle('anim:analyze', async () => call('anim.analyze', { sessionDir: sessions.anim }));
   handle('anim:sample', async ({ file, clip }) => call('anim.sample', { file: abs(file), clip, fps: 30 }));
   handle('anim:rig', async ({ ped }) => {
     const p = ped === 'f' ? 'mp_f_freemode_01' : 'mp_m_freemode_01';
@@ -979,7 +995,7 @@ function registerIpc() {
     const entry = { proc, lastExport: 0 };
     blenderSessions.set(key, entry);
     let lastErr = null;
-    const poll = setInterval(async () => {
+    const look = async () => {
       let st;
       try { st = JSON.parse(fs.readFileSync(statusFile, 'utf8')); } catch { return; }
       if (st.event === 'error' && st.error && st.error !== lastErr) { lastErr = st.error; send('blender', { model: key, state: 'error', error: st.error, studio: 'anim' }); }
@@ -990,8 +1006,11 @@ function registerIpc() {
           send('blender', { model: key, state: 'applied', files: res.applied, studio: 'anim' });
         } catch (e) { send('blender', { model: key, state: 'error', error: e.message, studio: 'anim' }); }
       }
-    }, 1000);
-    proc.on('exit', () => { clearInterval(poll); blenderSessions.delete(key); send('blender', { model: key, state: 'closed', studio: 'anim' }); });
+    };
+    let queue = Promise.resolve();   // nacheinander: „geschlossen“ erst melden, wenn das Übernehmen fertig ist
+    const check = () => (queue = queue.then(look, look));
+    const poll = setInterval(check, 1000);
+    proc.on('exit', async () => { clearInterval(poll); await check().catch(() => {}); blenderSessions.delete(key); send('blender', { model: key, state: 'closed', studio: 'anim' }); });
     proc.on('error', (e) => { clearInterval(poll); blenderSessions.delete(key); send('blender', { model: key, state: 'error', error: e.message, studio: 'anim' }); });
     return { ok: true };
   });
@@ -1002,7 +1021,7 @@ function registerIpc() {
     if (!add || !sessionDir) newSessionDir();
     return call('session.open', { paths, sessionDir });
   });
-  handle('session:analyze', async () => call('session.analyze', { sessionDir }));
+  handle('session:analyze', async () => call('session.analyze', { sessionDir: sessions.vehicles }));
   handle('session:close', async () => { cleanupSession(); return true; });
 
   // Texturen
@@ -1108,22 +1127,35 @@ function registerIpc() {
   const stamp = (f) => { try { const s = fs.statSync(f); return `${s.size}|${s.mtimeMs}`; } catch { return 'fehlt'; } };
   /** Dateien sichern, Aktion ausführen, bei Fehler alles zurückspielen. So lässt sich „Übernehmen“ zurücknehmen. */
   async function withUndo(files, label, fn) {
-    const list = [...new Set(files)].filter((f) => fs.existsSync(f));
+    const all = [...new Set(files)], list = all.filter((f) => fs.existsSync(f)), missing = all.filter((f) => !list.includes(f));
     const dir = path.join(undoRoot(), `${Date.now()}`);
     fs.mkdirSync(dir, { recursive: true });
     const copies = list.map((file, i) => { const copy = path.join(dir, `${i}${path.extname(file)}`); fs.copyFileSync(file, copy); return { file, copy }; });
     let r;
     try { r = await fn(); } catch (e) {
       for (const c of copies) { try { fs.copyFileSync(c.copy, c.file); } catch (x) { logLine(`[live] Zurückspielen: ${x.message}`); } }
+      for (const f of missing) fs.rmSync(f, { force: true });
       fs.rm(dir, { recursive: true, force: true }, () => {});
       throw e;
     }
-    fs.writeFileSync(path.join(dir, 'stand.json'), JSON.stringify({ label, files: copies.map((c) => ({ ...c, after: stamp(c.file) })) }));
+    fs.writeFileSync(path.join(dir, 'stand.json'), JSON.stringify({ label, files: [...copies, ...missing.filter((f) => fs.existsSync(f)).map((file) => ({ file, copy: null }))].map((c) => ({ ...c, after: stamp(c.file) })) }));
     for (const d of undoList().slice(0, -5)) fs.rmSync(path.join(undoRoot(), d), { recursive: true, force: true });
     return { ...r, files: (r.files || []).map(inSession), undo: undoList().length };
   }
   const notBlocked = (keys) => { for (const k of keys || []) if (blenderSessions.has(k)) throw new Error('Das Modell ist gerade in Blender geöffnet – bitte dort zuerst „Speichern & zurück“ und Blender schließen.'); };
-  handle('live:apply', async ({ textures, stickers, models, ytd, vehicle, keys, label }) => {
+  /** Kollision lesen: eingebettet im Modell (.ydr) oder eigene Datei eines Interiors (.ybn, mit Platzierung). */
+  handle('live:collision', async ({ file, pos, rot }) => {
+    const f = abs(file);
+    if (!fs.existsSync(f)) return { parts: [], mesh: null };
+    const dir = liveDir('live-tmp'), outFile = path.join(dir, 'netze.raw');
+    fs.mkdirSync(dir, { recursive: true });
+    try {
+      const r = await call('collision.read', { file: f, outFile, pos: pos || null, rot: rot || null });
+      return { parts: r.parts, mesh: fs.existsSync(outFile) ? readAndDrop(outFile) : null };
+    } finally { fs.rm(dir, { recursive: true, force: true }, () => {}); }
+  });
+  /** collision: { file, parts, interior: { pos, rot, rooms } | null } – Netze als pos (Float32Array) und idx (Uint32Array). */
+  handle('live:apply', async ({ textures, stickers, models, ytd, vehicle, keys, label, collision }) => {
     notBlocked(keys);
     const dir = liveDir('live-tmp');
     fs.mkdirSync(dir, { recursive: true });
@@ -1134,8 +1166,20 @@ function registerIpc() {
       const st = (stickers || []).map(({ pixels, ...t }) => ({ ...t, raw: raw(pixels) }));
       const mdl = st.length ? (models || []).map(abs) : [];
       const y = st.length && ytd ? abs(ytd) : '';
-      return await withUndo([...tex.map((t) => t.file), ...mdl, ...(y ? [y] : [])], label || '', () =>
-        call('live.apply', { textures: tex, stickers: st, models: mdl, ytd: y, vehicle: vehicle ? 'true' : 'false', backupDir: backupDir() }));
+      const c = collision ? { file: abs(collision.file), interior: collision.interior, parts: collision.parts.map(({ pos, idx, ...p }) => {
+        if (!pos) return p;
+        const f = path.join(dir, `${n++}.raw`);
+        fs.writeFileSync(f, Buffer.concat([pos, idx].map((a) => Buffer.from(a.buffer, a.byteOffset, a.byteLength))));
+        return { ...p, raw: f };
+      }) } : null;
+      const more = c ? [c.file, ...(c.interior ? [] : (await call('collision.related', { sessionDir })).files)] : [];
+      return await withUndo([...tex.map((t) => t.file), ...mdl, ...(y ? [y] : []), ...more], label || '', async () => {
+        const r = tex.length || st.length ? await call('live.apply', { textures: tex, stickers: st, models: mdl, ytd: y, vehicle: vehicle ? 'true' : 'false', backupDir: backupDir() }) : { files: [] };
+        if (!c) return r;
+        const k = c.interior ? await call('collision.applyInterior', { file: c.file, parts: c.parts, ...c.interior, backupDir: backupDir() })
+          : await call('collision.applyModel', { file: c.file, parts: c.parts, sessionDir, backupDir: backupDir() });
+        return { ...r, files: [...new Set([...(r.files || []), ...k.files])], collision: { parts: k.parts, linked: k.linked } };
+      });
     } finally { fs.rm(dir, { recursive: true, force: true }, () => {}); }
   });
   handle('live:undoInfo', async () => ({ count: undoList().length }));
@@ -1146,7 +1190,7 @@ function registerIpc() {
     const dir = path.join(undoRoot(), last);
     const st = JSON.parse(fs.readFileSync(path.join(dir, 'stand.json'), 'utf8'));
     if (st.files.some((f) => stamp(f.file) !== f.after)) throw new Error('Die Dateien wurden danach noch geändert – automatisches Zurücknehmen würde diese Änderungen löschen.');
-    for (const f of st.files) fs.copyFileSync(f.copy, f.file);
+    for (const f of st.files) { if (f.copy) fs.copyFileSync(f.copy, f.file); else fs.rmSync(f.file, { force: true }); }   // ohne Sicherung = damals neu angelegt
     fs.rmSync(dir, { recursive: true, force: true });
     return { files: st.files.map((f) => inSession(f.file)), label: st.label, count: undoList().length };
   });

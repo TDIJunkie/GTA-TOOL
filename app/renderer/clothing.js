@@ -45,12 +45,13 @@ const ClothingStudio = (() => {
       toast(`Textur „${name}“ wurde übernommen.`);
       render(true);
     });
-    window.api.on('blender', async ({ model, state, error, studio }) => {
+    window.api.on('blender', async ({ model, state, error, studio, textures, warnings }) => {
       if (studio === 'mlo' || !S.model || !S.model.items.some((i) => i.id === model) && studio !== 'clothing') return;
       if (state === 'applied') {
-        S.dirty = true; changed(); S.blender[model] = 'open';
-        toast('✓ Aus Blender übernommen.');
-        await reanalyze(); render(true);
+        S.dirty = true; changed(); S.blender[model] = 'open'; S.texCache = {};
+        UI.blenderDone({ textures, warnings });
+        await reanalyze();
+        if (App.view === 'clothing') render(true);
       } else if (state === 'error') toast(`Blender: ${error}`, 'error');
       else if (state === 'closed') { delete S.blender[model]; if (App.view === 'clothing') render(true); }
     });
@@ -201,7 +202,7 @@ const ClothingStudio = (() => {
     if (it.encrypted) { wrap.append(h('div.notice.warn', 'Dieses Modell ist verschlüsselt (Escrow) und kann weder angezeigt noch bearbeitet werden.')); return wrap; }
     if (it.gender === '?') wrap.append(h('div.notice.warn', h('b', 'Geschlecht unbekannt. '), 'Bitte festlegen, damit das Teil auf dem richtigen Körper angezeigt und exportiert wird: ',
       h('button.btn.small', { onclick: () => setGender(it, 'm') }, '👨 Männlich'), ' ', h('button.btn.small', { onclick: () => setGender(it, 'f') }, '👩 Weiblich')));
-    if (bState === 'open') wrap.append(h('div.notice.info', 'In Blender geöffnet. Nach dem Bearbeiten in Blender rechts (Taste N) → „GTA Tool“ → „Speichern & zurück zum GTA Tool“ – das Modell wird automatisch übernommen.'));
+    if (bState === 'open') wrap.append(h('div.notice.info', 'In Blender geöffnet. Nach dem Bearbeiten in Blender rechts (Taste N) → „GTA Tool“ → „Speichern & zurück zum GTA Tool“ – das Modell und geänderte Texturen werden automatisch übernommen.'));
 
     // 3D + Variantenwahl
     const chooser = h('div.livery-chooser',

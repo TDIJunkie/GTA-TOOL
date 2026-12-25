@@ -54,11 +54,11 @@ const WeaponStudio = (() => {
       } else toast(`Textur „${name}“ wurde übernommen.`);
       render(true);
     });
-    window.api.on('blender', async ({ model, state, error, studio }) => {
+    window.api.on('blender', async ({ model, state, error, studio, textures, warnings }) => {
       if (studio !== 'weapon') return;
       if (state === 'applied') {
         S.dirty = true; S.blender[model] = 'open'; S.texCache = {};
-        toast('✓ Aus Blender übernommen.');
+        UI.blenderDone({ textures, warnings });
         const m = S.model && S.model.models.find((x) => x.file === model);
         if (m && m.hi) toast('Tipp: Diese Waffe hat ein Hochdetail-Modell (_hi), das man in der Hand sieht. Mit „Auch als Hochdetail-Modell“ übernimmst du die Änderung dorthin.', 'info', 12000);
         await reanalyze();
@@ -324,7 +324,7 @@ const WeaponStudio = (() => {
       h('div.subtitle', `Zusatz-Skin für ${x.weapons.join(', ')} · Modell ${x.model}`))));
     if (!mdl) { wrap.append(h('div.notice.warn', `Das Modell ${x.model}.ydr fehlt.`), h('div.actions', action('🗑', 'Skin löschen', 'Skin aus dem Paket entfernen', () => deleteSkin(x)))); return wrap; }
     wrap.append(h('div.notice.info', 'Die normale Waffe bleibt unverändert – dieser Skin kommt als Auswahl dazu. Im Spiel: Waffe in die Hand nehmen und ', h('code', `/skin ${x.command}`), ' eingeben, mit ', h('code', '/skin aus'), ' kommt das Original zurück.'));
-    if (S.blender[mdl.file] === 'open' || (mdl.hi && S.blender[mdl.hi] === 'open')) wrap.append(h('div.notice.info', 'In Blender geöffnet – „Speichern & zurück zum GTA Tool“ übernimmt das Modell automatisch.'));
+    if (S.blender[mdl.file] === 'open' || (mdl.hi && S.blender[mdl.hi] === 'open')) wrap.append(h('div.notice.info', 'In Blender geöffnet – „Speichern & zurück zum GTA Tool“ übernimmt Modell und geänderte Texturen automatisch.'));
     wrap.append(viewer3d(mdl));
     const main = await mainTextures(mdl);
     wrap.append(h('div.actions',
@@ -421,7 +421,7 @@ const WeaponStudio = (() => {
     if (isReplace) wrap.append(h('div.notice.info', `Ersetzt im Spiel das GTA-Modell „${mdl.name}“ – überall, wo diese Waffe vorkommt.`));
     if (skins.length) wrap.append(h('div.notice.info', 'Gehört zum Zusatz-Skin: ', ...skins.map((x) => h('button.btn.small', { onclick: () => select({ type: 'skin', name: x.component }) }, `🎨 ${x.label}`))));
     if (users.length) wrap.append(h('div.notice.info', 'Gehört zu: ', ...users.map((w) => h('button.btn.small', { onclick: () => select({ type: 'weapon', name: w.name }) }, `🔫 ${title(w)}`))));
-    if (S.blender[mdl.file] === 'open' || (mdl.hi && S.blender[mdl.hi] === 'open')) wrap.append(h('div.notice.info', 'In Blender geöffnet – „Speichern & zurück zum GTA Tool“ übernimmt das Modell automatisch.'));
+    if (S.blender[mdl.file] === 'open' || (mdl.hi && S.blender[mdl.hi] === 'open')) wrap.append(h('div.notice.info', 'In Blender geöffnet – „Speichern & zurück zum GTA Tool“ übernimmt Modell und geänderte Texturen automatisch.'));
     wrap.append(viewer3d(mdl));
     wrap.append(h('div.actions', liveAction(mdl), ...modelActions(mdl)));
     await appendTextures(wrap, mdl);

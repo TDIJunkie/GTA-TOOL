@@ -41,7 +41,7 @@ public static class PropPack
         return y;
     }
 
-    static void SaveYtyp(YtypFile y, string file, string backupDir)
+    internal static void SaveYtyp(YtypFile y, string file, string backupDir)
     {
         var data = y.Save();
         if (data == null || data.Length < 16) throw new UserError("Die YTYP konnte nicht gespeichert werden.");
@@ -194,7 +194,7 @@ public static class PropPack
 
     static Archetype NewArchetype(YtypFile y, string name, string modelFile, string txd, float lodDist)
     {
-        var (mn, mx, _, _) = ModelInfo(modelFile);
+        var (mn, mx, bound, _) = ModelInfo(modelFile);
         var a = y.AddArchetype();
         var bd = a._BaseArchetypeDef;
         bd.name = JenkHash.GenHash(name);
@@ -206,13 +206,14 @@ public static class PropPack
         bd.flags = 0; bd.specialAttribute = 0;
         bd.bbMin = mn; bd.bbMax = mx;
         bd.bsCentre = (mn + mx) * 0.5f; bd.bsRadius = (mx - mn).Length() * 0.5f;
+        if (bd.assetType == rage__fwArchetypeDef__eAssetType.ASSET_TYPE_DRAWABLE) Collision.Link(ref bd, name, bound);
         a._BaseArchetypeDef = bd;
         JenkIndex.Ensure(name);
         if (!string.IsNullOrEmpty(txd)) JenkIndex.Ensure(txd);
         return a;
     }
 
-    /// <summary>Fehlende Archetypen für alle Modelle anlegen.</summary>
+    /// <summary>Fehlende Archetypen für alle Modelle anlegen und fehlende Verweise auf eingebettete Kollisionen nachtragen.</summary>
     public static object EnsureArchetypes(string sessionDir, string ytypName, string backupDir)
     {
         RegisterNames(sessionDir);
@@ -234,10 +235,27 @@ public static class PropPack
             added.Add(name);
         }
         if (y != null && added.Count > 0) SaveYtyp(y, file, backupDir);
-        return new { added, ytyp = file == null ? null : "stream/" + Path.GetFileName(file) };
+        // Ohne „physicsDictionary“ benutzt das Spiel die Kollision im Modell nicht (z. B. Props aus älteren Versionen des Tools)
+        var linked = new List<string>();
+        foreach (var (yt, f) in AllYtyps(sessionDir))
+        {
+            bool any = false;
+            foreach (var a in yt.AllArchetypes)
+            {
+                var d = a._BaseArchetypeDef;
+                if (a is MloArchetype || d.assetType != rage__fwArchetypeDef__eAssetType.ASSET_TYPE_DRAWABLE || d.physicsDictionary.Hash != 0) continue;
+                var model = Path.Combine(s, HashName(d.assetName.Hash != 0 ? d.assetName : d.name) + ".ydr");
+                if (!File.Exists(model) || Session.IsEncrypted(sessionDir, "stream/" + Path.GetFileName(model))) continue;
+                try { if (!ModelInfo(model).bound) continue; } catch { continue; }
+                if (!Collision.Link(ref d, Path.GetFileNameWithoutExtension(model), true)) continue;
+                a._BaseArchetypeDef = d; any = true; linked.Add(HashName(d.name));
+            }
+            if (any) SaveYtyp(yt, f, backupDir);
+        }
+        return new { added, linked, ytyp = file == null ? null : "stream/" + Path.GetFileName(file) };
     }
 
-    static IEnumerable<(YtypFile y, string file)> AllYtyps(string sessionDir)
+    internal static IEnumerable<(YtypFile y, string file)> AllYtyps(string sessionDir)
     {
         foreach (var f in Directory.GetFiles(Stream(sessionDir), "*.ytyp"))
         {
@@ -301,6 +319,7 @@ public static class PropPack
                 var bd = a._BaseArchetypeDef;
                 if (bd.name.Hash == ho) { bd.name = JenkHash.GenHash(newName); changed = true; }
                 if (bd.assetName.Hash == ho) { bd.assetName = JenkHash.GenHash(newName); changed = true; }
+                if (bd.physicsDictionary.Hash == ho) { bd.physicsDictionary = JenkHash.GenHash(newName); changed = true; }
                 if (renameTxd && bd.textureDictionary.Hash == ho) { bd.textureDictionary = JenkHash.GenHash(newName); changed = true; }
                 a._BaseArchetypeDef = bd;
             }
@@ -423,11 +442,12 @@ public static class PropPack
         {
             var a = y.AllArchetypes.FirstOrDefault(x => x._BaseArchetypeDef.name.Hash == h || x._BaseArchetypeDef.assetName.Hash == h);
             if (a == null) continue;
-            var (mn, mx, _, _) = ModelInfo(target);
+            var (mn, mx, bound, _) = ModelInfo(target);
             var bd = a._BaseArchetypeDef;
             bd.bbMin = mn; bd.bbMax = mx; bd.bsCentre = (mn + mx) * 0.5f; bd.bsRadius = (mx - mn).Length() * 0.5f;
             bd.textureDictionary = txd != null ? JenkHash.GenHash(txd) : (MetaHash)0;
             bd.assetType = rage__fwArchetypeDef__eAssetType.ASSET_TYPE_DRAWABLE;
+            Collision.Link(ref bd, name, bound);
             a._BaseArchetypeDef = bd;
             SaveYtyp(y, f, backupDir);
             updated = true;

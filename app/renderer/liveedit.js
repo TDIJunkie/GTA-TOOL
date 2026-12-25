@@ -1,4 +1,5 @@
 // Live-Editor – Oberfläche: Bilder, Logos, Texte und Farben direkt auf das 3D-Modell ziehen, schieben, drehen, anpassen.
+import { CollisionEditor, SHAPES as COLL_SHAPES } from './livecoll.js';
 import { LiveEngine, axes } from './live3d.js';
 import { SHAPE_GROUPS, shapeOf, newShape, shapeAspect, drawShape, shapeThumb } from './liveshapes.js';
 
@@ -138,6 +139,8 @@ const placeholder = (() => {
  *   partners(target) → [{ file, name }] (Dateien, die immer mitgeändert werden, z. B. +hi),
  *   variants(target) → [{ file, name }] (nur auf Wunsch, Farbvarianten), variantsLabel,
  *   decals: { models, ytd, vehicle } | null, prefer: 'paint' | 'sticker', spread, note,
+ *   collision: true = Kollision des Modells bearbeiten (nur .ydr), Text = Grund, warum es hier nicht geht,
+ *   scene: statt main – ganzes Interior, nur Kollision: { file, pos, rot, rooms: [{ index, min, max }], refs() → [glb] },
  *   skins: Folien-Auswahl (nur Fahrzeuge, siehe liverySource in vehicles.js),
  *   onApplied(files), onClose(changed)
  * }
@@ -145,23 +148,27 @@ const placeholder = (() => {
 async function openEditor(spec) {
   if (open) return;
   const V = window.Viewer3D, api = V.raw;
-  const st = { spec, doc: { layers: [], res: {} }, sel: null, undo: [], redo: [], changed: false, allVariants: false, undoCount: 0, stickers: [], hover: null, closing: false };
+  const st = { spec, doc: { layers: [], res: {} }, sel: null, undo: [], redo: [], changed: false, allVariants: false, undoCount: 0, stickers: [], hover: null, closing: false, mode: spec.scene ? 'coll' : 'design' };
   open = st;
 
   // ---- Grundgerüst
   const stage = h('div.live-stage');
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.classList.add('live-handles');
-  const hint = h('div.live-hint', h('div.big', '🖼'), h('b', 'Bild hierher auf das Modell ziehen'), h('div.muted.small', 'PNG, JPG, SVG, WebP, TGA, DDS … – oder mit Strg+V einfügen'));
+  const hint = h('div.live-hint');
+  const drawHint = () => hint.replaceChildren(...(st.mode === 'coll'
+    ? [h('div.big', '🧱'), h('b', spec.scene ? 'Form von unten in das Interior ziehen' : 'Form von unten auf das Modell ziehen'), h('div.muted.small', 'Sie legt sich von selbst um das Teil unter der Maus')]
+    : [h('div.big', '🖼'), h('b', 'Bild hierher auf das Modell ziehen'), h('div.muted.small', 'PNG, JPG, SVG, WebP, TGA, DDS … – oder mit Strg+V einfügen')]));
   const bar = h('div.live-help.muted.small');
   stage.append(svg, hint, bar);
   const panel = h('div.live-panel'), shelf = h('div.live-shelf');
   const bUndo = h('button.btn.small', { onclick: () => travel(st.undo, st.redo), title: 'Rückgängig (Strg+Z)' }, '↶');
   const bRedo = h('button.btn.small', { onclick: () => travel(st.redo, st.undo), title: 'Wiederholen (Strg+Y)' }, '↷');
   const bApply = h('button.btn.primary', { onclick: () => apply() }, '✓ Übernehmen');
+  const modes = h('div.live-modes');
   const root = h('div#live-editor.live',
     h('header.topbar',
-      h('div.brand', h('span.logo', '🎨'), 'Live-Editor'), h('span.muted.live-title', spec.title || ''), h('div.spacer'),
+      h('div.brand', h('span.logo', '🎨'), 'Live-Editor'), h('span.muted.live-title', spec.title || ''), modes, h('div.spacer'),
       bUndo, bRedo, h('button.btn.small', { onclick: () => home(), title: 'Kamera zurücksetzen' }, '⟲ Ansicht'),
       h('button.btn', { onclick: () => close() }, 'Schließen'), bApply),
     h('div.live-main', h('div.live-left', stage, shelf), panel));
@@ -180,10 +187,17 @@ async function openEditor(spec) {
       engine.touch(); drawPanel();
     },
   });
-  V.setLive({ before: () => engine.before(), after: () => drawHandles() });
+  if (spec.scene) api.sceneSelect(null);
+  const coll = spec.scene || spec.collision === true ? new CollisionEditor({
+    core, engine, stage, scene: spec.scene || null,
+    hooks: { doc: () => st.doc, commit: () => commit(), panel: () => drawPanel(), handles: () => drawHandles(), field: (f) => fields.push(f), fields: () => syncFields() },
+  }) : null;
+  const collOn = () => !!coll && st.mode === 'coll';
+  const dirty = () => st.doc.layers.length > 0 || !!(coll && coll.changed);
+  V.setLive({ before: () => { if (!spec.scene) engine.before(); }, after: () => drawHandles() });
 
   // ---- Dokument & Verlauf
-  const layer = () => st.doc.layers.find((l) => l.id === st.sel) || null;
+  const layer = () => (st.mode === 'coll' ? null : st.doc.layers.find((l) => l.id === st.sel) || null);
   const touch = () => { engine.doc = st.hover ? { ...st.doc, layers: [...st.doc.layers, st.hover] } : st.doc; engine.touch(); drawHandles(); };
   let saved = JSON.stringify(st.doc);
   const commit = () => {   // nach jeder abgeschlossenen Änderung
@@ -196,19 +210,59 @@ async function openEditor(spec) {
     commit();
     if (!from.length) return;
     to.push(saved); saved = from.pop(); st.doc = JSON.parse(saved);
-    if (!layer()) st.sel = null;
+    if (!st.doc.layers.some((l) => l.id === st.sel)) st.sel = null;
+    if (coll) coll.sync();
     touch(); drawPanel(); buttons();
   };
+  function setMode(m) {
+    if (m === 'coll' && st.collBroken) { toast('Die Kollision in diesem Modell ist nicht lesbar und kann hier nicht bearbeitet werden.', 'warn', 9000); return; }
+    if (m === 'coll' && !coll) { toast(spec.collision || 'Hier gibt es keine Kollision zu bearbeiten.', 'info', 10000); return; }
+    if (m === st.mode) return;
+    commit(); clearHover();
+    st.mode = m; coll.setActive(m === 'coll');
+    drawModes(); drawHint(); drawShelf(); drawPanel(); buttons(); drawHandles();
+  }
+  const drawModes = () => modes.replaceChildren(...(spec.scene || !spec.collision ? [] : [seg([['design', '🎨 Gestalten', 'Bilder, Logos, Texte und Muster'], ['coll', '🧱 Kollision', 'Festlegen, was im Spiel fest ist: Hier läuft man nicht hindurch']], st.mode, setMode)]));
   const buttons = () => {
     bUndo.disabled = !st.undo.length; bRedo.disabled = !st.redo.length;
-    bApply.disabled = !st.doc.layers.some((l) => l.visible !== false);
-    hint.classList.toggle('hidden', !!st.doc.layers.length || !!st.hover);
-    bar.textContent = st.doc.layers.length ? 'Bild anfassen = verschieben · Ecken = Größe · Kreis = drehen · Umschalt+Mausrad = Größe · Alt+Mausrad = drehen · daneben ziehen = Kamera' : 'Ziehen = Kamera drehen · Mausrad = Zoom · rechte Maustaste = verschieben';
+    bApply.disabled = !st.doc.layers.some((l) => l.visible !== false) && !(coll && coll.changed);
+    hint.classList.toggle('hidden', collOn() ? !!coll.parts.length || !!coll.hover : !!st.doc.layers.length || !!st.hover);
+    bar.textContent = collOn() ? (coll.part() ? 'Punkte ziehen = Größe · Kreuz in der Mitte = verschieben · Tasten 1/2/3 = Größe, Schieben, Drehen · Umschalt = einrasten · daneben ziehen = Kamera' : `Teil anklicken = auswählen (nochmal = das dahinter) · Ziehen = Kamera drehen · Mausrad = Zoom · ${spec.scene ? 'Doppelklick = dorthin springen' : 'rechte Maustaste = verschieben'}`)
+      : st.doc.layers.length ? 'Bild anfassen = verschieben · Ecken = Größe · Kreis = drehen · Umschalt+Mausrad = Größe · Alt+Mausrad = drehen · daneben ziehen = Kamera' : 'Ziehen = Kamera drehen · Mausrad = Zoom · rechte Maustaste = verschieben';
   };
 
   // ---- Modell laden
-  const home = () => engine.lookAtModel(spec.view);
+  const home = () => (spec.scene ? api.fitObject() : engine.lookAtModel(spec.view));
+  async function loadCollision() {
+    if (!coll) return;
+    const s = spec.scene, r = await call('live:collision', s ? { file: s.file, pos: s.pos, rot: s.rot } : { file: spec.main.file });
+    if (!r && s) throw new Error('Die Datei ist nicht lesbar.');
+    st.collBroken = !r;   // Bilder gehen trotzdem
+    coll.setLoaded(r); saved = JSON.stringify(st.doc);
+    if (st.mode === 'coll') coll.setActive(true);
+  }
+  /** Ganzes Interior: die Szene des MLO Studios ist schon geladen. */
+  async function loadInterior() {
+    UI.busy('Kollision wird geladen …');
+    try {
+      const s = spec.scene, box = new core.THREE.Box3();
+      const rooms = s.rooms.filter((r) => r.index > 0);
+      for (const r of rooms.length ? rooms : s.rooms) { box.expandByPoint(new core.THREE.Vector3(r.min[0], r.min[2], -r.min[1])); box.expandByPoint(new core.THREE.Vector3(r.max[0], r.max[2], -r.max[1])); }
+      engine.collectScene(core.sceneRoot, box);
+      await loadCollision();
+      if (!coll.refs) {
+        const glbs = await s.refs();
+        if (glbs.length) coll.refs = { on: true, show: (v) => { coll.refs.on = v; api.sceneSetCollision(glbs, v, true); } };
+        if (coll.refs) coll.refs.show(true); else api.sceneSetCollision([], false);
+      }
+      const u = await call('live:undoInfo', {}, { quiet: true }); st.undoCount = (u && u.count) || 0;
+      touch();
+      return true;
+    } catch (e) { toast(`Die Kollision konnte nicht geladen werden: ${e.message}`, 'error'); return false; }
+    finally { UI.done(); }
+  }
   async function loadModel(keepCamera) {
+    if (spec.scene) return loadInterior();
     UI.busy('3D-Modell wird geladen …');
     try {
       const m = await call('model:preview', spec.main);
@@ -223,6 +277,7 @@ async function openEditor(spec) {
       engine.collect({ sources: m.sources || [], extras: ex.map((x) => ({ sources: x.sources, editable: x.editable })) });
       if (!keepCamera) home();
       if (spec.decals) { const s = await call('live:stickers', { file: spec.main.file, ytds: spec.main.ytds || [] }, { quiet: true }); st.stickers = (s && s.stickers) || []; }
+      await loadCollision();
       const u = await call('live:undoInfo', {}, { quiet: true }); st.undoCount = (u && u.count) || 0;
       touch();
       return true;
@@ -419,7 +474,7 @@ async function openEditor(spec) {
   // ---- Ziehen & Ablegen (Dateien von außen oder Bilder aus der Liste)
   let dragSrc = null, dragFrame = 0;
   const overStage = (e) => { const r = stage.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; };
-  const clearHover = () => { cancelAnimationFrame(dragFrame); dragFrame = 0; if (st.hover) { st.hover = null; touch(); buttons(); } };
+  const clearHover = () => { cancelAnimationFrame(dragFrame); dragFrame = 0; if (coll && coll.hover) { coll.hover = null; coll.sync(); drawHandles(); buttons(); } if (st.hover) { st.hover = null; touch(); buttons(); } };
   const onDragOver = (e) => {
     e.preventDefault(); e.stopPropagation();
     e.dataTransfer.dropEffect = 'copy';
@@ -429,6 +484,7 @@ async function openEditor(spec) {
     dragFrame = requestAnimationFrame(() => {
       dragFrame = 0;
       const hit = engine.pick(x, y);
+      if (st.mode === 'coll') { if (dragSrc && dragSrc.coll) { coll.hover = coll.create(dragSrc.coll, hit, ctrlKey); coll.sync(); drawHandles(); buttons(); } return; }
       if (!hit) { st.hover = null; touch(); return; }
       const src = dragSrc || { img: placeholder().id };
       const whole = wantsWhole(src, hit, ctrlKey) && engine.canPaint(hit.prim).ok;
@@ -446,6 +502,12 @@ async function openEditor(spec) {
     const files = [...(e.dataTransfer.files || [])];
     clearHover(); dragSrc = null;
     const hit = on ? engine.pick(x, y) : null;
+    if (st.mode === 'coll') {
+      if (!src || !src.coll) { toast(spec.scene ? 'Hier geht es nur um die Kollision. Bilder kannst du über „Live-Editor“ am einzelnen Objekt einfügen.' : 'Für Bilder bitte oben auf „🎨 Gestalten“ wechseln.', 'info', 8000); return; }
+      const p = on ? coll.create(src.coll, hit, whole) : null;
+      if (p) coll.add(p); else if (on) toast('Bitte direkt auf das Modell ziehen.', 'info');
+      return;
+    }
     if (src) { if (hit) add(src, hit, { whole: wantsWhole(src, hit, whole) }); else if (on) toast('Bitte direkt auf das Modell ziehen.', 'info'); return; }
     if (!files.length) { toast('Bilder aus dem Browser bitte zuerst speichern (oder kopieren und hier Strg+V drücken).', 'info', 8000); return; }
     const bad = files.filter((f) => !IMAGE_EXT.test(f.name) && !f.type.startsWith('image/'));
@@ -463,6 +525,11 @@ async function openEditor(spec) {
   // ---- Griffe
   const el = (tag, at) => { const n = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(at)) n.setAttribute(k, v); return n; };
   function drawHandles() {
+    if (st.mode === 'coll') {
+      svg.replaceChildren(...coll.grips().flatMap((g) => (g.ax < 0 ? [el('circle', { cx: g.s.x, cy: g.s.y, r: 11, class: 'h mid', 'data-g': 'c' }), el('path', { d: `M${g.s.x - 6} ${g.s.y}h12M${g.s.x} ${g.s.y - 6}v12`, class: 'cross' })]
+        : [el('circle', { cx: g.s.x, cy: g.s.y, r: 6.5, class: 'h face', 'data-g': `${g.ax}${g.sg > 0 ? '+' : '-'}` })])));
+      return;
+    }
     const l = layer(), f = l && l.visible !== false ? engine.frame(l) : null;
     if (!f || f.center.behind) { if (svg.childNodes.length) svg.replaceChildren(); return; }
     const P = (p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`, dim = f.facing ? '' : ' away';
@@ -483,6 +550,12 @@ async function openEditor(spec) {
   const setSize = (l, w, h2) => { const k = Math.min(maxSize() / Math.max(w, h2), Math.max(1, minSize / Math.min(w, h2))); l.w = w * (k < 1 ? k : Math.max(1, k)); l.h = h2 * (k < 1 ? k : Math.max(1, k)); };
   const onDown = (e) => {
     if (e.button !== 0 || e.target.closest('.live-hint button')) return;
+    if (st.mode === 'coll') {
+      if (!coll.down(e)) return;
+      e.preventDefault(); e.stopPropagation(); stage.setPointerCapture(e.pointerId);
+      if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+      return;
+    }
     const kind = e.target.dataset && e.target.dataset.h, l = layer();
     if (kind && l) {
       const f = engine.frame(l), p = local(e);
@@ -506,6 +579,7 @@ async function openEditor(spec) {
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
   };
   const onMove = (e) => {
+    if (st.mode === 'coll') { if (coll.move(e)) e.stopPropagation(); return; }
     if (!grab || grab.kind === 'cam') return;
     e.stopPropagation();
     if (moveFrame) return;
@@ -545,6 +619,7 @@ async function openEditor(spec) {
     touch(); syncFields();
   }
   const onUp = (e) => {
+    if (st.mode === 'coll') { if (coll.up(e)) e.stopPropagation(); return; }
     if (!grab) return;
     const g = grab; grab = null;
     if (g.kind === 'cam') { if (Math.abs(e.clientX - g.x) + Math.abs(e.clientY - g.y) < 4 && st.sel) { st.sel = null; drawPanel(); drawHandles(); } return; }
@@ -557,7 +632,16 @@ async function openEditor(spec) {
   stage.addEventListener('pointerdown', onDown, true);
   stage.addEventListener('pointermove', onMove, true);
   stage.addEventListener('pointerup', onUp, true);
-  stage.addEventListener('pointercancel', () => { if (grab && grab.kind !== 'cam') commit(); grab = null; }, true);
+  stage.addEventListener('pointercancel', () => { if (st.mode === 'coll') { coll.grab = null; commit(); return; } if (grab && grab.kind !== 'cam') commit(); grab = null; }, true);
+  /** Im Interior: Doppelklick bringt die Kamera zu dieser Stelle. */
+  if (spec.scene) stage.addEventListener('dblclick', (e) => {
+    const hit = engine.pick(e.clientX, e.clientY);
+    if (!hit) return;
+    const { camera, controls } = core, to = hit.point.clone().applyMatrix4(engine.root.matrixWorld), dir = camera.position.clone().sub(to);
+    camera.position.copy(to).addScaledVector(dir.normalize(), Math.max(1.5, Math.min(5, hit.distance * 0.5)));
+    camera.near = Math.min(camera.near, 0.05); camera.updateProjectionMatrix();
+    controls.target.copy(to); controls.minDistance = Math.min(controls.minDistance, 0.3); controls.update(); core.invalidate();
+  });
   let wheelTimer = 0;
   stage.addEventListener('wheel', (e) => {
     const l = layer();
@@ -581,6 +665,7 @@ async function openEditor(spec) {
     if (typing) { if (e.key === 'Escape') e.target.blur(); else used = false; }
     else if (ctrl && k === 'z' && !e.shiftKey) travel(st.undo, st.redo);
     else if (ctrl && (k === 'y' || k === 'z')) travel(st.redo, st.undo);
+    else if (st.mode === 'coll') { if (!coll.key(e)) { if (e.key === 'Escape') close(); else used = false; } }
     else if (ctrl && k === 'd' && l) duplicate(l);
     else if ((e.key === 'Delete' || e.key === 'Backspace') && l) remove(l);
     else if (e.key === 'Escape') { if (l) { st.sel = null; drawPanel(); drawHandles(); } else close(); }
@@ -597,6 +682,7 @@ async function openEditor(spec) {
     const files = [...((e.clipboardData && e.clipboardData.files) || [])].filter((f) => f.type.startsWith('image/') || IMAGE_EXT.test(f.name));
     if (!files.length) return;
     e.preventDefault(); e.stopPropagation();
+    if (st.mode === 'coll') { toast('Für Bilder bitte zuerst zum Gestalten wechseln.', 'info'); return; }
     const [im] = await readImages(files.map((file) => ({ file })));
     if (im) addMiddle({ img: im.id, name: im.name });
   };
@@ -643,13 +729,29 @@ async function openEditor(spec) {
     const n = h(`div.${cls}`, { draggable: 'true', title: `${name}\n${tip}` }, h('img', { src: th, draggable: 'false' }));
     n.addEventListener('dragstart', (e) => { dragSrc = src(); e.dataTransfer.setData('text/plain', name); e.dataTransfer.effectAllowed = 'copy'; });
     n.addEventListener('dragend', () => { dragSrc = null; clearHover(); });
-    n.addEventListener('click', () => addMiddle(src()));
+    n.addEventListener('click', () => { const s = src(); if (s.coll) addShape(s.coll); else addMiddle(s); });
     return n;
   }
 
   // ---- Leiste mit Formen & Mustern
   let shelfOpen = remember('live.formen') !== '0', shelfTab = remember('live.formen.tab') || SHAPE_GROUPS[0].id;
+  /** Kollisionsform anklicken statt ziehen: in die Mitte der Ansicht */
+  function addShape(id) {
+    const auto = COLL_SHAPES.find((x) => x.id === id).auto && !spec.scene;
+    const hit = auto ? null : middle();
+    if (auto || hit) { const p = coll.create(id, hit); if (p) coll.add(p); }
+  }
   function drawShelf() {
+    if (st.mode === 'coll') {
+      shelf.classList.remove('hidden');
+      shelf.replaceChildren(h('div.live-shelf-head', h('b.small', 'Kollisionsformen'), h('span.muted.small', 'Auf ein Teil ziehen: Die Form passt sich an (z. B. an ein Tischbein). Mit Strg = frei hinstellen. Anklicken = in die Mitte.')),
+        h('div.live-shelf-row', COLL_SHAPES.map((s) => {
+          const it = dragItem(() => ({ coll: s.id }), s.icon, s.name, 'live-shape', s.tip || 'Auf das Modell ziehen (Strg = frei hinstellen) oder anklicken');
+          it.classList.add('solid'); it.append(h('span', s.name));
+          return it;
+        })));
+      return;
+    }
     shelf.classList.toggle('hidden', !shelfOpen);
     if (!shelfOpen) return;
     const group = SHAPE_GROUPS.find((x) => x.id === shelfTab) || SHAPE_GROUPS[0];
@@ -671,6 +773,19 @@ async function openEditor(spec) {
     if (st.closing) return;
     const keep = panel.scrollTop, focus = document.activeElement && panel.contains(document.activeElement) ? document.activeElement.dataset.f : null;
     fields = [];
+    const last = () => (st.undoCount ? [section(null, h('button.btn.small', { onclick: undoApply, title: `Stellt die Dateien vor dem letzten „Übernehmen“${skins ? ' (oder Anlegen einer Folie)' : ''} wieder her` }, '↩ Letzte Änderung zurücknehmen'))] : []);
+    if (st.mode === 'coll') {
+      const body = coll.sections(section, seg);
+      if (spec.scene) body.push(section(null, h('p.muted.small', { style: { margin: 0 } }, `Deine Teile kommen in eine eigene Datei (${UI.base(spec.scene.file)}). Die Kollision des Erstellers bleibt unverändert.`)));
+      const listTop = (panel.querySelector('.live-layers') || {}).scrollTop || 0;
+      panel.replaceChildren(...body, ...last());
+      panel.scrollTop = keep;
+      const list = panel.querySelector('.live-layers'), on = list && list.querySelector('.sel');
+      if (list) list.scrollTop = listTop;
+      if (on) { const y = on.offsetTop - list.offsetTop; list.scrollTop = Math.min(y, Math.max(listTop, y + on.offsetHeight + 4 - list.clientHeight)); }
+      if (focus) { const n = panel.querySelector(`[data-f="${focus}"]`); if (n) n.focus(); }
+      return;
+    }
     const l = layer(), lib = [...LIB.values()].filter((x) => !x.hidden).reverse();
     const skinList = panel.querySelector('.live-skins'), skinTop = skinList && st.skinShown === skins.current ? skinList.scrollTop : null;
     const skinSec = skinSection();
@@ -701,7 +816,7 @@ async function openEditor(spec) {
       parts.push(section('Eingebaute Aufkleber', h('div.live-layers', st.stickers.map((s, i) => h('div.live-layer', h('img', { src: s.thumb || '' }), h('span.grow.name', `Aufkleber ${i + 1}`),
         h('button.icon', { title: 'Aus dem Modell entfernen', onclick: () => removeSticker(s) }, '✕'))))));
     }
-    if (st.undoCount) parts.push(section(null, h('button.btn.small', { onclick: undoApply, title: `Stellt die Dateien vor dem letzten „Übernehmen“${skins ? ' (oder Anlegen einer Folie)' : ''} wieder her` }, '↩ Letzte Änderung zurücknehmen')));
+    parts.push(...last());
     panel.replaceChildren(...parts);
     panel.scrollTop = keep;
     const list = panel.querySelector('.live-skins');
@@ -831,19 +946,22 @@ async function openEditor(spec) {
   /** then: läuft nach dem Schreiben und vor dem Neuladen (z. B. auf eine andere Folie wechseln). */
   async function apply(then) {
     commit();
-    if (!st.doc.layers.some((l) => l.visible !== false)) { toast('Es liegt noch kein Bild auf dem Modell.', 'info'); return; }
+    const solid = !!coll && coll.changed, pictures = st.doc.layers.some((l) => l.visible !== false);
+    if (!pictures && !solid) { toast(st.mode === 'coll' ? 'An der Kollision hat sich nichts geändert.' : 'Es liegt noch kein Bild auf dem Modell.', 'info'); return; }
     let res = null, r = null;
-    UI.busy('Bilder werden eingerechnet …');
+    UI.busy(pictures ? 'Bilder werden eingerechnet …' : 'Kollision wird gebaut …');
     try {
       await new Promise((k) => setTimeout(k, 30));   // Anzeige zuerst zeichnen lassen
       engine.doc = st.doc;
-      res = await engine.bake({ partners: (t) => [...(spec.partners ? spec.partners(t) : []), ...(st.allVariants && spec.variants ? spec.variants(t) : [])], onStep: (n) => UI.progress({ text: `${n} wird eingerechnet …` }) });
+      res = !pictures ? { textures: [], stickers: [], failed: [] } : await engine.bake({ partners: (t) => [...(spec.partners ? spec.partners(t) : []), ...(st.allVariants && spec.variants ? spec.variants(t) : [])], onStep: (n) => UI.progress({ text: `${n} wird eingerechnet …` }) });
       if (res.failed.length) toast(`Nicht lesbar: ${res.failed.join(', ')}`, 'warn', 9000);
-      if (!res.textures.length && !res.stickers.length) { toast('Die Bilder treffen keine bearbeitbare Fläche.', 'warn'); return; }
-      r = await call('live:apply', { textures: res.textures, stickers: res.stickers, ...(res.stickers.length ? spec.decals : {}), keys: spec.keys || [], label: spec.title || '' });
+      if (!res.textures.length && !res.stickers.length && !solid) { toast('Die Bilder treffen keine bearbeitbare Fläche.', 'warn'); return; }
+      r = await call('live:apply', { textures: res.textures, stickers: res.stickers, ...(res.stickers.length ? spec.decals : {}), keys: spec.keys || [], label: spec.title || '',
+        collision: solid ? { file: spec.scene ? spec.scene.file : spec.main.file, parts: coll.output(), interior: spec.scene ? { pos: spec.scene.pos, rot: spec.scene.rot, rooms: spec.scene.rooms } : null } : null });
     } catch (e) { toast(`Übernehmen fehlgeschlagen: ${e.message}`, 'error'); } finally { UI.done(); }
     if (!r) return;
     if (!r.files.length) { toast('Es hat sich nichts geändert – das Bild trifft keine sichtbare Stelle der Textur.', 'warn', 8000); return; }
+    if (r.collision && r.collision.parts && !r.collision.linked) toast('Die Kollision ist im Modell, aber kein Archetyp (.ytyp) im Paket verweist darauf. Ohne den benutzt das Spiel sie nicht.', 'warn', 12000);
     const names = [...new Set(r.files.map(UI.base))];
     toast(`✓ Übernommen: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` und ${names.length - 3} weitere Dateien` : ''}`, 'ok', 7000);
     await fresh(r.files, then);
@@ -858,14 +976,14 @@ async function openEditor(spec) {
     drawPanel(); buttons(); drawHandles();
   }
   async function undoApply() {
-    if (st.doc.layers.length && !await UI.confirm('Zurücknehmen?', 'Die Bilder, die gerade auf dem Modell liegen und noch nicht übernommen sind, gehen dabei verloren.', 'Zurücknehmen')) return;
+    if (dirty() && !await UI.confirm('Zurücknehmen?', 'Alles, was gerade auf dem Modell liegt und noch nicht übernommen ist, geht dabei verloren.', 'Zurücknehmen')) return;
     const r = await call('live:undo', { keys: spec.keys || [] }, { busyText: 'Wird zurückgenommen …' });
     if (!r) return;
     toast('↩ Der Stand vor der letzten Änderung ist wieder da.');
     fresh(r.files);
   }
   async function removeSticker(s) {
-    if (st.doc.layers.length) { toast('Bitte zuerst die aktuellen Bilder übernehmen oder löschen.', 'info'); return; }
+    if (dirty()) { toast('Bitte zuerst die aktuellen Änderungen übernehmen oder löschen.', 'info'); return; }
     if (!await UI.confirm('Aufkleber entfernen?', 'Der Aufkleber wird aus dem Modell gelöscht.', 'Entfernen', { danger: true })) return;
     const r = await call('live:removeStickers', { models: spec.decals.models, names: [s.name], ytds: spec.decals.ytd ? [spec.decals.ytd] : [], keys: spec.keys || [] }, { busyText: 'Aufkleber wird entfernt …' });
     if (r) fresh(r.files);
@@ -873,23 +991,24 @@ async function openEditor(spec) {
 
   async function close(force) {
     if (st.closing) return;
-    if (!force && st.doc.layers.length) {
-      const ok = await UI.confirm('Ohne Übernehmen schließen?', 'Die Bilder auf dem Modell sind noch nicht in die Dateien übernommen und gehen verloren.', 'Verwerfen', { danger: true });
+    if (!force && dirty()) {
+      const ok = await UI.confirm('Ohne Übernehmen schließen?', 'Deine Änderungen sind noch nicht in die Dateien übernommen und gehen verloren.', 'Verwerfen', { danger: true });
       if (!ok) return;
     }
     st.closing = true;
     document.removeEventListener('keydown', onKey, true); document.removeEventListener('paste', onPaste, true);
     cancelAnimationFrame(dragFrame); cancelAnimationFrame(moveFrame); clearTimeout(wheelTimer);
+    if (coll) coll.dispose();
     engine.dispose();
-    api.clear(); api.setGround('main');
+    if (spec.scene) await api.sceneSetCollision([], false); else { api.clear(); api.setGround('main'); }
     V.setLive(null);
     putBack();
     root.remove(); open = null;
     if (spec.onClose) spec.onClose(st.changed);
   }
 
-  st.api = { add, addMiddle, touch, commit, apply, close, drawPanel, layer, readImages, pick: (x, y) => engine.pick(x, y) };   // auch für Tests
-  drawShelf();
+  st.api = { coll, setMode, addShape, add, addMiddle, touch, commit, apply, close, drawPanel, layer, readImages, pick: (x, y) => engine.pick(x, y) };   // auch für Tests
+  drawModes(); drawHint(); drawShelf();
   if (!await loadModel(false)) { await close(true); return; }
   drawPanel(); buttons();
 }
@@ -900,6 +1019,10 @@ window.LiveEdit = {
     return openEditor(spec);
   },
   isOpen: () => !!open,
+  /** Lässt sich die Kollision dieser Datei bearbeiten? true oder der Grund, warum nicht. */
+  collision: (file) => (/\.ydr$/i.test(file) ? true
+    : /\.yft$/i.test(file) ? 'Das ist ein bewegliches Objekt (.yft). Es bringt seine Kollision schon mit – ändern lässt sie sich in Blender.'
+      : 'Dieses Dateiformat (.ydd) kann keine Kollision enthalten. Kollision geht nur bei .ydr-Modellen.'),
   get state() { return open; },
   register,
 };

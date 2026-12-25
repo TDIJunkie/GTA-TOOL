@@ -70,6 +70,7 @@ function core() {
   return {
     THREE, renderer, scene, camera, controls,
     get main() { return main; }, get extras() { return extras; }, get host() { return host; },
+    get sceneRoot() { return sceneRoot; },
     invalidate: () => { needsRender = true; },
   };
 }
@@ -395,7 +396,7 @@ function hookPicking() {
   let down = null;
   el.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; });
   el.addEventListener('pointerup', (e) => {
-    if (!down || !sceneRoot || (tctrl && tctrl.dragging)) return;
+    if (live || !down || !sceneRoot || (tctrl && tctrl.dragging)) return;
     if (Math.abs(e.clientX - down.x) + Math.abs(e.clientY - down.y) > 4) return;
     const r = el.getBoundingClientRect();
     const ray = new THREE.Raycaster();
@@ -531,7 +532,8 @@ function sceneFilter(fn) {
   needsRender = true;
 }
 
-async function sceneSetCollision(buffers, visible) {
+/** faint: nur als zarter grauer Hinweis (Live-Editor, dort sind die eigenen Teile farbig) */
+async function sceneSetCollision(buffers, visible, faint) {
   if (collisionRoot) { disposeObject(collisionRoot); collisionRoot = null; }
   if (visible && buffers && buffers.length) {
     collisionRoot = new THREE.Group();
@@ -539,8 +541,8 @@ async function sceneSetCollision(buffers, visible) {
       const r = await parse(b);
       r.traverse((c) => {
         if (!c.isMesh) return;
-        c.material = new THREE.MeshBasicMaterial({ color: 0xff6a1a, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide });
-        c.add(new THREE.LineSegments(new THREE.WireframeGeometry(c.geometry), new THREE.LineBasicMaterial({ color: 0xff8a3a, transparent: true, opacity: 0.55 })));
+        c.material = new THREE.MeshBasicMaterial({ color: faint ? 0x9aa6bd : 0xff6a1a, transparent: true, opacity: faint ? 0.03 : 0.1, depthWrite: false, side: THREE.DoubleSide });
+        c.add(new THREE.LineSegments(new THREE.WireframeGeometry(c.geometry), new THREE.LineBasicMaterial({ color: faint ? 0xb8c2d6 : 0xff8a3a, transparent: true, opacity: faint ? 0.16 : 0.55 })));
         c.raycast = () => {};
       });
       collisionRoot.add(r);

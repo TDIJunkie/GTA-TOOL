@@ -55,7 +55,7 @@ const MloStudio = (() => {
       toast(`Textur „${name}“ wurde übernommen.`);
       render(true);
     });
-    window.api.on('blender', async ({ model, state, error, studio, name, warnings }) => {
+    window.api.on('blender', async ({ model, state, error, studio, name, warnings, textures, changed }) => {
       if (studio !== 'mlo') return;
       if (state === 'applied' && String(model).startsWith('newmlo:')) {
         S.blender[model] = 'open'; S.dirty = true; glbCache.clear(); S.texCache = {}; S.scene = null; S.entityId = null;
@@ -67,7 +67,13 @@ const MloStudio = (() => {
         if (App.view === 'mlo') renderAll();
         return;
       }
-      if (state === 'applied') { S.blender[model] = 'open'; changedFile(model); toast('✓ Aus Blender übernommen.'); await reanalyze(); render(true); }
+      if (state === 'applied') {
+        S.blender[model] = 'open'; changedFile(model);
+        for (const f of changed || []) changedFile(f);
+        UI.blenderDone({ textures, warnings });
+        await reanalyze();
+        if (App.view === 'mlo') render(true);
+      }
       else if (state === 'error') toast(`Blender: ${error}`, 'error');
       else if (state === 'closed') { delete S.blender[model]; if (App.view === 'mlo') render(true); }
     });
@@ -279,6 +285,7 @@ const MloStudio = (() => {
     // Großes Interior lädt lange: Wird inzwischen ein anderes Studio oder Interior geöffnet, hier aufhören – die 3D-Ansicht
     // und die Sitzung im Hintergrund gehören dann schon dem anderen.
     const my = ++sceneSeq;
+    S.sceneReady = false;
     const gone = () => my !== sceneSeq || App.view !== 'mlo';
     if (!keepCamera && window.Viewer3D) { window.Viewer3D.clear(); window.Viewer3D.sceneClear(); }
     const sc = await call('mlo:scene', { key: S.mloKey });
@@ -303,6 +310,8 @@ const MloStudio = (() => {
     }
     const V = window.Viewer3D;
     await V.sceneLoad(items, S.scene.entities, { keepCamera });
+    if (gone()) return;
+    S.sceneReady = true;
     applyFilter();
     if (S.entityId) V.sceneSelect(S.entityId);
     if (S.showCollision) await loadCollision();
@@ -332,7 +341,8 @@ const MloStudio = (() => {
       }))));
   }
 
-  async function loadCollision() {
+  async function loadCollision() { await window.Viewer3D.sceneSetCollision(await collisionGlbs(() => true), true); }
+  async function collisionGlbs(want) {
     const m = curMlo();
     const bufs = [];
     // nur der Bereich des Interiors (Räume), nicht die ganze Umgebung
@@ -342,11 +352,11 @@ const MloStudio = (() => {
       clipMin = clipMin ? clipMin.map((v, i) => Math.min(v, r.bbMin[i])) : [...r.bbMin];
       clipMax = clipMax ? clipMax.map((v, i) => Math.max(v, r.bbMax[i])) : [...r.bbMax];
     }
-    for (const c of S.model.collisions) {
+    for (const c of S.model.collisions.filter(want)) {
       const r = await call('mlo:collision', { ybn: c, pos: m && m.instance ? m.instance.position : null, rot: m && m.instance ? m.instance.rotation : null, clipMin, clipMax }, { quiet: true });
       if (r) bufs.push(r.glb);
     }
-    await window.Viewer3D.sceneSetCollision(bufs, true);
+    return bufs;
   }
 
   function applyFilter() {
@@ -387,6 +397,7 @@ const MloStudio = (() => {
       roomSel,
       h('span.spacer'),
       h('button.btn.small', { onclick: () => addDialog() }, '➕ Objekt einfügen'),
+      h('button.btn.small', { onclick: () => liveCollision(), title: 'Wände, Böden, Rampen und andere feste Formen direkt in das Interior ziehen' }, '🧱 Kollision einfügen'),
       h('button.btn.small', { onclick: () => V.fitObject() }, '⟲ Ansicht')));
 
     const viewer = h('div.viewer.tall', h('div.viewer-status', 'Interior wird geladen …'),
@@ -490,7 +501,7 @@ const MloStudio = (() => {
           },
         }, '🗑 Löschen'),
         h('button.btn', { onclick: () => addDialog({ swap: e, same }) }, '🔁 Modell ersetzen …'),
-        arch && arch.model && !arch.encrypted ? h('button.btn', { onclick: () => liveModel(arch.model, arch.ytds, true), title: 'Bilder, Logos & Texte direkt auf dieses Objekt ziehen' }, '🎨 Live-Editor') : null,
+        arch && arch.model && !arch.encrypted ? h('button.btn', { onclick: () => liveModel(arch.model, arch.ytds, true), title: 'Bilder, Logos, Texte und Kollision direkt auf diesem Objekt' }, '🎨 Live-Editor') : null,
         e.source === 'gta' ? h('button.btn', { onclick: () => ownCopyDialog(e, same), title: 'Eigene Kopie anlegen und mit Bildern gestalten' }, '🎨 Live-Editor (eigene Kopie)') : null,
         arch && arch.model ? h('button.btn', { onclick: () => select({ type: 'model', file: arch.model }) }, '🧱 Modell / Texturen bearbeiten') : null)));
   }
@@ -749,9 +760,29 @@ const MloStudio = (() => {
     const users = S.scene ? S.scene.archetypes.filter((a) => a.ytds.some((y) => ytds.includes(y))).length : 0;
     return window.LiveEdit.open({
       title: base(file), main: { file, ytds }, decals: /\.ydd$/i.test(file) ? null : { models: [file], ytd: null, vehicle: false }, prefer: 'sticker', keys: [file],
+      collision: window.LiveEdit.collision(file),
       note: `Bilder werden hier zuerst als „Aufkleber“ gesetzt, weil sich Wand- und Bodentexturen wiederholen.${users > 1 ? ' Mit „In die Textur“ ändern sich auch andere Teile mit derselben Textur.' : ''}`,
       onApplied: (files) => { for (const f of files) if (f) changedFile(f); },
       onClose: async (did) => { if (App.view !== 'mlo') return; if (inScene) { if (did) await afterStructureChange(); else { await loadScene(true); renderEntity(); } } else render(true); },
+    });
+  }
+
+  /** Kollision im ganzen Interior einfügen (eigene Datei <interior>_col_extra.ybn neben der des Erstellers). */
+  function liveCollision() {
+    const m = curMlo();
+    if (!m || !S.scene || !S.sceneReady) { toast('Das Interior lädt noch – bitte gleich nochmal.', 'info'); return; }
+    if (!m.instance) { toast('Dieses Interior ist noch nicht in der Welt platziert. Kollision liegt an festen Welt-Koordinaten – bitte das Interior zuerst platzieren.', 'warn', 10000); return; }
+    const own = `stream/${m.name}_col_extra.ybn`, V = window.Viewer3D;
+    V.sceneFilter(() => true);
+    window.LiveEdit.open({
+      title: `Kollision · ${m.name}`,
+      scene: {
+        file: own, pos: m.instance.position, rot: m.instance.rotation,
+        rooms: (S.scene.rooms || []).map((r) => ({ index: r.index, min: r.bbMin, max: r.bbMax })),
+        refs: () => collisionGlbs((c) => c.toLowerCase() !== own.toLowerCase()),
+      },
+      onApplied: () => { S.dirty = true; },
+      onClose: async (did) => { if (App.view !== 'mlo') return; if (did) { S.showCollision = true; await afterStructureChange(); } render(true); },
     });
   }
 
@@ -785,11 +816,11 @@ const MloStudio = (() => {
     const bState = S.blender[file];
     const wrap = h('div', h('div.content-head', h('div.title-block', h('h1', info.name), h('div.subtitle', `${base(file)} · ${kb(info.size)}${info.archetype ? '' : ' · kein Archetyp im Paket (z. B. Außenbereich/Map)'}`))));
     if (info.encrypted) { wrap.append(h('div.notice.warn', 'Verschlüsselt (Escrow) – nicht bearbeitbar.')); return wrap; }
-    if (bState === 'open') wrap.append(h('div.notice.info', 'In Blender geöffnet – „Speichern & zurück zum GTA Tool“ übernimmt das Modell automatisch.'));
+    if (bState === 'open') wrap.append(h('div.notice.info', 'In Blender geöffnet – „Speichern & zurück zum GTA Tool“ übernimmt Modell und geänderte Texturen automatisch.'));
     const viewer = h('div.viewer', h('div.viewer-status', '3D wird erstellt …'), h('div.viewer-bar', h('span.viewer-hint', 'Drehen: linke Maustaste · Zoomen: Mausrad')));
     wrap.append(viewer);
     wrap.append(h('div.actions',
-      action('🎨', 'Live-Editor', 'Bilder, Logos & Texte direkt auf das 3D-Modell ziehen', () => liveModel(file, ytds, false)),
+      action('🎨', 'Live-Editor', 'Bilder, Logos, Texte und Kollision direkt auf dem 3D-Modell', () => liveModel(file, ytds, false)),
       action('🧊', 'In Blender bearbeiten', 'Bearbeiten und direkt zurück übernehmen', async () => {
         if (await openInBlender(file, ytds, 'model')) { toast('Blender startet. Zum Übernehmen: Seitenleiste (N) → „GTA Tool“ → „Speichern & zurück“.', 'info', 9000); render(true); }
       }, bState === 'open'),

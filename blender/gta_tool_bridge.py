@@ -9,12 +9,17 @@ Start (vom GTA Tool):
 - --auto-export: nur für Tests (importieren, sofort exportieren, beenden)
 """
 
+import contextlib
+import hashlib
 import json
+import re
 import shutil
 import os
+import struct
 import sys
 import time
 import traceback
+import zlib
 from pathlib import Path
 
 import bpy
@@ -257,6 +262,351 @@ def convert_shaped_boxes():
     return n
 
 
+# ---------------------------------------------------------------- Geänderte Texturen
+# Beim Öffnen merkt sich die Brücke den Stand jedes Bildes. Beim Zurückspeichern erkennt sie:
+#   bemalt (auch ungespeichert), Datei außerhalb geändert, anderes Bild am Material, ganz neue Materialien.
+# Diese Bilder landen mit „bilder.json“ in <export>/bilder – einbauen (in die .ytd oder das Modell) übernimmt das GTA Tool.
+# Sollumz selbst speichert nur DDS-Dateien und verliert Gemaltes, deshalb bekommt es beim Export reine Namensverweise.
+
+IS_CLOTHING = bool(ARGS.get("ydd"))
+IMG_KEY = "gta_tool"             # am Bild: Stand beim Öffnen
+NAME_KEY = "gta_tool_name"       # am Bild: vom Tool vergebener Texturname (neue Bilder)
+MAT_KEY = "gta_tool_tex"         # am Material: welche Textur an welcher Node hing
+COPY_EXT = (".png", ".jpg", ".jpeg", ".tga", ".bmp", ".dds", ".tif", ".tiff")
+KNOWN_TEX = set()                # alle Texturnamen, die es schon gibt
+FIXED_NAME = re.compile(r"(_sign_\d+|_livery_?\d*)$")   # Folierungen findet das Spiel über den Namen
+
+
+def tex_name(img):
+    return os.path.splitext(bpy.path.basename(img.filepath or ""))[0].lower() if img else ""
+
+
+def tex_nodes(mat):
+    if mat is None or not mat.node_tree:
+        return []
+    return [n for n in mat.node_tree.nodes if n.bl_idname == "ShaderNodeTexImage" and n.image is not None]
+
+
+def is_embedded(node):
+    return bool(getattr(getattr(node, "texture_properties", None), "embedded", False))
+
+
+def image_path(img):
+    try:
+        return Path(bpy.path.abspath(img.filepath)) if img.filepath else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def image_state(img):
+    """Fingerabdruck: ändert sich, sobald das Bild bemalt, neu gepackt, umgehängt oder die Datei neu gespeichert wurde."""
+    stat = None
+    p = image_path(img)
+    try:
+        if p:
+            s = p.stat()
+            stat = [s.st_size, int(s.st_mtime * 1000)]
+    except OSError:
+        pass
+    packed = hashlib.md5(img.packed_file.data).hexdigest() if img.packed_file else ""
+    return [img.filepath, stat, packed, bool(img.is_dirty)]
+
+
+def _load(owner, key):
+    try:
+        return json.loads(owner[key]) if key in owner else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def remember_textures():
+    """Direkt nach dem Import: Stand aller Bilder und Zuordnungen merken."""
+    for mat in bpy.data.materials:
+        was = {}
+        for n in tex_nodes(mat):
+            tex = tex_name(n.image)
+            if not tex:
+                continue
+            was[n.name] = [tex, is_embedded(n)]
+            KNOWN_TEX.add(tex)
+            info = _load(n.image, IMG_KEY)
+            if info is None:
+                info = {"tex": tex, "name": n.image.name, "emb": False, "state": image_state(n.image)}
+            info["emb"] = info["emb"] or is_embedded(n)
+            n.image[IMG_KEY] = json.dumps(info)
+        if was:
+            mat[MAT_KEY] = json.dumps(was)
+    for d in YFT.parent.iterdir():
+        if d.is_dir():
+            KNOWN_TEX.update(p.stem.lower() for p in d.glob("*.dds"))
+
+
+def image_pixels(img):
+    """Bild als RGBA-Bytes, oberste Zeile zuerst."""
+    import numpy as np
+    w, h = img.size
+    ch = img.channels
+    if not w or not h or not ch:
+        raise RuntimeError("Das Bild ist leer oder die Datei fehlt.")
+    a = np.empty(w * h * ch, dtype=np.float32)
+    img.pixels.foreach_get(a)
+    a = a.reshape(h, w, ch)[::-1]
+    out = np.ones((h, w, 4), dtype=np.float32)
+    if ch < 3:
+        out[..., :3] = a[..., :1]
+    else:
+        out[..., :min(ch, 4)] = a[..., :4]
+    if img.is_float:   # 32-Bit-Bilder: lineare Farben, Alpha eingerechnet
+        rgb = out[..., :3]
+        al = out[..., 3:4]
+        rgb = np.where(al > 1e-5, rgb / np.maximum(al, 1e-5), rgb)
+        if not img.colorspace_settings.is_data:
+            rgb = np.clip(rgb, 0, 1)
+            rgb = np.where(rgb <= 0.0031308, rgb * 12.92, 1.055 * np.power(rgb, 1 / 2.4) - 0.055)
+        out[..., :3] = rgb
+    return (np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8)
+
+
+def write_png(px, target):
+    h, w = px.shape[:2]
+    import numpy as np
+    raw = np.zeros((h, w * 4 + 1), dtype=np.uint8)
+    raw[:, 1:] = px.reshape(h, w * 4)
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    target.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+                       + chunk(b"IDAT", zlib.compress(raw.tobytes(), 3)) + chunk(b"IEND", b""))
+
+
+def _packed_ext(data):
+    for magic, ext in ((b"DDS ", ".dds"), (b"\x89PNG", ".png"), (b"\xff\xd8\xff", ".jpg"), (b"BM", ".bmp")):
+        if data[:len(magic)] == magic:
+            return ext
+    return None
+
+
+def newer_on_disk(img):
+    """Im Bild steckt noch der Stand vom Öffnen, die Datei daneben wurde aber inzwischen in einem anderen Programm gespeichert."""
+    info = _load(img, IMG_KEY)
+    if not info or not img.packed_file:
+        return False
+    path, stat, packed, _ = image_state(img)
+    return bool(stat) and path == info["state"][0] and stat != info["state"][1] and packed == info["state"][2]
+
+
+def write_image(img, folder, name):
+    """Bild so ablegen, wie es gerade in Blender zu sehen ist – auch wenn es dort bemalt und nicht gespeichert wurde.
+    Unveränderte Dateien werden kopiert (kein Qualitätsverlust)."""
+    if not img.is_dirty:
+        if img.packed_file and not newer_on_disk(img):
+            data = bytes(img.packed_file.data)
+            ext = _packed_ext(data)
+            if ext:
+                target = folder / (name + ext)
+                target.write_bytes(data)
+                return target
+        else:
+            src = image_path(img)
+            if src and src.is_file() and src.suffix.lower() in COPY_EXT:
+                with open(src, "rb") as fh:   # Blender speichert Gemaltes auch mal als PNG unter „.dds“
+                    ext = _packed_ext(fh.read(4)) or src.suffix.lower()
+                target = folder / (name + ext)
+                shutil.copyfile(src, target)
+                return target
+    target = folder / (name + ".png")
+    write_png(image_pixels(img), target)
+    return target
+
+
+def model_objects(roots):
+    return [o for r in roots for o in (r, *r.children_recursive)]
+
+
+def convert_new_materials(roots):
+    """Normale Blender-Materialien am Modell in GTA-Materialien umwandeln (Sollumz würde sie sonst weglassen)."""
+    todo = []
+    for o in model_objects(roots):
+        if o.type != "MESH" or stype(o) != "sollumz_drawable_model":
+            continue
+        new = [m for m in o.data.materials if m is not None and str(getattr(m, "sollum_type", "")) != "sollumz_material_shader"]
+        if not new:
+            continue
+        for i, m in enumerate(new):
+            if not m.node_tree:
+                m.use_nodes = True
+            _ensure_color_texture(m, f"_{_safe_tex_name(m.name)}")
+        todo.append(o)
+    if not todo:
+        return
+    hidden = [(o, o.hide_get(), o.hide_viewport, o.hide_select) for o in todo]
+    try:
+        for o in todo:
+            o.hide_viewport = False
+            o.hide_set(False)
+            o.hide_select = False
+        bpy.ops.object.select_all(action="DESELECT")
+        for o in todo:
+            o.select_set(True)
+        bpy.context.view_layer.objects.active = todo[0]
+        bpy.ops.sollumz.autoconvertmaterials()
+        for o in todo:
+            for m in o.data.materials:
+                if m is not None and MAT_KEY not in m:
+                    for n in tex_nodes(m):
+                        n.texture_properties.embedded = False
+    finally:
+        for o, hs, hv, sel in hidden:
+            o.hide_set(hs)
+            o.hide_viewport = hv
+            o.hide_select = sel
+
+
+def find_changed_textures(roots):
+    """→ { Texturname: { img, nodes: [(node, embedded)], embedded, was, send } }"""
+    mats = [m for m in bpy.data.materials if MAT_KEY in m and m.users]
+    for o in model_objects(roots):
+        if o.type == "MESH":
+            mats += [m for m in o.data.materials if m is not None and m not in mats]
+    out = {}
+    names = {}   # Bild → schon vergebener Name
+    files = {}   # Bilddatei → schon vergebener Name
+    for mat in mats:
+        before = _load(mat, MAT_KEY) or {}
+        for n in tex_nodes(mat):
+            img = n.image
+            if img.source in {"VIEWER", "MOVIE", "SEQUENCE", "TILED"}:
+                continue
+            if img.source == "GENERATED" and not img.is_dirty and not img.filepath and img.name.startswith("Texture") and tuple(img.size) == (512, 512):
+                continue   # leerer Platzhalter von Sollumz
+            was, was_emb = before.get(n.name) or ("", False)
+            info = _load(img, IMG_KEY)
+            if info and info["name"] != img.name:
+                first = bpy.data.images.get(info["name"])
+                if first is not None and first != img and (_load(first, IMG_KEY) or {}).get("tex") == info["tex"]:
+                    info = None   # eigenständige Kopie eines vorhandenen Bildes
+            keep = was if was and (IS_CLOTHING or FIXED_NAME.search(was)) else ""   # Name muss bleiben
+            if info:
+                name, emb = info["tex"], info["emb"]
+                changed = image_state(img) != info["state"]
+                if keep and keep != name:
+                    name, emb, changed = keep, was_emb, True
+                if not changed:
+                    if was != name and hasattr(n, "texture_properties"):
+                        n.texture_properties.embedded = emb   # andere Textur desselben Modells zugewiesen
+                    continue
+            else:
+                emb = was_emb
+                given = _load(img, NAME_KEY)
+                if keep:
+                    name = keep
+                elif given and given["name"] == img.name:
+                    name = given["tex"]
+                elif img in names:
+                    name = names[img]
+                elif not img.is_dirty and not img.packed_file and img.filepath and str(image_path(img)).lower() in files:
+                    name = files[str(image_path(img)).lower()]   # dieselbe Datei zweimal geöffnet
+                else:
+                    base = _safe_tex_name(img.filepath or img.name)
+                    if base == was:
+                        name = was      # gleiche Textur, nur woanders gespeichert
+                    else:
+                        name, i = base, 1
+                        while name in KNOWN_TEX:
+                            i += 1
+                            name = f"{base}_{i}"
+                    KNOWN_TEX.add(name)
+                    img[NAME_KEY] = json.dumps({"tex": name, "name": img.name})
+                names[img] = name
+                if not keep and not img.is_dirty and not img.packed_file and img.filepath:
+                    files[str(image_path(img)).lower()] = name
+            e = out.setdefault(name, {"img": img, "nodes": [], "embedded": False, "was": "", "slot": n.name})
+            e["nodes"].append((n, img, is_embedded(n)))
+            e["embedded"] = e["embedded"] or bool(emb)
+            if was and was != name:
+                e["was"] = was
+    return out
+
+
+@contextlib.contextmanager
+def textures_for_export(roots):
+    """Geänderte Bilder für das GTA Tool ablegen; während des Exports verweisen die Materialien nur per Name darauf."""
+    folder = EXPORT_DIR / "bilder"
+    shutil.rmtree(folder, ignore_errors=True)
+    items, warnings, back, refs = [], [], [], []
+    if EXT != ".ybn":
+        convert_new_materials(roots)
+        for name, e in find_changed_textures(roots).items():
+            folder.mkdir(parents=True, exist_ok=True)
+            img = e["img"]
+            try:
+                f = write_image(img, folder, name)
+                items.append({"name": name, "file": f.name, "was": e["was"], "slot": e["slot"], "embedded": e["embedded"]})
+            except Exception as exc:  # noqa: BLE001
+                # z. B. Bild aus einem früheren Durchlauf, das nur noch dem Namen nach da ist: Verweis behalten
+                print("Textur nicht lesbar:", name, exc)
+                if NAME_KEY not in img:
+                    warnings.append(f"Die Textur „{name}“ konnte in Blender nicht gelesen werden ({exc}) und bleibt, wie sie war.")
+                    if IMG_KEY in img and e["embedded"]:
+                        continue
+            ref = bpy.data.images.new(f"{name}.ref", 4, 4)
+            ref.source = "FILE"
+            ref.filepath = f"//{name}.dds"
+            refs.append(ref)
+            for n, old, emb in e["nodes"]:
+                back.append((n, old, emb))
+                n.image = ref
+                if hasattr(n, "texture_properties"):
+                    n.texture_properties.embedded = False
+        if items or warnings:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "bilder.json").write_text(json.dumps({"items": items, "warnings": warnings}), encoding="utf-8")
+            print("[GTA Tool] Geänderte Texturen:", ", ".join(i["name"] for i in items))
+    STATE["textures"] = len(items)
+    try:
+        yield
+    finally:
+        for n, old, emb in back:
+            n.image = old
+            if hasattr(n, "texture_properties"):
+                n.texture_properties.embedded = emb
+        for r in refs:
+            bpy.data.images.remove(r)
+
+
+def test_textures(steps):
+    """Nur für automatische Tests: Texturen wie ein Nutzer ändern. Schritte mit Komma: paint[:name] | disk:<bild> | swap:<bild> | newmat:<bild>"""
+    objs = [o for o in model_objects(fragments() if EXT == ".yft" else clothing_root()) if o.type == "MESH" and stype(o) == "sollumz_drawable_model"]
+    nodes = [n for o in objs for m in o.data.materials for n in tex_nodes(m) if n.name.lower().startswith("diffuse")]
+    for step in steps.split(","):
+        kind, _, arg = step.partition(":")
+        if kind == "paint":
+            n = next(x for x in nodes if (not arg or tex_name(x.image) == arg) and x.image.size[0] and _image_has_data(x.image))
+            img = n.image
+            px = list(img.pixels)
+            for i in range(0, len(px) // 2, img.channels):   # untere Hälfte rot
+                px[i:i + 3] = [1.0, 0.0, 0.0][:img.channels]
+            img.pixels = px
+            print("TEST paint", tex_name(img), img.size[:], "dirty", img.is_dirty, "embedded", is_embedded(n))
+        elif kind == "disk":   # Datei in einem Bildprogramm überschrieben, Blender weiß nichts davon
+            n = next(x for x in nodes if image_path(x.image) and image_path(x.image).is_file())
+            shutil.copyfile(arg, image_path(n.image))
+            print("TEST disk", tex_name(n.image))
+        elif kind == "swap":
+            n = nodes[0]
+            print("TEST swap", tex_name(n.image), "embedded", is_embedded(n))
+            n.image = bpy.data.images.load(arg)
+        elif kind == "newmat":
+            m = bpy.data.materials.new("Neues Material")
+            m.use_nodes = True
+            t = m.node_tree.nodes.new("ShaderNodeTexImage")
+            t.image = bpy.data.images.load(arg)
+            _, inp = _base_color_input(m)
+            m.node_tree.links.new(t.outputs["Color"], inp)
+            objs[-1].data.materials[0] = m
+            print("TEST newmat", objs[-1].name)
+
+
 def do_export_ydd():
     roots = clothing_root()
     if not roots:
@@ -275,16 +625,21 @@ def do_export_ydd():
         o.hide_select = False
         o.select_set(True)
     bpy.context.view_layer.objects.active = root
-    res = bpy.ops.sollumz.export_assets(
-        directory=str(EXPORT_DIR),
-        direct_export=True,
-        limit_to_selected=True,
-        apply_transforms=True,
-        use_custom_settings=True,
-        target_formats={"NATIVE"},
-        target_versions={"GEN8"},
-        export_ytds=False,
-    )
+    with textures_for_export([root]):
+        bpy.ops.object.select_all(action="DESELECT")
+        for o in [root, *root.children_recursive]:
+            o.select_set(True)
+        bpy.context.view_layer.objects.active = root
+        res = bpy.ops.sollumz.export_assets(
+            directory=str(EXPORT_DIR),
+            direct_export=True,
+            limit_to_selected=True,
+            apply_transforms=True,
+            use_custom_settings=True,
+            target_formats={"NATIVE"},
+            target_versions={"GEN8"},
+            export_ytds=False,
+        )
     if "FINISHED" not in res:
         raise RuntimeError("Sollumz hat den Export abgebrochen (Details im Blender-Infofenster).")
     produced = [p for p in EXPORT_DIR.rglob("*" + EXT) if p.stem.lower() == MODEL]
@@ -479,6 +834,8 @@ def save_texture(node, tex_dir):
     """Bild einer Textur-Node als Datei ablegen und der Node eine Bild-Kopie geben, deren Dateiname den
     Texturnamen bestimmt (Sollumz nimmt den Namen aus dem Dateipfad). Die Bilder des Nutzers bleiben unverändert."""
     img = node.image
+    if IMG_KEY in img:   # gehört schon zum geöffneten Modell
+        return
     if img.name in TEX_BY_IMAGE:
         node.image = TEX_BY_IMAGE[img.name]
         return
@@ -488,24 +845,13 @@ def save_texture(node, tex_dir):
         i += 1
         name = f"{base}_{i}"
     try:
-        if img.packed_file:
-            ext = "." + (img.file_format or "PNG").lower().replace("jpeg", "jpg").replace("targa", "tga")
-            target = tex_dir / (name + ext)
-            target.write_bytes(img.packed_file.data)
-        else:
-            src = Path(bpy.path.abspath(img.filepath)) if img.filepath else None
-            if src and src.is_file():
-                target = tex_dir / (name + src.suffix.lower())
-                shutil.copyfile(src, target)
-            else:
-                target = tex_dir / (name + ".png")
-                tmp = img.copy()
-                tmp.filepath_raw = str(target)
-                tmp.file_format = "PNG"
-                tmp.save()
-                bpy.data.images.remove(tmp)
+        target = write_image(img, tex_dir, name)   # so, wie es in Blender zu sehen ist (auch ungespeichert Gemaltes)
         ref = img.copy()
-        ref.filepath = str(target)
+        data = target.read_bytes()
+        ref.filepath = str(target)   # erst der Pfad, sonst sucht Blender kurz eine Datei ohne Namen
+        ref.source = "FILE"
+        ref.pack(data=data, data_len=len(data))   # die Datei verschwindet nach dem Übernehmen, das Bild soll bleiben
+        ref[NAME_KEY] = json.dumps({"tex": name, "name": ref.name})
         TEMP_IMAGES.append(ref)
         TEX_BY_IMAGE[img.name] = ref
         node.image = ref
@@ -1177,16 +1523,17 @@ def do_export():
         raise RuntimeError(f"Das Fragment muss „{MODEL}“ heißen (gefunden: {names}). Bitte zurück umbenennen.")
     if bpy.context.object and bpy.context.object.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
-    res = bpy.ops.sollumz.export_assets(
-        directory=str(EXPORT_DIR),
-        direct_export=True,
-        limit_to_selected=False,
-        apply_transforms=True,
-        use_custom_settings=True,
-        target_formats={"NATIVE"},
-        target_versions={"GEN8"},
-        export_ytds=False,
-    )
+    with textures_for_export(frags):
+        res = bpy.ops.sollumz.export_assets(
+            directory=str(EXPORT_DIR),
+            direct_export=True,
+            limit_to_selected=False,
+            apply_transforms=True,
+            use_custom_settings=True,
+            target_formats={"NATIVE"},
+            target_versions={"GEN8"},
+            export_ytds=False,
+        )
     if "FINISHED" not in res:
         raise RuntimeError("Sollumz hat den Export abgebrochen (Details im Blender-Infofenster).")
     produced = [p for p in EXPORT_DIR.rglob("*.yft") if p.stem.lower() in (MODEL, MODEL + "_hi")]
@@ -1511,7 +1858,7 @@ def vehicle_make_extra(meshes, n=None):
             for m in d.data.materials:
                 if m and m.node_tree:
                     for node in m.node_tree.nodes:
-                        if node.bl_idname == "ShaderNodeTexImage" and node.image is not None:
+                        if node.bl_idname == "ShaderNodeTexImage" and node.image is not None and IMG_KEY not in node.image:
                             node.texture_properties.embedded = False  # Textur kommt in die .ytd des Fahrzeugs (GTA Tool)
                             if _image_has_data(node.image):           # fehlende Bilder: Name bleibt, Textur kommt aus der .ytd
                                 tex_dir = EXPORT_DIR / "texturen"
@@ -1784,6 +2131,10 @@ class GTATOOL_PT_panel(bpy.types.Panel):
                 col.label(text=line)
             col.label(text="Clip-Namen nicht ändern.", icon="INFO")
         else:
+            if EXT != ".ybn":
+                for line in ("Texturen kommen mit zurück:", "• bemalen (Texture Paint)", "• anderes Bild am Material wählen", "• neues Material mit Bild"):
+                    col.label(text=line)
+                col.separator()
             col.label(text="Tipp: Fragment-Namen nicht ändern.", icon="INFO")
 
 
@@ -1883,6 +2234,7 @@ def main():
         bpy.app.timers.register(open_sidebar, first_interval=0.5)
         return
     sollumz_import(YFT)
+    remember_textures()
     if EXT == ".yft":
         for cls in VEHICLE_OPS:
             try:
@@ -1902,6 +2254,8 @@ def main():
     if ARGS.get("auto-export"):
         if ARGS.get("test-vehicle"):
             test_vehicle(str(ARGS["test-vehicle"]))
+        if ARGS.get("test-textures"):
+            test_textures(str(ARGS["test-textures"]))
         do_export()
         bpy.ops.wm.quit_blender()
         return

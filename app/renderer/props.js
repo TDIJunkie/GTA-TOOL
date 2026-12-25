@@ -39,11 +39,11 @@ const PropStudio = (() => {
       toast(`Textur „${name}“ wurde übernommen.`);
       render(true);
     });
-    window.api.on('blender', async ({ model, state, error, studio, name }) => {
+    window.api.on('blender', async ({ model, state, error, studio, name, textures, warnings }) => {
       if (studio !== 'prop') return;
       if (state === 'applied') {
         S.dirty = true; S.blender[model] = 'open'; S.texCache = {}; S.details = {};
-        toast(name ? `✓ „${name}“ aus Blender übernommen.` : '✓ Aus Blender übernommen.');
+        UI.blenderDone({ textures, warnings }, name ? `„${name}“ aus Blender übernommen` : '');
         await reanalyze();
         if (name) { S.sel = { type: 'prop', name }; S.view = 'model'; }
         if (App.view === 'prop') renderAll(true);
@@ -231,7 +231,7 @@ const PropStudio = (() => {
     const wrap = h('div', h('div.content-head', h('div.title-block', h('h1', p.name),
       h('div.subtitle', `${p.type === 'yft' ? 'Fragment-Modell (.yft, zerstörbar/beweglich)' : 'Modell (.ydr)'} · ${base(p.file)} · ${kb(p.size)}`))));
     if (p.encrypted) { wrap.append(h('div.notice.warn', 'Dieses Modell ist verschlüsselt (FiveM-Escrow) und kann weder angezeigt noch bearbeitet werden.')); return wrap; }
-    if (S.blender[bKey] === 'open') wrap.append(h('div.notice.info', 'In Blender geöffnet. Nach dem Bearbeiten in Blender rechts (Taste N) → „GTA Tool“ → „Speichern & zurück zum GTA Tool“ – das Modell wird automatisch übernommen.'));
+    if (S.blender[bKey] === 'open') wrap.append(h('div.notice.info', 'In Blender geöffnet. Nach dem Bearbeiten in Blender rechts (Taste N) → „GTA Tool“ → „Speichern & zurück zum GTA Tool“ – das Modell und geänderte Texturen werden automatisch übernommen.'));
     if (!p.archetype) wrap.append(h('div.notice.warn', h('b', 'Kein Archetyp. '), 'Wird beim Export automatisch angelegt – oder jetzt: ', h('button.btn.small', { onclick: ensureArchetypes }, '📜 Archetyp anlegen')));
     if (p.txdMissing) wrap.append(h('div.notice.warn', `Der Archetyp verweist auf die Texturdatei „${p.archetype.txd}.ytd“, die nicht im Paket ist (evtl. eine GTA-Texturdatei).`));
 
@@ -269,8 +269,9 @@ const PropStudio = (() => {
 
     // Aktionen
     wrap.append(h('div.actions',
-      action('🎨', 'Live-Editor', 'Bilder, Logos & Texte direkt auf das 3D-Modell ziehen', () => window.LiveEdit.open({
+      action('🎨', 'Live-Editor', 'Bilder, Logos, Texte und Kollision direkt auf dem 3D-Modell', () => window.LiveEdit.open({
         title: p.name, main: { file: p.file, ytds: p.ytds }, decals: /\.ydd$/i.test(p.file) ? null : { models: [p.file], ytd: null, vehicle: false }, prefer: 'paint', spread: true, keys: [bKey],
+        collision: window.LiveEdit.collision(p.file),
         note: p.ytds.length && S.model.props.filter((x) => x.ytds.some((y) => p.ytds.includes(y))).length > 1 ? 'Mehrere Props teilen sich diese Texturdatei – was du „in die Textur“ malst, kann auch dort erscheinen. „Aufkleber“ bleiben nur auf diesem Prop.' : null,
         onApplied: () => { S.dirty = true; S.texCache = {}; },
         onClose: async (did) => { if (App.view !== 'prop') return; if (did) await changed(); else render(true); },

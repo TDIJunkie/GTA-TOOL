@@ -303,7 +303,7 @@ const VehicleStudio = (() => {
       warningsBox(warn),
       viewerPanel(v.encrypted || !v.file ? null : carSpec(v)),
       v.encrypted || !v.file ? null : mountPanel(v),
-      bState === 'open' ? h('div.notice.info', 'Die Karosserie ist in Blender geöffnet. Klicke dort in der Seitenleiste (Taste N) unter „GTA Tool“ auf „Speichern & zurück zum GTA Tool“.') : null,
+      bState === 'open' ? h('div.notice.info', 'Die Karosserie ist in Blender geöffnet. Klicke dort in der Seitenleiste (Taste N) unter „GTA Tool“ auf „Speichern & zurück zum GTA Tool“. Geänderte Texturen kommen mit.') : null,
       !v.hasMeta ? h('div.notice.warn',
         h('b', 'Replace-Fahrzeug: '), `Ersetzt im Spiel das GTA-Fahrzeug „${v.model}“. `,
         'Mit „In Addon umwandeln“ wird daraus ein eigenes Fahrzeug mit neuem Spawn-Namen – das Original bleibt im Spiel erhalten.') : null,
@@ -344,7 +344,7 @@ const VehicleStudio = (() => {
       viewerPanel(info.encrypted ? null : (v && info.part && v.file && !v.encrypted
         ? { main: { file: v.hiFile || v.file, ytds: v.ytds }, overlay: { file: info.hiFile || s.file, ytds, attach: v.file, bone: info.part.bone || 'chassis', livery: liveryFor(v) }, ghost: true }
         : { main: { file: info.hiFile || s.file, ytds } })),
-      bState === 'open' ? h('div.notice.info', 'In Blender geöffnet. Nach dem Bearbeiten in Blender rechts in der Seitenleiste (Taste N) → „GTA Tool“ → „Speichern & zurück zum GTA Tool“ klicken. Das Modell wird dann automatisch übernommen.') : null,
+      bState === 'open' ? h('div.notice.info', 'In Blender geöffnet. Nach dem Bearbeiten in Blender rechts in der Seitenleiste (Taste N) → „GTA Tool“ → „Speichern & zurück zum GTA Tool“ klicken. Das Modell und geänderte Texturen werden dann automatisch übernommen.') : null,
       h('div.actions',
         action('🎨', 'Live-Editor', 'Bilder, Logos & Texte direkt auf das 3D-Modell ziehen', () => livePart(info, s.file, ytds, v), info.encrypted),
         action('🧊', 'In Blender bearbeiten', 'Bearbeiten und direkt zurück importieren', () => blender(info.name, ytds), info.encrypted || bState === 'open'),
@@ -1636,19 +1636,18 @@ const VehicleStudio = (() => {
     render(true);
   }
 
-  async function onBlender({ model, state, error, files, studio, warnings }) {
-    if (studio === 'clothing' || studio === 'mlo' || studio === 'anim' || (S.model && !S.model.vehicles.some((v) => v.model === model || v.parts.some((p) => p.name === model)) && state !== 'closed')) return;
+  async function onBlender({ model, state, error, files, studio, warnings, textures }) {
+    if (studio || (S.model && !S.model.vehicles.some((v) => v.model === model || v.parts.some((p) => p.name === model)) && state !== 'closed')) return;
     if (state === 'applied') {
       S.dirty = true;
       S.blender[model] = 'open';
-      for (const f of files || []) delete S.texCache[`stream/${f}`];
+      S.texCache = {};
       delete S.equip[model];
       previewChanged();
-      toast(`✓ Aus Blender übernommen: ${(files || []).join(', ')}`);
-      for (const w of warnings || []) toast(w, 'warn', 10000);
+      UI.blenderDone({ textures, warnings }, `Aus Blender übernommen: ${(files || []).join(', ')}`);
       await reanalyze();
       updateStatus();
-      render(true);
+      if (App.view === 'vehicles') render(true);
     } else if (state === 'error') {
       toast(`Blender (${model}): ${error}`, 'error');
     } else if (state === 'closed') {

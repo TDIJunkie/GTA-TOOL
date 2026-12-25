@@ -581,3 +581,24 @@ danach 3D-Editor im Tool, GLB/FBX-Import/Export (Sollumz-Ersatz), neues Prop/MLO
   - `liverySource(v)` in `vehicles.js` liefert die Folien (`spec.skins`), `switchSkin`/`rehang` in `liveedit.js` wechseln und hängen Bilder samt Verlauf um.
   - Liegen noch nicht übernommene Bilder auf der Folie, fragt das Tool: mitnehmen, erst übernehmen oder abbrechen.
   - `live:newLivery` läuft über `withUndo`, eine neue Folie lässt sich also zurücknehmen. Backend: `Livery.Create` mit `copyYtd`/`copyName`.
+
+### Stand 25.12.2026 – Kollision im Live-Editor, Texturen aus Blender (Version 0.8.0)
+- [x] **Kollision im Live-Editor** (Wunsch Nutzer; Props und MLO): Umschalter „🎨 Gestalten | 🧱 Kollision“, Knopf „🧱 Kollision einfügen“.
+      Kasten, Wand, Boden, Rampe, Zylinder, Kugel, Kapsel, genaue Form; ziehen, skalieren, drehen, Material wählen, Rückgängig.
+  - `livecoll.js` = Oberfläche, Backend `Collision.cs` (`collision.read/related/applyModel/applyInterior`).
+  - Interior als Ganzes: Teile landen in `<mlo>_col_extra.ybn` (wandert beim Verschieben des Interiors mit).
+  - **Fehler behoben**: Eingebettete Kollision wirkt im Spiel nur, wenn der Archetyp `physicsDictionary` = Modellname hat. Das hat das Tool bisher
+    nie gesetzt; `EnsureArchetypes` holt es beim Export nach.
+- [x] **Texturen aus Blender übernehmen** (Wunsch Nutzer; Fahrzeug, Kleidung, MLO, Prop, Waffe): bemalt (auch ungespeichert), Datei in einem anderen
+      Programm überschrieben, anderes Bild am Material, neues Material mit Bild.
+  - Brücke: `remember_textures` (Stand beim Öffnen) → `find_changed_textures` → `<export>/bilder` + `bilder.json`. Sollumz bekommt beim Export nur
+    Namensverweise, weil es selbst nur DDS schreibt und Gemaltes verliert.
+  - Backend `BlenderTextures.cs`: gleiche Textur → in jeder .ytd ersetzt, in der sie liegt (auch „+hi“, Größenverhältnis bleibt); eingebettete bleiben
+    eingebettet; neue kommen in die .ytd der bisherigen Textur, sonst in die erste, sonst ins Modell. Kleidung und Folierungen behalten ihren Namen.
+  - **Fehler behoben**: Eingebettete Texturen mit Großbuchstaben im Namen gingen beim Weg über Blender verloren · Kam etwas aus Blender zurück, während
+    ein anderes Studio offen war, las das Studio die falschen Dateien ein (`…:analyze` benutzt jetzt die eigene Sitzung) · Blender direkt nach
+    „Speichern & zurück“ geschlossen → letzte Änderung konnte verloren gehen.
+- Test ohne Fenster: `--auto-export --test-textures paint[:name]|disk:<bild>|swap:<bild>|newmat:<bild>`. Alle fünf Studios auch über die App geprüft.
+  Poliigon-Add-on bringt Blender beim Beenden im Hintergrund zum Absturz (unabhängig vom Tool). **Im Spiel noch ungetestet.**
+- Korrekturen an CodeWalker (Submodul des Originals) stehen in `scripts/patch-codewalker.js` und werden bei jedem Backend-Build eingespielt, damit sie auch im
+  Release auf GitHub enthalten sind. Eigene Änderungen direkt in `vendor/CodeWalker` gehen dort verloren.

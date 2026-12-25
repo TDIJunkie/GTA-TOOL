@@ -32,27 +32,7 @@ public static class BlenderBridge
         // Texturen als DDS daneben legen
         var texDir = Path.Combine(work, model);
         Directory.CreateDirectory(texDir);
-        int count = 0;
-        foreach (var rel in ytds)
-        {
-            var f = Path.Combine(sessionDir, rel);
-            if (!File.Exists(f) || Session.IsEncrypted(sessionDir, rel)) continue;
-            Program.Progress($"Texturen aus {Path.GetFileName(f)} werden für Blender bereitgestellt …");
-            try
-            {
-                var ytd = new YtdFile();
-                ytd.Load(File.ReadAllBytes(f));
-                foreach (var t in ytd.TextureDict?.Textures?.data_items ?? Array.Empty<Texture>())
-                {
-                    if (t == null) continue;
-                    var target = Path.Combine(texDir, Textures.Safe(t.Name) + ".dds");
-                    if (File.Exists(target)) continue; // erste YTD (Fahrzeug) gewinnt
-                    File.WriteAllBytes(target, Textures.DdsFile(t));
-                    count++;
-                }
-            }
-            catch (Exception ex) { Program.Log($"{rel}: {ex.Message}"); }
-        }
+        int count = BlenderTextures.Provide(sessionDir, ytds, texDir, src);
 
         return new
         {
@@ -76,28 +56,11 @@ public static class BlenderBridge
         File.Copy(src, file, true);
         var texDir = Path.Combine(workDir, name);
         Directory.CreateDirectory(texDir);
-        int count = 0;
-        foreach (var y in ytds ?? new List<string>())
-        {
-            var p = Path.Combine(sessionDir, y);
-            if (!File.Exists(p)) continue;
-            try
-            {
-                var ytd = new YtdFile();
-                ytd.Load(File.ReadAllBytes(p));
-                foreach (var t in ytd.TextureDict?.Textures?.data_items ?? Array.Empty<Texture>())
-                {
-                    if (t == null) continue;
-                    File.WriteAllBytes(Path.Combine(texDir, Textures.Safe(t.Name) + ".dds"), Textures.DdsFile(t));
-                    count++;
-                }
-            }
-            catch (Exception ex) { Program.Log($"{y}: {ex.Message}"); }
-        }
+        int count = BlenderTextures.Provide(sessionDir, ytds, texDir, src);
         return new { file, name, textures = count };
     }
 
-    public static object ApplyFile(string sessionDir, string rel, string exportDir, string backupDir)
+    public static object ApplyFile(string sessionDir, string rel, string exportDir, List<string> ytds, string backupDir)
     {
         var target = Path.Combine(sessionDir, rel);
         var name = Path.GetFileNameWithoutExtension(target).ToLowerInvariant();
@@ -108,13 +71,16 @@ public static class BlenderBridge
         var head = new byte[4];
         using (var fs = File.OpenRead(f)) fs.ReadExactly(head);
         if (head[0] != 'R' || head[1] != 'S' || head[2] != 'C' || head[3] != '7') throw new UserError("Die Datei aus Blender ist ungültig.");
+        var pics = new BlenderTextures(sessionDir, exportDir, ytds, backupDir);
+        pics.Remember(target);
         Session.Backup(target, backupDir);
         File.Copy(f, target, true);
+        pics.Apply(new List<string> { target });
         try { File.Delete(f); } catch { }
-        return new { applied = Path.GetFileName(target) };
+        return new { applied = Path.GetFileName(target), textures = pics.Textures, changed = pics.Changed, warnings = pics.Warnings };
     }
 
-    public static object Apply(string sessionDir, string exportDir, string model, string backupDir)
+    public static object Apply(string sessionDir, string exportDir, string model, List<string> ytds, string backupDir)
     {
         model = model.ToLowerInvariant();
         if (!Directory.Exists(exportDir)) throw new UserError("Es wurde noch nichts aus Blender exportiert.");
@@ -130,6 +96,10 @@ public static class BlenderBridge
         var wanted = new[] { model + ".yft", model + "_hi.yft" };
         var applied = new List<string>();
         var warnings = new List<string>();
+        var models = new List<string>();
+        // die eigene Texturdatei zuerst: neue Bilder kommen dorthin
+        var pics = new BlenderTextures(sessionDir, exportDir,
+            (ytds ?? new()).OrderBy(y => Path.GetFileName(y).Equals(model + ".ytd", StringComparison.OrdinalIgnoreCase) ? 0 : 1).ToList(), backupDir);
         foreach (var f in files.Where(f => wanted.Contains(Path.GetFileName(f).ToLowerInvariant())))
         {
             var head = new byte[4];
@@ -137,8 +107,10 @@ public static class BlenderBridge
             if (head[0] != 'R' || head[1] != 'S' || head[2] != 'C' || head[3] != '7')
                 throw new UserError($"{Path.GetFileName(f)} aus Blender ist ungültig (keine RSC7-Signatur).");
             var target = Path.Combine(sessionDir, "stream", Path.GetFileName(f).ToLowerInvariant());
+            pics.Remember(target);
             Session.Backup(target, backupDir);
             File.Copy(f, target, true);
+            models.Add(target);
             applied.Add(Path.GetFileName(target));
         }
         // Neue Teile aus Blender (z. B. ein neues Extra): Bilder aus „texturen“ in die .ytd des Fahrzeugs
@@ -168,8 +140,11 @@ public static class BlenderBridge
             }
             try { Directory.Delete(texDir, true); } catch { }
         }
+        pics.Apply(models);
+        warnings.AddRange(pics.Warnings);
+        applied.AddRange(pics.Changed.Select(Path.GetFileName).Where(n => !applied.Contains(n, StringComparer.OrdinalIgnoreCase)).ToList());
         // Export-Ordner leeren, damit ein zweiter Durchlauf eindeutig ist
         foreach (var f in files) { try { File.Delete(f); } catch { } }
-        return new { applied, warnings };
+        return new { applied, warnings, textures = pics.Textures };
     }
 }

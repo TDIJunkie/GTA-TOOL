@@ -14,8 +14,8 @@ Das GTA Tool ist ein Windows-Programm, mit dem du GTA-V-Inhalte öffnen, ansehen
 | --- | --- |
 | 🚗 **Fahrzeuge** | Addon- und Replace-Fahrzeuge aus `dlc.rpf`, Ordnern oder Einzeldateien öffnen · Tuningteile, Felgen und Texturen erkennen · 3D-Vorschau mit anbaubaren Tuningteilen · Folierungen (Liveries) erstellen und bearbeiten · Motorsounds abspielen, ersetzen, exportieren · Replace in Addon umwandeln, Namen ändern · Modelle in Blender bearbeiten · **Einsatzfahrzeuge**: Blaulicht (Farbe, Muster), Polizei/Rettung/Feuerwehr, Extras, Teile wie Lichtbalken aufs Auto setzen und fest einbauen |
 | 👕 **Kleidung** | Freemode-Kleidung (männlich/weiblich) auf dem Charakter in 3D · Position und Größe anpassen · Texturvarianten · männlich ⇄ weiblich umwandeln · Addon ⇄ Replace · Original-GTA-Kleidung als Vorlage (mit Original-Namen wie `jbib_000_u`) · Textur per Regler verschieben/skalieren · Blender |
-| 🏠 **MLO / Interiors** | Objekte in 3D verschieben, drehen, einfügen, löschen · GTA-Objektkatalog · Texturen · Kollisionen anzeigen · **neue Interiors erstellen**: Ort auf der GTA-Karte wählen, in der echten 3D-Umgebung platzieren, in Blender mit Räumen, Portalen und Türen bauen · Blender |
-| 🪑 **Props / Objekte** | Eigene Props öffnen (.ydr/.yft) · 3D und Kollision · Texturen bearbeiten · Archetypen (.ytyp) automatisch · umbenennen, Sichtweite · GTA-Objekt als Vorlage · **komplett neue Props in Blender modellieren** · Export mit `/spawnprop` |
+| 🏠 **MLO / Interiors** | Objekte in 3D verschieben, drehen, einfügen, löschen · GTA-Objektkatalog · Texturen · Kollisionen anzeigen und **im Live-Editor einfügen** · **neue Interiors erstellen**: Ort auf der GTA-Karte wählen, in der echten 3D-Umgebung platzieren, in Blender mit Räumen, Portalen und Türen bauen · Blender |
+| 🪑 **Props / Objekte** | Eigene Props öffnen (.ydr/.yft) · 3D · **Kollision im Live-Editor einfügen** (Kasten, Wand, Rampe, genaue Form …) · Texturen bearbeiten · Archetypen (.ytyp) automatisch · umbenennen, Sichtweite · GTA-Objekt als Vorlage · **komplett neue Props in Blender modellieren** · Export mit `/spawnprop` |
 | 🔫 **Waffen** | Addon- und Replace-Waffen öffnen · Waffen, Modelle, Komponenten und Munition erkennen · 3D-Vorschau (normal und Hochdetail) · Namen im Spiel ändern · Texturen ersetzen, hinzufügen, löschen · **Zusatz-Skins für Original-Waffen** (Original bleibt, Wechsel mit `/skin`) mit Farbtextur, Normal-, Occlusion-, Roughness-, Metallic-Map oder kachelbarem Material · Original-Waffen ersetzen · Blender · Export mit Test-Befehl `/waffe` |
 | 🕺 **Animationen** | `.ycd`-Animationen auf dem Freemode-Körper abspielen · umbenennen, duplizieren, Tempo und Länge ändern, zwischen Dateien kopieren · in Blender bearbeiten · Lua-Beispielcode · Export mit Test-Befehl `/animtest` |
 
@@ -35,7 +35,7 @@ In jedem Bereich kannst du Dateien und Ordner **direkt von deinem Server laden**
 
 - **Windows 10/11 (64 Bit)**
 - **GTA V (Legacy)** – optional, aber empfohlen: wird für verschlüsselte `dlc.rpf`-Archive, Original-Kleidung, GTA-Objekte und den Charakter in der 3D-Ansicht gebraucht.
-- **Blender 4.2 oder neuer** mit dem Add-on **[Sollumz](https://github.com/Sollumz/Sollumz/releases)** – nur für „In Blender bearbeiten“.
+- **Blender 4.2 oder neuer** mit dem Add-on **[Sollumz](https://github.com/Sollumz/Sollumz/releases)** – nur für „In Blender bearbeiten“. Modell und geänderte Texturen kommen automatisch zurück ins Tool.
 - Optional: **Paint.NET** (Texturen bearbeiten), **Audacity** (Sounds bearbeiten).
 
 Das Tool sucht GTA V, Blender und Sollumz beim Start **automatisch** – auch außerhalb der Standardordner (Steam, Epic, Rockstar Launcher, andere Laufwerke, portable Blender). Fehlt etwas, erscheint ein Hinweis mit Download-Links. Pfade lassen sich jederzeit in den **⚙ Einstellungen** ändern („Erneut suchen“).
@@ -67,8 +67,8 @@ GTA Tool is a Windows application for opening, viewing, editing and exporting GT
 | --- | --- |
 | 🚗 **Vehicles** | Open add-on and replace vehicles from `dlc.rpf`, folders or single files · detect tuning parts, wheels and textures · 3D preview with attachable tuning parts · create and edit liveries · play, replace and export engine sounds · convert replace → add-on, rename · edit models in Blender · **emergency vehicles**: emergency lights (colour, pattern), police/EMS/fire, extras, place parts such as lightbars on the car and build them in |
 | 👕 **Clothing** | Freemode clothing (male/female) in 3D on the character · adjust position and scale · texture variants · convert male ⇄ female · add-on ⇄ replace · use original GTA clothing as a base (with original names like `jbib_000_u`) · move/scale textures with sliders · Blender |
-| 🏠 **MLO / Interiors** | Move, rotate, insert and delete objects in 3D · GTA object catalog · textures · show collisions · **create new interiors**: pick a spot on the GTA map, place it in the real 3D surroundings, build it in Blender with rooms, portals and doors · Blender |
-| 🪑 **Props / Objects** | Open custom props (.ydr/.yft) · 3D and collision · edit textures · archetypes (.ytyp) created automatically · rename, view distance · GTA object as a template · **model completely new props in Blender** · export with `/spawnprop` |
+| 🏠 **MLO / Interiors** | Move, rotate, insert and delete objects in 3D · GTA object catalog · textures · show collisions and **add them in the live editor** · **create new interiors**: pick a spot on the GTA map, place it in the real 3D surroundings, build it in Blender with rooms, portals and doors · Blender |
+| 🪑 **Props / Objects** | Open custom props (.ydr/.yft) · 3D · **add collision in the live editor** (box, wall, ramp, exact shape …) · edit textures · archetypes (.ytyp) created automatically · rename, view distance · GTA object as a template · **model completely new props in Blender** · export with `/spawnprop` |
 | 🔫 **Weapons** | Open add-on and replace weapons · detect weapons, models, components and ammo · 3D preview (normal and high detail) · change in-game names · replace, add and delete textures · **additional skins for original weapons** (original stays, switch with `/skin`) with base colour, normal, occlusion, roughness, metallic maps or tileable materials · replace original weapons · Blender · export with test command `/waffe` |
 | 🕺 **Animations** | Play `.ycd` animations on the freemode body · rename, duplicate, change speed and length, copy between files · edit in Blender · Lua sample code · export with test command `/animtest` |
 
@@ -88,7 +88,7 @@ In every studio you can **load files and folders straight from your server** (�
 
 - **Windows 10/11 (64-bit)**
 - **GTA V (Legacy)** – optional but recommended: needed for encrypted `dlc.rpf` archives, original clothing, GTA objects and the character in the 3D view.
-- **Blender 4.2 or newer** with the **[Sollumz](https://github.com/Sollumz/Sollumz/releases)** add-on – only for “edit in Blender”.
+- **Blender 4.2 or newer** with the **[Sollumz](https://github.com/Sollumz/Sollumz/releases)** add-on – only for “edit in Blender”. The model and changed textures come back into the tool automatically.
 - Optional: **Paint.NET** (texture editing), **Audacity** (sound editing).
 
 On startup the tool **automatically** looks for GTA V, Blender and Sollumz – also outside the default folders (Steam, Epic, Rockstar Launcher, other drives, portable Blender). If something is missing, a notice with download links is shown. Paths can be changed at any time in **⚙ Einstellungen** (settings, “Erneut suchen” = search again).

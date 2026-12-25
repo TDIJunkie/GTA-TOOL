@@ -186,6 +186,7 @@ export class LiveEngine {
     this.reset();
     main.updateMatrixWorld(true);
     if (group) group.updateMatrixWorld(true);
+    this.root = main;
     this.mainInv = main.matrixWorld.clone().invert();
     const add = (root, src, editable, isMain) => root.traverse((m) => {
       const gta = m.isMesh && m.material && m.material.userData && m.material.userData.gta;
@@ -213,6 +214,25 @@ export class LiveEngine {
     this.box = box;
     this.size = box.isEmpty() ? 1 : box.getSize(new THREE.Vector3()).length();
     scene.add(this.stickers);
+  }
+
+  /** Ganzes Interior als Untergrund (nur für Kollision, Texturen bleiben unberührt). box: Bereich der Räume (three-Achsen) */
+  collectScene(root, box) {
+    this.reset();
+    root.updateMatrixWorld(true);
+    this.root = root; this.mainInv = root.matrixWorld.clone().invert();
+    for (const obj of root.children) obj.traverse((m) => {
+      if (!m.isMesh || !m.geometry.attributes.position || obj.userData.entityId === undefined) return;
+      const mat = Array.isArray(m.material) ? m.material[0] : m.material, gta = (mat && mat.userData && mat.userData.gta) || {};
+      if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
+      const toMain = this.mainInv.clone().multiply(m.matrixWorld);
+      this.prims.push({
+        mesh: m, geo: m.geometry, gta, file: null, editable: true, isMain: true, child: false, toMain, obj, key: null, attr: 'uv',
+        nrm: new THREE.Matrix3().getNormalMatrix(toMain), sphere: m.geometry.boundingSphere.clone().applyMatrix4(toMain),
+      });
+    });
+    this.byMesh = new Map(this.prims.map((p) => [p.mesh, p]));
+    this.box = box; this.size = box.isEmpty() ? 10 : box.getSize(new THREE.Vector3()).length();
   }
 
   /** Welche ganzen UV-Kacheln benutzt diese Fläche? Viele = gekachelte Textur (Wand, Boden). */
@@ -541,7 +561,7 @@ export class LiveEngine {
   /** Bearbeitbare Fläche unter dem Zeiger (Bildschirm-Koordinaten). */
   pick(x, y) {
     this.ray.setFromCamera(this.ndc(x, y), this.core.camera);
-    const hits = this.ray.intersectObjects(this.prims.filter((p) => p.editable && p.mesh.visible).map((p) => p.mesh), false);
+    const hits = this.ray.intersectObjects(this.prims.filter((p) => p.editable && p.mesh.visible && (!p.obj || p.obj.visible)).map((p) => p.mesh), false);
     let decal = null, found = null;
     for (const h of hits) {
       const p = this.byMesh.get(h.object), uv = p.attr === 'uv1' ? h.uv1 : h.uv;
@@ -667,12 +687,12 @@ export class LiveEngine {
   /** Bildschirmpunkt eines Punktes im Modellraum (relativ zur 3D-Fläche). */
   screen(v) {
     const r = this.core.renderer.domElement.getBoundingClientRect();
-    const p = v.clone().applyMatrix4(this.core.main.matrixWorld).project(this.core.camera);
+    const p = v.clone().applyMatrix4(this.root.matrixWorld).project(this.core.camera);
     return { x: ((p.x + 1) / 2) * r.width, y: ((1 - p.y) / 2) * r.height, behind: p.z > 1 };
   }
   /** Rahmen einer Ebene auf dem Bildschirm. */
   frame(l) {
-    if (!this.core.main || !l || l.type === 'fill' || !l.c) return null;
+    if (!this.core.main || !this.root || !l || l.type === 'fill' || !l.c) return null;
     const { n, u, r } = axes(l), c = V3(l.c);
     const at = (x, y) => this.screen(c.clone().addScaledVector(r, x * l.w / 2).addScaledVector(u, y * l.h / 2));
     const cam = this.core.camera.position.clone().applyMatrix4(this.mainInv);
@@ -755,7 +775,7 @@ export class LiveEngine {
       for (const c of t.covers.values()) c.dispose();
       LiveEngine.dropPixels(t.px);
     }
-    this.targets.clear(); this.prims = []; this.byMesh = new Map();
+    this.targets.clear(); this.prims = []; this.byMesh = new Map(); this.root = null;
     for (const g of [...this.stickers.children]) { g.userData.mat.dispose(); this.stickers.remove(g); }
     if (this.stickers.parent) this.stickers.parent.remove(this.stickers);
     this.dirtyStickers = true;
