@@ -12,7 +12,7 @@ namespace GtaBackend;
 ///  - Einsatzfahrzeug-Verhalten (Sirene, Polizei-KI) über vehicles.meta: vehicleClass VC_EMERGENCY + Flags.
 ///  - Extras sind Bones „extra_1“ … „extra_14“ mit eigenen Teilen (Fragment-Kinder) – im Spiel an-/abschaltbar.
 /// </summary>
-public static class Emergency
+public static partial class Emergency
 {
     static readonly Regex SirenRx = new(@"^siren(\d+)$", RegexOptions.IgnoreCase);
     static readonly Regex GlassRx = new(@"^siren_glass(\d+)$", RegexOptions.IgnoreCase);

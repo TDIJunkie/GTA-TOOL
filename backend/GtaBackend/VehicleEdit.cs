@@ -11,7 +11,7 @@ namespace GtaBackend;
 /// Blaulicht-Punkte setzen/entfernen, Extras entfernen, Teile als schaltbares Extra (mit Kollision) einbauen.
 /// Änderungen am Skelett gehen immer in &lt;modell&gt;.yft und &lt;modell&gt;_hi.yft.
 /// </summary>
-public static class VehicleEdit
+public static partial class VehicleEdit
 {
     public const int MaxSirens = 20;
     public const int MaxExtras = 14;

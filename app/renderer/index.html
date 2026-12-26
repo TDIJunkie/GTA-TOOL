@@ -8,72 +8,223 @@
 </head>
 <body>
 
+  <!-- ============ LEISTE LINKS: Studios direkt wechseln ============ -->
+  <nav id="rail" aria-label="Bereiche">
+    <button class="rail-item rail-home" data-goto="start" title="Startseite"><span class="logo">GT</span></button>
+    <div class="rail-list">
+      <button class="rail-item" data-goto="vehicles" title="Fahrzeuge"><span class="rail-ico">🚗</span><span>Fahrzeuge</span></button>
+      <button class="rail-item" data-goto="clothing" title="Kleidung"><span class="rail-ico">👕</span><span>Kleidung</span></button>
+      <button class="rail-item" data-goto="weapon" title="Waffen"><span class="rail-ico">🔫</span><span>Waffen</span></button>
+      <button class="rail-item" data-goto="mlo" title="Interiors"><span class="rail-ico">🏠</span><span>Interiors</span></button>
+      <button class="rail-item" data-goto="anim" title="Animationen"><span class="rail-ico">🕺</span><span>Animation</span></button>
+      <button class="rail-item" data-goto="prop" title="Props"><span class="rail-ico">🪑</span><span>Props</span></button>
+      <button class="rail-item" data-goto="animal" title="Tiere"><span class="rail-ico">🐕</span><span>Tiere</span></button>
+      <button class="rail-item" data-goto="wheel" title="Felgen &amp; Reifen"><span class="rail-ico">🛞</span><span>Felgen</span></button>
+      <button class="rail-item" data-goto="island" title="Inseln"><span class="rail-ico">🏝</span><span>Inseln</span></button>
+      <button class="rail-item" data-goto="tattoo" title="Tattoos"><span class="rail-ico">🖋</span><span>Tattoos</span></button>
+      <button class="rail-item" data-goto="hair" title="Haare"><span class="rail-ico">💇</span><span>Haare</span></button>
+    </div>
+    <button class="rail-item" data-action="update" title="Nach einer neuen Version des GTA Tools suchen"><span class="rail-ico">⟳</span><span>Update</span></button>
+    <button class="rail-item" data-action="settings" title="Einstellungen"><span class="rail-ico">⚙</span><span>Optionen</span></button>
+  </nav>
+
   <!-- ============ STARTOBERFLÄCHE ============ -->
   <section id="view-start" class="view">
-    <header class="topbar">
-      <div class="brand"><span class="logo">GT</span> GTA Tool</div>
-      <div class="spacer"></div>
-      <span id="keys-badge" class="badge" title="GTA-Schlüssel für verschlüsselte RPF-Archive">GTA-Schlüssel …</span>
-      <button class="btn ghost" data-action="update" title="Nach einer neuen Version des GTA Tools suchen">⟳ Update prüfen</button>
-      <button class="btn ghost" data-action="settings">⚙ Einstellungen</button>
-    </header>
     <main class="start">
-      <h1>Was möchtest du bearbeiten?</h1>
-      <p class="muted">Wähle einen Bereich. Du kannst jederzeit über „← Startseite“ hierher zurückkehren.</p>
+      <header class="hero">
+        <span id="keys-badge" class="badge" title="GTA-Schlüssel für verschlüsselte RPF-Archive">GTA-Schlüssel …</span>
+        <h1>Was möchtest du bearbeiten?</h1>
+        <p>Wähle einen Bereich. Über die Leiste links wechselst du jederzeit, geöffnete Dateien bleiben dabei offen.</p>
+      </header>
       <div class="tiles">
-        <button class="tile" data-goto="vehicles">
+        <button class="tile" data-goto="vehicles" data-studio="vehicles">
           <span class="tile-icon">🚗</span>
           <span class="tile-title">Fahrzeuge</span>
-          <span class="tile-text">Addon- und Replace-Fahrzeuge, Tuningteile, Felgen und Texturen</span>
+          <span class="tile-text">Addon- und Replace-Fahrzeuge, Tuningteile, Folierungen und Sound</span>
         </button>
-        <button class="tile" data-goto="clothing">
+        <button class="tile" data-goto="clothing" data-studio="clothing">
           <span class="tile-icon">👕</span>
           <span class="tile-title">Kleidung</span>
           <span class="tile-text">Addon- und Replace-Kleidung, Texturen, männlich ⇄ weiblich</span>
         </button>
-        <button class="tile" data-goto="weapon">
+        <button class="tile" data-goto="weapon" data-studio="weapon">
           <span class="tile-icon">🔫</span>
           <span class="tile-title">Waffen</span>
-          <span class="tile-text">Addon- und Replace-Waffen, Texturen, Blender, Anzeigenamen
+          <span class="tile-text">Addon- und Replace-Waffen, Skins und Anzeigenamen</span>
         </button>
-        <button class="tile" data-goto="mlo">
+        <button class="tile" data-goto="mlo" data-studio="mlo">
           <span class="tile-icon">🏠</span>
-          <span class="tile-title">MLO / Interiors</span>
-          <span class="tile-text">Objekte verschieben, einfügen, Texturen, Kollisionen, Platzierung</span>
+          <span class="tile-title">Interiors</span>
+          <span class="tile-text">MLOs bauen, einrichten, Gebäude begehbar machen</span>
         </button>
-        <button class="tile" data-goto="anim">
+        <button class="tile" data-goto="anim" data-studio="anim">
           <span class="tile-icon">🕺</span>
           <span class="tile-title">Animationen</span>
-          <span class="tile-text">Animationen ansehen, bearbeiten, in Blender ändern, als Resource exportieren</span>
+          <span class="tile-text">Ansehen, bearbeiten und als Resource exportieren</span>
         </button>
-        <button class="tile" data-goto="prop">
+        <button class="tile" data-goto="prop" data-studio="prop">
           <span class="tile-icon">🪑</span>
-          <span class="tile-title">Props / Objekte</span>
-          <span class="tile-text">Eigene Objekte, Texturen, Kollision, Blender, GTA-Objekte als Vorlage</span>
+          <span class="tile-title">Props</span>
+          <span class="tile-text">Eigene Objekte mit Texturen und Kollision</span>
         </button>
-        <button class="tile" data-goto="animal">
+        <button class="tile" data-goto="animal" data-studio="animal">
           <span class="tile-icon">🐕</span>
           <span class="tile-title">Tiere</span>
-          <span class="tile-text">Neue Tiere erstellen, vorhandene bearbeiten – mit Lauf-, Renn- und Steh-Animation</span>
+          <span class="tile-text">Neue Tiere erstellen, Fellfarben und Verhalten ändern</span>
         </button>
-        <button class="tile" data-goto="wheel">
+        <button class="tile" data-goto="wheel" data-studio="wheel">
           <span class="tile-icon">🛞</span>
-          <span class="tile-title">Felgen & Reifen</span>
-          <span class="tile-text">Neue Felgen bauen, GTA-Felgen bearbeiten, eigene Reifen mit Profil und Aufschrift</span>
+          <span class="tile-title">Felgen &amp; Reifen</span>
+          <span class="tile-text">Felgen bauen, Reifen mit Profil und Aufschrift</span>
+        </button>
+        <button class="tile" data-goto="island" data-studio="island">
+          <span class="tile-icon">🏝</span>
+          <span class="tile-title">Inseln</span>
+          <span class="tile-text">Insel erzeugen, formen und auf der Karte platzieren</span>
+        </button>
+        <button class="tile" data-goto="tattoo" data-studio="tattoo">
+          <span class="tile-icon">🖋</span>
+          <span class="tile-title">Tattoos</span>
+          <span class="tile-text">Eigene Tattoos zeichnen und auf den Körper setzen</span>
+        </button>
+        <button class="tile" data-goto="hair" data-studio="hair">
+          <span class="tile-icon">💇</span>
+          <span class="tile-title">Haare & Bärte</span>
+          <span class="tile-text">Frisuren formen, Bärte und Augenbrauen malen</span>
         </button>
       </div>
     </main>
   </section>
 
+  <!-- ============ ISLAND STUDIO ============ -->
+  <section id="view-island" class="view hidden">
+    <header class="topbar">
+      <div class="brand"><span class="brand-ico">🏝</span>Island Studio</div>
+      <div class="spacer"></div>
+      <span id="keys-badge-10" class="badge">GTA-Schlüssel …</span>
+    </header>
+    <main id="is-empty" class="vs-empty">
+      <div class="dropzone" id="idropzone">
+        <div class="drop-icon">🏝</div>
+        <h2>Eigene Insel erzeugen</h2>
+        <p class="muted">Wähle eine Vorlage, forme Berge, Strand und Buchten, und setze die Insel <b>frei auf die GTA-Karte</b>.<br>
+          Gelände, Kollision, Pflanzen und Gras entstehen automatisch.</p>
+        <div class="row center gap wrap">
+          <button class="btn primary big" id="is-new">✨ Neue Insel</button>
+          <button class="btn big" id="is-random">🎲 Überrasch mich</button>
+          <button class="btn big" data-iopen="folder">📁 Exportierte Insel öffnen</button>
+          <button class="btn big" data-iopen="archive">🗜 ZIP / RAR öffnen</button>
+          <button class="btn big" data-sftp-open="island">🌐 Vom Server (SFTP)</button>
+        </div>
+      </div>
+    </main>
+    <main id="is-main" class="vs-main hidden">
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <div class="row gap-s">
+            <button class="btn small" id="is-add">+ Insel</button>
+            <button class="btn small ghost" id="is-close">Schließen</button>
+          </div>
+        </div>
+        <div class="tree" id="is-tree"></div>
+      </aside>
+      <section class="content" id="is-content"></section>
+    </main>
+    <footer class="statusbar">
+      <span id="is-status-text" class="muted">Bereit.</span>
+      <div class="spacer"></div>
+      <button class="btn primary" id="is-export" disabled>📦 Als FiveM-Resource exportieren</button>
+    </footer>
+  </section>
+
+  <!-- ============ TATTOO STUDIO ============ -->
+  <section id="view-tattoo" class="view hidden">
+    <header class="topbar">
+      <div class="brand"><span class="brand-ico">🖋</span>Tattoo Studio</div>
+      <div class="spacer"></div>
+      <span id="keys-badge-11" class="badge">GTA-Schlüssel …</span>
+    </header>
+    <main id="tt-empty" class="vs-empty">
+      <div class="dropzone" id="tt-drop">
+        <div class="drop-icon">🖋</div>
+        <h2>Eigene Tattoos machen</h2>
+        <p class="muted">Zeichne selbst, lade ein <b>eigenes Bild</b>, schreib einen Schriftzug oder nimm ein fertiges Motiv.<br>
+          Du siehst sofort, wie es auf dem Körper sitzt, und ziehst es mit der Maus an seinen Platz.</p>
+        <div class="row center gap wrap">
+          <button class="btn primary big" id="tt-new">✨ Neues Tattoo</button>
+          <button class="btn big" id="tt-gta">🎮 Original aus GTA</button>
+          <button class="btn big" data-ttopen="folder">📁 Paket öffnen</button>
+          <button class="btn big" data-ttopen="archive">🗜 ZIP / RAR öffnen</button>
+          <button class="btn big" data-sftp-open="tattoo">🌐 Vom Server (SFTP)</button>
+        </div>
+      </div>
+    </main>
+    <main id="tt-main" class="vs-main hidden">
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <div class="row gap-s">
+            <button class="btn small" id="tt-add">+ Tattoo</button>
+            <button class="btn small ghost" id="tt-close">Schließen</button>
+          </div>
+        </div>
+        <div class="tree" id="tt-tree"></div>
+      </aside>
+      <section class="content" id="tt-content"></section>
+    </main>
+    <footer class="statusbar">
+      <span id="tt-status-text" class="muted">Bereit.</span>
+      <div class="spacer"></div>
+      <button class="btn primary" id="tt-export" disabled>📦 Als FiveM-Resource exportieren</button>
+    </footer>
+  </section>
+
+  <!-- ============ HAIR STUDIO ============ -->
+  <section id="view-hair" class="view hidden">
+    <header class="topbar">
+      <div class="brand"><span class="brand-ico">💇</span>Hair Studio</div>
+      <div class="spacer"></div>
+      <span id="keys-badge-12" class="badge">GTA-Schlüssel …</span>
+    </header>
+    <main id="hs-empty" class="vs-empty">
+      <div class="dropzone" id="hs-drop">
+        <div class="drop-icon">💇</div>
+        <h2>Frisuren und Bärte bearbeiten</h2>
+        <p class="muted">Forme Frisuren in 3D, male <b>Bärte, Augenbrauen und Haaransätze</b> direkt ins Gesicht<br>
+          und probiere alle Haarfarben aus GTA aus.</p>
+        <div class="row center gap wrap">
+          <button class="btn primary big" id="hs-newhair">💇 Frisur</button>
+          <button class="btn primary big" id="hs-newbeard">🧔 Bart</button>
+          <button class="btn big" data-hsopen="folder">📁 Paket öffnen</button>
+          <button class="btn big" data-hsopen="archive">🗜 ZIP / RAR öffnen</button>
+          <button class="btn big" data-sftp-open="hair">🌐 Vom Server (SFTP)</button>
+        </div>
+      </div>
+    </main>
+    <main id="hs-main" class="vs-main hidden">
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <div class="row gap-s">
+            <button class="btn small" id="hs-add">+ Neu</button>
+            <button class="btn small ghost" id="hs-close">Schließen</button>
+          </div>
+        </div>
+        <div class="tree" id="hs-tree"></div>
+      </aside>
+      <section class="content" id="hs-content"></section>
+    </main>
+    <footer class="statusbar">
+      <span id="hs-status-text" class="muted">Bereit.</span>
+      <div class="spacer"></div>
+      <button class="btn primary" id="hs-export" disabled>📦 Als FiveM-Resource exportieren</button>
+    </footer>
+  </section>
+
   <!-- ============ ANIMAL STUDIO ============ -->
   <section id="view-animal" class="view hidden">
     <header class="topbar">
-      <button class="btn ghost" data-goto="start">← Startseite</button>
-      <div class="brand">Animal Studio</div>
+      <div class="brand"><span class="brand-ico">🐕</span>Animal Studio</div>
       <div class="spacer"></div>
       <span id="keys-badge-8" class="badge">GTA-Schlüssel …</span>
-      <button class="btn ghost" data-action="update" title="Nach einer neuen Version des GTA Tools suchen">⟳ Update prüfen</button>
-      <button class="btn ghost" data-action="settings">⚙ Einstellungen</button>
     </header>
     <main id="ts-empty" class="vs-empty">
       <div class="dropzone" id="tdropzone">
@@ -114,12 +265,9 @@
   <!-- ============ WHEEL STUDIO ============ -->
   <section id="view-wheel" class="view hidden">
     <header class="topbar">
-      <button class="btn ghost" data-goto="start">← Startseite</button>
-      <div class="brand">Wheel Studio</div>
+      <div class="brand"><span class="brand-ico">🛞</span>Wheel Studio</div>
       <div class="spacer"></div>
       <span id="keys-badge-9" class="badge">GTA-Schlüssel …</span>
-      <button class="btn ghost" data-action="update" title="Nach einer neuen Version des GTA Tools suchen">⟳ Update prüfen</button>
-      <button class="btn ghost" data-action="settings">⚙ Einstellungen</button>
     </header>
     <main id="rs-empty" class="vs-empty">
       <div class="dropzone" id="rdropzone">
@@ -160,12 +308,9 @@
   <!-- ============ VEHICLE STUDIO ============ -->
   <section id="view-vehicles" class="view hidden">
     <header class="topbar">
-      <button class="btn ghost" data-goto="start">← Startseite</button>
-      <div class="brand">Vehicle Studio</div>
+      <div class="brand"><span class="brand-ico">🚗</span>Vehicle Studio</div>
       <div class="spacer"></div>
       <span id="keys-badge-2" class="badge">GTA-Schlüssel …</span>
-      <button class="btn ghost" data-action="update" title="Nach einer neuen Version des GTA Tools suchen">⟳ Update prüfen</button>
-      <button class="btn ghost" data-action="settings">⚙ Einstellungen</button>
     </header>
 
     <!-- Leer: Öffnen -->
@@ -208,12 +353,9 @@
   <!-- ============ CLOTHING STUDIO ============ -->
   <section id="view-clothing" class="view hidden">
     <header class="topbar">
-      <button class="btn ghost" data-goto="start">← Startseite</button>
-      <div class="brand">Clothing Studio</div>
+      <div class="brand"><span class="brand-ico">👕</span>Clothing Studio</div>
       <div class="spacer"></div>
       <span id="keys-badge-3" class="badge">GTA-Schlüssel …</span>
-      <button class="btn ghost" data-action="update" title="Nach einer neuen Version des GTA Tools suchen">⟳ Update prüfen</button>
-      <button class="btn ghost" data-action="settings">⚙ Einstellungen</button>
     </header>
     <main id="cs-empty" class="vs-empty">
       <div class="dropzone" id="cdropzone">
@@ -253,12 +395,9 @@
   <!-- ============ MLO STUDIO ============ -->
   <section id="view-mlo" class="view hidden">
     <header class="topbar">
-      <button class="btn ghost" data-goto="start">← Startseite</button>
-      <div class="brand">MLO Studio</div>
+      <div class="brand"><span class="brand-ico">🏠</span>MLO Studio</div>
       <div class="spacer"></div>
       <span id="keys-badge-4" class="badge">GTA-Schlüssel …</span>
-      <button class="btn ghost" data-action="update" title="Nach einer neuen Version des GTA Tools suchen">⟳ Update prüfen</button>
-      <button class="btn ghost" data-action="settings">⚙ Einstellungen</button>
     </header>
     <main id="ms-empty" class="vs-empty">
       <div class="dropzone" id="mdropzone">
@@ -300,12 +439,9 @@
   <!-- ============ ANIMATION STUDIO ============ -->
   <section id="view-anim" class="view hidden">
     <header class="topbar">
-      <button class="btn ghost" data-goto="start">← Startseite</button>
-      <div class="brand">Animation Studio</div>
+      <div class="brand"><span class="brand-ico">🕺</span>Animation Studio</div>
       <div class="spacer"></div>
       <span id="keys-badge-5" class="badge">GTA-Schlüssel …</span>
-      <button class="btn ghost" data-action="update" title="Nach einer neuen Version des GTA Tools suchen">⟳ Update prüfen</button>
-      <button class="btn ghost" data-action="settings">⚙ Einstellungen</button>
     </header>
     <main id="as-empty" class="vs-empty">
       <div class="dropzone" id="adropzone">
@@ -343,12 +479,9 @@
   <!-- ============ PROP STUDIO ============ -->
   <section id="view-prop" class="view hidden">
     <header class="topbar">
-      <button class="btn ghost" data-goto="start">← Startseite</button>
-      <div class="brand">Prop Studio</div>
+      <div class="brand"><span class="brand-ico">🪑</span>Prop Studio</div>
       <div class="spacer"></div>
       <span id="keys-badge-6" class="badge">GTA-Schlüssel …</span>
-      <button class="btn ghost" data-action="update" title="Nach einer neuen Version des GTA Tools suchen">⟳ Update prüfen</button>
-      <button class="btn ghost" data-action="settings">⚙ Einstellungen</button>
     </header>
     <main id="ps-empty" class="vs-empty">
       <div class="dropzone" id="pdropzone">
@@ -388,12 +521,9 @@
   <!-- ============ WEAPON STUDIO ============ -->
   <section id="view-weapon" class="view hidden">
     <header class="topbar">
-      <button class="btn ghost" data-goto="start">← Startseite</button>
-      <div class="brand">Weapon Studio</div>
+      <div class="brand"><span class="brand-ico">🔫</span>Weapon Studio</div>
       <div class="spacer"></div>
       <span id="keys-badge-7" class="badge">GTA-Schlüssel …</span>
-      <button class="btn ghost" data-action="update" title="Nach einer neuen Version des GTA Tools suchen">⟳ Update prüfen</button>
-      <button class="btn ghost" data-action="settings">⚙ Einstellungen</button>
     </header>
     <main id="ws-empty" class="vs-empty">
       <div class="dropzone" id="wdropzone">
@@ -444,8 +574,10 @@
     </div>
   </div>
 
+  <script src="icons.js"></script>
   <script src="ui.js"></script>
   <script src="placer.js"></script>
+  <script src="vehiclelamps.js"></script>
   <script src="vehicles.js"></script>
   <script src="clothing.js"></script>
   <script src="mlo.js"></script>
@@ -456,12 +588,17 @@
   <script src="wheelgen.js"></script>
   <script src="wheeltex.js"></script>
   <script src="wheels.js"></script>
+  <script src="islandgen.js"></script>
+  <script src="islands.js"></script>
+  <script src="skinview.js"></script>
+  <script src="tattoodraw.js"></script>
+  <script src="tattoos.js"></script>
+  <script src="hair.js"></script>
   <script src="sftp.js"></script>
   <script src="placement.js"></script>
   <script src="walkin.js"></script>
   <script src="app.js"></script>
   <script type="module" src="viewer3d.js"></script>
-  <script type="module" src="wheelload.js"></script>
   <script type="module" src="live3d.js"></script>
   <script type="module" src="livecoll.js"></script>
   <script type="module" src="liveedit.js"></script>

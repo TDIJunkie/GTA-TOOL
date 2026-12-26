@@ -646,7 +646,7 @@ public static class Model3D
     static float Fin(float f) => float.IsFinite(f) && Math.Abs(f) < 1e6f ? f : 0f;
 
     /// <summary>Liest eine Vertex-Komponente unabhängig vom Speicherformat.</summary>
-    static Vector4 Read(VertexData vd, int v, int c)
+    internal static Vector4 Read(VertexData vd, int v, int c)
     {
         var info = vd.Info;
         var type = info.GetComponentType(c);

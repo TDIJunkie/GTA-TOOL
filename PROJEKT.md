@@ -730,3 +730,33 @@ danach 3D-Editor im Tool, GLB/FBX-Import/Export (Sollumz-Ersatz), neues Prop/MLO
 - Zusätzliche Felgen: Eintrag in `data/felgen/carcols.meta` (Motorrad: vorn und hinten), Namen per `felgen.lua`. Ersetzen = gleicher Dateiname wie die GTA-Felge, kein Eintrag.
 - Blender: das Ergebnis wird zur neuen Vorlage, die Regler beginnen darauf neu.
 - Getestet: 30 GTA-Felgen verlustfrei gelesen/geschrieben, alle Formen und Profile angesehen, Ersetzen/Zusätzlich, 3D-Modell (OBJ), Umbenennen, Duplizieren, Löschen, Export und Wiederöffnen, Blender ohne Fenster. **Im Spiel noch ungetestet.** Offen: Vorschau am Auto.
+
+### Stand 26.12.2026 (8) – Neues Design, Scheinwerfer & Lichter (Version 0.11.0)
+- [x] Design: feste Leiste links (`#rail`, `data-goto`), Startseite mit Titelbild `hero.jpg` (lokal mit SDXL erzeugt), eigene Farbe je Studio (`[data-studio]` in `styles.css`), Punkt in der Leiste bei nicht exportierten Änderungen (`App.markDirty`).
+- [x] `icons.js` ersetzt Emojis im Text automatisch durch Lucide-Symbole (Lizenz: `vendor/lucide-LICENSE.txt`). Neue Emojis brauchen dort einen Eintrag, sonst bleibt das Emoji stehen.
+- [x] Leistung: Schatten werden nur bei Szenenänderung gerechnet, die 3D-Schleife ruht, wenn die Ansicht nicht zu sehen ist, Texturen werden beim Wechsel freigegeben, 3D-Lader der Felgen kommen erst bei Bedarf, GTA-Schlüssel laden gleich beim Start. `PublishReadyToRun` brachte nichts und ist wieder draußen.
+- [x] Vehicle Studio „💡 Scheinwerfer & Lichter“: `VehicleLights.cs`, `vehiclelamps.js`, Abschnitt „Lichtpunkte“ in `viewer3d.js`.
+  - Lichtkegel, Auspuffflammen, Neon und Insassen hängen an Bones (`headlight_l`, `exhaust`, `neon_l`, `seat_dside_f` …). Fehlen sie oder liegen sie mittig, passt das Licht nicht.
+  - Die richtige Stelle kommt aus den Lampengläsern: Shader `vehicle_lightsemissive`, Licht-Nummer im Alpha der Vertexfarbe (1/2 Scheinwerfer, 3/4 Rücklicht …). Liegt bei fünf GTA-Fahrzeugen meist wenige Zentimeter neben Rockstars Punkt (Bus-Scheinwerfer 11 cm).
+  - Hängt am Bone ein Teil des Autos (Netz oder Kollision), behält das Teil den alten Bone als `<name>_teil`, und der Punkt wird neu angelegt. Kinder eines verschobenen Bones bleiben an ihrem Platz.
+  - Lichtfarbe, Reichweite, Breite: `<Lights>` in der `carcols.meta`, verknüpft über `lightSettings` in der `carvariations.meta`. Freie Nummern 214–254 (GTA belegt bis 213), Startnummer aus dem Modellnamen. Nur mit eigenen Metas, nicht bei Replace.
+  - Getestet mit GTA-Autos: Punkte setzen, entfernen, anlegen, ziehen, rückgängig, `_hi`-Modell, Export. **Im Spiel noch ungetestet.**
+
+### Stand 26.12.2026 (9) – Insel Studio (Version 0.11.0)
+- Start: Kachel „Inseln“ oder `GTA Tool.exe --island-studio`. Sitzung `sessions.island`.
+- [x] `islandgen.js` (Form, Farben, Bewuchs aus Reglern und Zufallszahl), `islands.js` (Oberfläche, Karte), `Islands.cs` (Gelände, Kollision, Karte, Export), Bodentexturen in `app/renderer/insel/` (lokal mit SDXL erzeugt).
+- Gelände: Shader `terrain_cb_w_4lyr`, vier Lagen in der Reihenfolge Strand, Wiese, Fels, Waldboden, gemischt über die Vertexfarben.
+- Getestet: Vorlagen angesehen, Platz auf der Karte wählen und ziehen, Platzprüfung, Bereich verlassen und zurück. **Im Spiel noch ungetestet.** Auf der Minimap erscheint nur ein Symbol, keine gezeichnete Insel.
+
+### Stand 26.12.2026 (10) – Tattoo Studio und Hair Studio (Version 0.11.0)
+- Start: Kacheln „Tattoos“ und „Haare & Bärte“ oder `--tattoo-studio` / `--hair-studio`. Sitzungen `sessions.tattoo`, `sessions.hair`.
+- [x] Backend: `Skin.cs` (GTA-Katalog, Bilder, Körper, Frisur lesen und formen, Overlay-Dateien schreiben), `SkinPack.cs` (Öffnen, Speichern, Export). Oberfläche: `skinview.js` (Körper, Haut- und Haarmaterial, für beide Studios), `tattoodraw.js` (Zeichentisch, Ebenen), `tattoos.js`, `hair.js`. 32 Motive in `app/renderer/tattoo/` (lokal mit SDXL erzeugt, freigestellt).
+- Platz auf der Haut: zweiter UV-Kanal, je Körperbereich eine Kachel (Oberkörper 0, Kopf −2, linker Arm −4, rechter Arm −6, linkes Bein −8, rechtes Bein −10). `uvPos` = Mitte (y nach oben), `scale` = **halbe** Größe, `rotation` gegen den Uhrzeigersinn, negatives `scale x` = gespiegelt. Die Größe in cm rechnet `measure()` in `skinview.js` aus dem Modell aus (gewichteter Median).
+- Neue Tattoos: `<sammlung>_overlays.xml` (`PED_OVERLAY_FILE`), `shop_tattoo.meta` (`TATTOO_SHOP_DLC_FILE`), je Bild eine `.ytd`. Der Sammlungsname muss wie die XML-Datei heißen. Listen für Tattoo-Scripte in `anbindung/`.
+- Originale ersetzen = gleicher `.ytd`-Name. Bärte und Augenbrauen haben oft drei Bilder (Farbe, `_n`, `_s`). `Skin.WriteReplace` schreibt Relief und Glanz glatt mit.
+- Bärte und Augenbrauen nutzen den ersten UV-Kanal des Kopfes. Als neues Overlay werden sie mit `SkinView.faceToHead` auf den zweiten umgerechnet. Das Bild ist eine Maske (Grün = Helligkeit), die Farbe kommt aus der Haarfarbe.
+- Haar-Texturen: Grün = Helligkeit, Rot = Strähnen, Vertexfarbe Grün 0,5 = normal. Das letzte kleine Teil vieler Frisuren ist eine Hülle, die in der Vorschau ausgeblendet ist (`helperOf`). Wofür GTA sie nutzt, ist nicht geklärt. Sie bleibt in der Datei.
+- Frisuren formen: Die Punkte werden in der App verändert und mit `skin.reshape` geschrieben, immer von der Kopie in `form-basis/` aus. So lässt sich auch Abgeschnittenes zurückholen. Gröbere Detailstufen folgen den nächsten Punkten.
+- Die 64 Haarfarben sind Näherungswerte, es gibt in den Spieldateien keine lesbare Tabelle dafür.
+- Test-Befehle im Export: `/tattoo`, `/frisur`, `/bart`, `/haarfarbe`.
+- Getestet: alle 23 Schnellplätze bei Mann und Frau angesehen, Zeichnen, Ziehen, Rückgängig, Export, Wiederöffnen mit und ohne Notizen, Frisuren formen/schneiden/kopieren/ersetzen, Bart, Brauen und Haaransatz malen. **Im Spiel noch ungetestet**, vor allem: Einfärben neuer Haaransätze durch die Haarfarbe.

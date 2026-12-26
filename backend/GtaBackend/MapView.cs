@@ -162,6 +162,17 @@ public static class MapView
         throw new UserError("heightmap.dat wurde nicht gefunden.");
     }
 
+    /// <summary>Tiefster und höchster Punkt der Karten-Zelle an x/y.</summary>
+    internal static (bool inside, float min, float max) Heights(string gtaPath, float x, float y)
+    {
+        var hm = LoadHeightmap(gtaPath);
+        float fx = (x - hm.BBMin.X) / (hm.BBMax.X - hm.BBMin.X), fy = (y - hm.BBMin.Y) / (hm.BBMax.Y - hm.BBMin.Y);
+        if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return (false, 0, 0);
+        int i = Math.Clamp((int)(fy * hm.Height), 0, hm.Height - 1) * hm.Width + Math.Clamp((int)(fx * hm.Width), 0, hm.Width - 1);
+        float range = (hm.BBMax.Z - hm.BBMin.Z) / 255f;
+        return (true, hm.BBMin.Z + hm.MinHeights[i] * range, hm.BBMin.Z + hm.MaxHeights[i] * range);
+    }
+
     /// <summary>Ungefähre Bodenhöhe (Gelände/Gebäude-Oberkante der Zelle) an x/y.</summary>
     public static object Height(string gtaPath, float x, float y, bool flipY)
     {

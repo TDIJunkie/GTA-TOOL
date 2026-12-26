@@ -90,7 +90,7 @@ public static class OwnMap
     internal class Item { public CEntityDef D; public MetaWrapper[] Ext; }
 
     /// <summary>Eigene Karte schreiben: ohne übergeordnete Karte, jedes Objekt eigenständig (kein LOD-Baum).</summary>
-    internal static byte[] Build(string name, IEnumerable<Item> items, Func<uint, Size> size)
+    internal static byte[] Build(string name, IEnumerable<Item> items, Func<uint, Size> size, float minLod = Lod)
     {
         var ym = new YmapFile { Name = name + ".ymap" };
         var md = new CMapData { name = JenkHash.GenHash(name), parent = 0, flags = 0, contentFlags = 1 };
@@ -101,7 +101,7 @@ public static class OwnMap
             var d = x.D;
             d.parentIndex = -1; d.lodLevel = rage__eLodType.LODTYPES_DEPTH_ORPHANHD; d.numChildren = 0; d.childLodDist = 0;
             d.flags = Flags; d.priorityLevel = rage__ePriorityLevel.PRI_REQUIRED;
-            d.lodDist = Math.Max(Lod, d.lodDist);          // sonst bliebe bei großen Gebäuden in der Ferne eine Lücke
+            d.lodDist = Math.Max(minLod, d.lodDist);          // sonst bliebe bei großen Gebäuden in der Ferne eine Lücke
             d.extensions = default;
             d.guid = JenkHash.GenHash(FormattableString.Invariant($"{name}|{d.archetypeName.Hash:x8}|{d.position.X:0.00}|{d.position.Y:0.00}|{d.position.Z:0.00}"));
             ym.AddEntity(new YmapEntityDef(ym, i++, ref d) { Extensions = x.Ext });

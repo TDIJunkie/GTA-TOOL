@@ -11,6 +11,8 @@ const App = {
     document.querySelectorAll('.view').forEach((v) => v.classList.add('hidden'));
     document.getElementById(`view-${view}`).classList.remove('hidden');
     this.view = view;
+    document.body.dataset.studio = view;   // Farbe des Bereichs, siehe styles.css
+    document.querySelectorAll('#rail [data-goto]').forEach((b) => b.classList.toggle('active', b.dataset.goto === view));
     if (view === 'vehicles') { window.api.invoke('studio:set', { studio: 'vehicles' }); VehicleStudio.show(); }
     if (view === 'clothing') ClothingStudio.show();
     if (view === 'mlo') MloStudio.show();
@@ -19,10 +21,13 @@ const App = {
     if (view === 'weapon') WeaponStudio.show();
     if (view === 'animal') AnimalStudio.show();
     if (view === 'wheel') WheelStudio.show();
+    if (view === 'island') IslandStudio.show();
+    if (view === 'tattoo') TattooStudio.show();
+    if (view === 'hair') HairStudio.show();
   },
 
   renderKeys() {
-    for (const id of ['keys-badge', 'keys-badge-2', 'keys-badge-3', 'keys-badge-4', 'keys-badge-5', 'keys-badge-6', 'keys-badge-7', 'keys-badge-8', 'keys-badge-9']) {
+    for (const id of ['keys-badge', 'keys-badge-2', 'keys-badge-3', 'keys-badge-4', 'keys-badge-5', 'keys-badge-6', 'keys-badge-7', 'keys-badge-8', 'keys-badge-9', 'keys-badge-10', 'keys-badge-11', 'keys-badge-12']) {
       const b = document.getElementById(id);
       b.className = 'badge ' + (this.keys.loaded ? 'ok' : 'bad');
       b.textContent = this.keys.loaded ? '✓ GTA-Schlüssel geladen' : '⚠ GTA-Schlüssel fehlen';
@@ -34,6 +39,11 @@ const App = {
   },
 
   setup: null,
+
+  STUDIOS: { vehicles: () => VehicleStudio, clothing: () => ClothingStudio, mlo: () => MloStudio, anim: () => AnimStudio, prop: () => PropStudio, weapon: () => WeaponStudio, animal: () => AnimalStudio, wheel: () => WheelStudio, island: () => IslandStudio, tattoo: () => TattooStudio, hair: () => HairStudio },
+  anyDirty() { return Object.values(this.STUDIOS).some((s) => s().dirty); },
+  /** Punkt in der Leiste bei Bereichen mit Änderungen, die noch nicht exportiert sind */
+  markDirty() { for (const [k, s] of Object.entries(this.STUDIOS)) document.querySelector(`#rail [data-goto="${k}"]`).classList.toggle('dirty', !!s().dirty); },
 
   LINKS: {
     blender: 'https://www.blender.org/download/',
@@ -180,7 +190,7 @@ function showUpdateReady(version) {
       body: h('div',
         h('p', 'Eine neue Version des GTA Tools wurde heruntergeladen.'),
         h('p.muted', 'Jetzt neu starten installiert das Update sofort. Bei „Später“ wird es beim nächsten Beenden installiert.'),
-        (VehicleStudio.dirty || ClothingStudio.dirty || MloStudio.dirty || AnimStudio.dirty || PropStudio.dirty || WeaponStudio.dirty || AnimalStudio.dirty || WheelStudio.dirty)
+        App.anyDirty()
           ? h('div.notice.warn', 'Achtung: Du hast nicht exportierte Änderungen – vor dem Neustart bitte exportieren.') : null),
       buttons: [
         { label: 'Später' },
@@ -191,7 +201,7 @@ function showUpdateReady(version) {
 }
 window.api.on('toast', (d) => toast(d.text, d.type || 'ok'));
 window.api.on('app:closing', async () => {
-  if (VehicleStudio.dirty || ClothingStudio.dirty || MloStudio.dirty || AnimStudio.dirty || PropStudio.dirty || WeaponStudio.dirty || AnimalStudio.dirty || WheelStudio.dirty) {
+  if (App.anyDirty()) {
     const ok = await UI.confirm('Beenden?', 'Du hast Änderungen, die noch nicht als FiveM-Resource exportiert wurden. Trotzdem beenden? Die Änderungen gehen verloren.', 'Beenden', { danger: true });
     if (!ok) return;
   }
@@ -200,9 +210,9 @@ window.api.on('app:closing', async () => {
 
 document.addEventListener('click', (e) => {
   const go = e.target.closest('[data-goto]');
-  if (go && !go.disabled) App.go(go.dataset.goto);
+  if (go && !go.disabled && go.dataset.goto !== App.view) App.go(go.dataset.goto);
   const sf = e.target.closest('[data-sftp-open]');
-  if (sf) Sftp.importTo({ vehicles: VehicleStudio, clothing: ClothingStudio, mlo: MloStudio, anim: AnimStudio, prop: PropStudio, weapon: WeaponStudio, animal: AnimalStudio, wheel: WheelStudio }[sf.dataset.sftpOpen], false);
+  if (sf) Sftp.importTo({ vehicles: VehicleStudio, clothing: ClothingStudio, mlo: MloStudio, anim: AnimStudio, prop: PropStudio, weapon: WeaponStudio, animal: AnimalStudio, wheel: WheelStudio, island: IslandStudio, tattoo: TattooStudio, hair: HairStudio }[sf.dataset.sftpOpen], false);
   const act = e.target.closest('[data-action="settings"]');
   if (act) App.openSettings();
   if (e.target.closest('[data-action="update"]')) checkUpdateNow();
@@ -235,7 +245,11 @@ window.addEventListener('drop', (e) => e.preventDefault());
   WeaponStudio.init();
   AnimalStudio.init();
   WheelStudio.init();
+  IslandStudio.init();
+  TattooStudio.init();
+  HairStudio.init();
   App.go(info ? info.startView : 'start');
+  setInterval(() => { if (!document.hidden) App.markDirty(); }, 1000);
   if (info && info.startFiles && info.startFiles.length) {
     App.go('vehicles');
     VehicleStudio.open(info.startFiles, false);

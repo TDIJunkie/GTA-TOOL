@@ -93,7 +93,7 @@ const VehicleStudio = (() => {
       if (!App.keys.loaded) toast('Tipp: Verschlüsselte dlc.rpf brauchen die GTA-Schlüssel. Bitte den GTA-V-Ordner in den Einstellungen angeben.', 'warn', 9000);
       return;
     }
-    S.model = r.model;
+    S.model = r.model; window.VehicleLamps.reset();
     S.texCache = {};
     if (!add) { S.dirty = false; S.open = new Set(); S.sel = null; }
     if (S.model.vehicles.length === 1) S.open.add(S.model.vehicles[0].model);
@@ -186,6 +186,8 @@ const VehicleStudio = (() => {
           for (const p of wheels) sub.append(item('⭕', p.name, { type: 'model', vehicle: v.model, file: p.file }, { lock: p.encrypted }));
         }
         if (v.file && !v.encrypted) {
+          sub.append(h('div.tree-label', 'Licht & Punkte'));
+          sub.append(item('💡', 'Scheinwerfer & Lichter', { type: 'lamps', vehicle: v.model, file: 'lamps:' + v.model }));
           sub.append(h('div.tree-label', 'Einsatzfahrzeug'));
           sub.append(item('🚨', 'Blaulicht & Extras', { type: 'equip', vehicle: v.model, file: 'equip:' + v.model }));
         }
@@ -248,6 +250,7 @@ const VehicleStudio = (() => {
     else if (s.type === 'meta') view = viewMeta();
     else if (s.type === 'livery') view = await viewLivery(vehicleOf(s.vehicle));
     else if (s.type === 'equip') view = await viewEquip(vehicleOf(s.vehicle));
+    else if (s.type === 'lamps') view = await window.VehicleLamps.view(vehicleOf(s.vehicle), lampCtx);
     else if (s.type === 'sound') view = await viewSound(s.vehicle ? vehicleOf(s.vehicle) : null);
     else view = viewOther(s.file);
     if (my !== renderNo) return;      // inzwischen wurde schon neu aufgebaut
@@ -318,6 +321,7 @@ const VehicleStudio = (() => {
           : action('✏', 'Namen ändern', 'Spawn-Name, Anzeigename, Marke', () => renameDialog(v)),
         action('🧊', 'Karosserie in Blender bearbeiten', 'Optional: freies Modellieren mit Blender + Sollumz', () => blender(v.model, v.ytds), !v.file || v.encrypted || bState === 'open'),
         action('🖼', 'Texturen bearbeiten', v.ytds.length ? base(v.ytds[0]) : 'keine Texturdatei', () => select({ type: 'ytd', vehicle: v.model, file: v.ytds[0] }), !v.ytds.length),
+        action('💡', 'Scheinwerfer & Lichter', 'Lichtkegel, Auspuff, Neon und Sitze richtig setzen', () => select({ type: 'lamps', vehicle: v.model, file: 'lamps:' + v.model }), !v.file || v.encrypted),
         action('🚨', 'Blaulicht & Extras', 'Polizei, Rettung, Feuerwehr · Extras an/aus', () => select({ type: 'equip', vehicle: v.model, file: 'equip:' + v.model }), !v.file || v.encrypted),
         action('📦', 'Als FiveM-Resource exportieren', 'Fertiges Script für deinen Server', exportDialog)),
       h('div.cards',
@@ -1617,6 +1621,13 @@ const VehicleStudio = (() => {
       h('button.btn.small', { disabled: busy || null, onclick: () => blender(v.model, v.ytds) }, busy ? 'In Blender geöffnet' : '🧊 In Blender öffnen')));
     return box;
   }
+
+  /** Was die Licht-Ansicht (vehiclelamps.js) vom Vehicle Studio braucht. */
+  const lampCtx = {
+    viewer: (v) => viewerPanel(carSpec(v)), changed: (v, msg) => modelChanged(v, msg), convert: (v) => convertDialog(v),
+    inBlender: (v) => S.blender[v.model] === 'open', session: () => S.model,
+    metaChanged: async (msg) => { S.dirty = true; toast(msg, 'ok', 7000); await reanalyze(); updateStatus(); render(true); },
+  };
 
   async function modelChanged(v, msg) {
     S.dirty = true;

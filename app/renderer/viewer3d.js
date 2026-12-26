@@ -9,7 +9,9 @@ let renderer, scene, camera, controls, ground, host, resizeObs;
 let main = null, overlay = null, extras = null;
 let paintColor = new THREE.Color('#9ea3aa');
 let needsRender = true;
+let shown = false;          // ist die 3D-Fläche gerade sichtbar?
 
+let dayLights = null;
 function init() {
   renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -18,9 +20,10 @@ function init() {
   renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;   // Schatten nur neu rechnen, wenn sich die Szene ändert – nicht bei jeder Kamerabewegung
 
   scene = new THREE.Scene();
-  scene.background = new THREE.Color('#1b1e25');
+  scene.background = new THREE.Color('#161a27');
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 
@@ -33,13 +36,15 @@ function init() {
   sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 0.5, far: 40 });
   scene.add(sun);
-  scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x30302c, 0.5));
+  const hemi = new THREE.HemisphereLight(0xdfe8ff, 0x30302c, 0.5);
+  scene.add(hemi);
+  dayLights = { sun, hemi };
 
-  ground = new THREE.Mesh(new THREE.CircleGeometry(12, 64), new THREE.MeshStandardMaterial({ color: '#2a2e37', roughness: 0.95 }));
+  ground = new THREE.Mesh(new THREE.CircleGeometry(12, 64), new THREE.MeshStandardMaterial({ color: '#232839', roughness: 0.95 }));
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   scene.add(ground);
-  const grid = new THREE.GridHelper(24, 48, 0x3a404d, 0x30353f);
+  const grid = new THREE.GridHelper(24, 48, 0x39415a, 0x2b3247);
   gridHelper = grid;
   grid.position.y = 0.002;
   scene.add(grid);
@@ -48,18 +53,20 @@ function init() {
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
   controls.maxPolarAngle = Math.PI * 0.495;
-  controls.addEventListener('change', () => { needsRender = true; });
+  let camMoved = false;
+  controls.addEventListener('change', () => { camMoved = true; });
 
   resizeObs = new ResizeObserver(() => resize());
   const loop = () => {
     requestAnimationFrame(loop);
     const dt = animClock.getDelta();
-    if (!host || !host.isConnected) return;
+    if (!host || !host.isConnected || !shown) return;   // Ansicht nicht zu sehen: nichts rechnen
     if (animMixer && animAction && !animAction.paused) animStep(dt);
     if (mapActive) mapTick();
-    const moved = controls.update();
+    const moved = controls.update() || camMoved;
+    camMoved = false;
     if (live && live.before) live.before();
-    if (moved || needsRender) { renderer.render(scene, camera); needsRender = false; if (live && live.after) live.after(); }
+    if (moved || needsRender) { if (needsRender) renderer.shadowMap.needsUpdate = true; renderer.render(scene, camera); needsRender = false; if (live && live.after) live.after(); }
   };
   loop();
 }
@@ -78,7 +85,8 @@ function core() {
 function resize() {
   if (!host) return;
   const w = host.clientWidth, h = host.clientHeight;
-  if (!w || !h) return;
+  shown = !!(w && h);
+  if (!shown) return;
   renderer.setSize(w, h, false);
   renderer.domElement.style.width = '100%';
   renderer.domElement.style.height = '100%';
@@ -89,6 +97,8 @@ function resize() {
 
 function mount(container) {
   if (!renderer) init();
+  if (lamps && lamps.host !== container) lampHide();
+  if (isle && isle.host !== container) isleHide();
   host = container;
   container.prepend(renderer.domElement);
   resizeObs.disconnect();
@@ -102,7 +112,8 @@ function disposeObject(o) {
   o.traverse((c) => {
     if (c.geometry) c.geometry.dispose();
     const mats = Array.isArray(c.material) ? c.material : (c.material ? [c.material] : []);
-    for (const m of mats) { if (m.map) m.map.dispose(); m.dispose(); }
+    // alle Bilder des Materials freigeben, nicht nur die Farbtextur (sonst wächst der Grafikspeicher)
+    for (const m of mats) { for (const v of Object.values(m)) if (v && v.isTexture) v.dispose(); if (m.userData.liveryMap) m.userData.liveryMap.dispose(); m.dispose(); }
   });
 }
 
@@ -957,7 +968,7 @@ function sceneOn(pick, moved) { sceneEdit(null); onPick = pick; onMoved = moved;
 // Freemode-Körper als Skin-Modell (Bones mit userData.tag), YCD-Spuren werden als AnimationClip abgespielt.
 // Laufweg (Mover) bewegt eine Hülle um das Modell; die Kamera kann mitlaufen.
 
-const animClock = new THREE.Clock();
+const animClock = { last: performance.now(), getDelta() { const n = performance.now(), d = (n - this.last) / 1000; this.last = n; return d; } };
 let animRig = null, animWrap = null, animMixer = null, animAction = null, animOnTick = null;
 let animFollow = true, animDuration = 0, animLoop = true;
 const animBones = new Map();          // tag -> Bone
@@ -1113,7 +1124,7 @@ let mapPinObj = null, mapPinList = [], mapPinPick = null, mapPinHover = null;
 let mapRoot = null, mapActive = false, mapMarker = null, mapOnPick = null, mapSaved = null, mapHooked = false;
 
 async function mapShow(buffer, { center = [0, 0], height = 9000 } = {}) {
-  worldHide();
+  isleHide(); worldHide();
   sceneClear();
   disposeObject(main); disposeObject(overlay); disposeObject(extras); main = overlay = extras = null;
   if (!mapRoot) {
@@ -1147,6 +1158,7 @@ function mapFocus(x, y, height) {
 }
 
 function mapHide() {
+  isleHide();
   if (!mapActive) return;
   mapActive = false;
   if (mapRoot && mapRoot.parent) scene.remove(mapRoot);
@@ -1555,7 +1567,176 @@ function setPointMarkers(points, color = '#ffcc00') {
   needsRender = true;
 }
 
-const api = { sceneEdit, sceneEditSet, sceneSelection: () => [...pl.ids], sceneNudge, sceneTurn, sceneDrop, sceneToWall, sceneView, sceneCut, sceneRange, sceneStack, sceneIds,  worldShow, worldAdd, worldSetObject, worldModeSet, worldSnap, worldSetValues, worldFocusObject, worldHide, worldOn, worldHas, worldPick, worldMark, worldView, mapPins, mapShow, mapHide, mapFocus, mapSetMarker, mapOn, mapIsActive, animLoadRig, animSetClip, animPlay, animSeek, animSpeed, animSetLoop, animSetFollow, animOn, animState, animHasRig, animFit, animDispose, renderNow: () => { controls.update(); if (live && live.before) live.before(); renderer.render(scene, camera); if (live && live.after) live.after(); },
+// ---- Lichtpunkte am Fahrzeug: Kugeln zum Ziehen, Lichtkegel und Nachtansicht
+let lamps = null, lampHooked = false;
+const LAMP_COLORS = { light: 0xffd24a, tail: 0xff4b3e, exhaust: 0x9aa4bd, neon: 0xb06cff, seat: 0x58a6ff };
+const fromGta = (p) => new THREE.Vector3(p[0], p[2], -p[1]);
+const toGta = (v) => [+v.x.toFixed(3), +(-v.z).toFixed(3), +v.y.toFixed(3)];
+
+/** opts: { points:[{name,pos,color,free,beam}], sel, night, beam:{color,range,cone,intensity}, onSelect(name), onDrag(name,pos,done) } */
+function lampShow(opts) {
+  if (!main) return;
+  if (!lamps) { lamps = { host, group: null }; lampHook(); }
+  if (lamps.group) { lamps.group.removeFromParent(); disposeObject(lamps.group); }
+  lamps.opts = opts;
+  const g = lamps.group = new THREE.Group();
+  lamps.marks = new Map();
+  const b = opts.beam || { color: '#ffffcc', range: 35, cone: 60, intensity: 1 };
+  for (const p of opts.points) {
+    const node = new THREE.Group();
+    node.position.copy(fromGta(p.pos));
+    const on = p.name === opts.sel;
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(on ? 0.05 : 0.034, 18, 12),
+      new THREE.MeshBasicMaterial({ color: LAMP_COLORS[p.color] || 0xffffff, depthTest: false, transparent: true, opacity: on ? 1 : 0.8 }));
+    ball.renderOrder = 999; node.add(ball);
+    if (on) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.008, 8, 32), new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true }));
+      ring.renderOrder = 1000; ring.userData.face = true; node.add(ring);
+    }
+    if (p.beam) {
+      const len = 1.3, half = Math.min(1.2, THREE.MathUtils.degToRad(b.cone) * 0.3);
+      const geo = new THREE.ConeGeometry(Math.tan(half) * len, len, 32, 1, true);
+      geo.translate(0, -len / 2, 0); geo.rotateX(Math.PI / 2);      // Spitze am Punkt, öffnet nach vorne (-Z)
+      // zum Ende hin ausblenden
+      const at = geo.attributes.position, fade = new Float32Array(at.count * 4);
+      for (let i = 0; i < at.count; i++) fade.set([1, 1, 1, at.getZ(i) < -len / 2 ? 0 : 1], i * 4);
+      geo.setAttribute('color', new THREE.BufferAttribute(fade, 4));
+      const cone = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: b.color, vertexColors: true, transparent: true, opacity: opts.night ? 0.3 : 0.55, side: THREE.DoubleSide, depthWrite: false }));
+      node.add(cone);
+      if (opts.night) {
+        const s = new THREE.SpotLight(b.color, 420 * Math.max(0.05, b.intensity), Math.max(2, b.range), half * 1.9, 0.8, 1.5);
+        s.position.set(0, 0, 0); s.target.position.set(0, -0.6, -6);
+        node.add(s, s.target);
+      }
+    }
+    g.add(node);
+    lamps.marks.set(p.name, node);
+  }
+  main.add(g);
+  lampNight(!!opts.night);
+  needsRender = true;
+}
+function lampNight(on) {
+  if (!dayLights) return;
+  dayLights.sun.intensity = on ? 0.05 : 1.6;
+  dayLights.hemi.intensity = on ? 0.12 : 0.5;
+  scene.environmentIntensity = on ? 0.09 : 1;
+  scene.background.set(on ? '#05070d' : '#161a27');
+  if (gridHelper) { gridHelper.material.transparent = true; gridHelper.material.opacity = on ? 0.15 : 1; }
+  needsRender = true;
+}
+function lampHide() {
+  if (!lamps) return;
+  if (lamps.group) { lamps.group.removeFromParent(); disposeObject(lamps.group); }
+  lamps = null;
+  if (controls) controls.enabled = true;
+  lampNight(false);
+}
+/** Punkt verschieben, ohne alles neu aufzubauen. */
+function lampMove(name, pos) { const n = lamps && lamps.marks.get(name); if (n) { n.position.copy(fromGta(pos)); needsRender = true; } }
+/** Bildschirmlage eines Punkts (für Tests). */
+function lampScreen(name) { const n = lamps && lamps.marks.get(name); if (!n) return null; const r = renderer.domElement.getBoundingClientRect(), v = n.getWorldPosition(new THREE.Vector3()).project(camera); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }
+/** Kamera auf eine Seite des Autos stellen. */
+function lampView(side) {
+  if (!main) return;
+  const box = new THREE.Box3(), mark = lamps && lamps.group;
+  if (mark) mark.removeFromParent();       // Kugeln und Kegel zählen nicht zur Größe
+  box.setFromObject(main);
+  if (mark) main.add(mark);
+  const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3());
+  const d = Math.max(s.x, s.y, s.z) * (side === 'front' || side === 'rear' ? 1.25 : 0.95);
+  const dir = { front: [0.25, 0.22, -1], rear: [0.25, 0.22, 1], side: [-1, 0.15, 0], top: [0, 1.3, -0.02], drive: [0, 0.55, 1.5] }[side] || [0.6, 0.4, -1];
+  controls.target.copy(c);
+  if (side === 'drive') controls.target.z = box.min.z - 2;
+  camera.position.copy(c).add(new THREE.Vector3(...dir).multiplyScalar(d));
+  controls.update(); needsRender = true;
+}
+function lampHook() {
+  if (lampHooked) return;
+  lampHooked = true;
+  const el = renderer.domElement;
+  let drag = null;
+  const ndc = (e) => { const r = el.getBoundingClientRect(); return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); };
+  const nearest = (e) => {
+    const r = el.getBoundingClientRect(); let best = null, bd = 16;
+    for (const [name, node] of lamps.marks) {
+      const v = node.getWorldPosition(new THREE.Vector3()).project(camera);
+      if (v.z > 1) continue;
+      const dist = Math.hypot((v.x + 1) / 2 * r.width + r.left - e.clientX, (1 - v.y) / 2 * r.height + r.top - e.clientY) - (name === lamps.opts.sel ? 4 : 0);
+      if (dist < bd) { bd = dist; best = name; }
+    }
+    return best;
+  };
+  el.addEventListener('pointerdown', (e) => {
+    if (!lamps || e.button !== 0) return;
+    const name = nearest(e);
+    if (!name) return;
+    e.stopImmediatePropagation(); e.preventDefault();
+    el.setPointerCapture(e.pointerId);
+    const p = lamps.opts.points.find((q) => q.name === name), at = lamps.marks.get(name).getWorldPosition(new THREE.Vector3());
+    drag = { name, free: p.free, x: e.clientX, y: e.clientY, moved: false, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()), at), pos: p.pos };
+    if (name !== lamps.opts.sel) lamps.opts.onSelect(name);
+  }, true);
+  el.addEventListener('pointermove', (e) => {
+    if (!lamps) { drag = null; return; }
+    if (!drag) { if (!pointPick) el.style.cursor = nearest(e) ? 'grab' : ''; return; }
+    e.stopImmediatePropagation();
+    if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
+    drag.moved = true; el.style.cursor = 'grabbing';
+    const ray = new THREE.Raycaster(); ray.setFromCamera(ndc(e), camera);
+    let hit = null;
+    if (!drag.free && !e.shiftKey) {
+      const inLamps = (o) => { for (; o; o = o.parent) if (o === lamps.group) return true; return false; };
+      const h = ray.intersectObjects([main, extras].filter(Boolean), true).find((q) => q.object.isMesh && q.object.visible && !inLamps(q.object));
+      hit = h && h.point.clone();
+    }
+    if (!hit) hit = ray.ray.intersectPlane(drag.plane, new THREE.Vector3());
+    if (!hit) return;
+    drag.pos = toGta(main.worldToLocal(hit));
+    lampMove(drag.name, drag.pos);
+    lamps.opts.onDrag(drag.name, drag.pos, false);
+  }, true);
+  const end = (e) => {
+    if (!drag) return;
+    e.stopImmediatePropagation();
+    const d = drag; drag = null; el.style.cursor = '';
+    if (lamps && d.moved) lamps.opts.onDrag(d.name, d.pos, true);
+  };
+  el.addEventListener('pointerup', end, true);
+  el.addEventListener('pointercancel', end, true);
+}
+
+// ================================================================ Insel Studio: große Landschaft ohne Bodenplatte, Kamera bleibt beim Wechsel erhalten
+
+let isle = null, isleCam = null;
+/** root gehört dem Insel Studio und wird hier nie freigegeben. size = Durchmesser in m */
+function isleShow(root, { size = 400, reset = false } = {}) {
+  if (isle && isle.root === root && !reset) { needsRender = true; return; }
+  if (!isle) {
+    mapHide(); worldHide(); sceneClear(); clear();
+    isle = { bg: scene.background, env: scene.environmentIntensity, near: camera.near, far: camera.far, minD: controls.minDistance, maxD: controls.maxDistance, ssp: controls.screenSpacePanning, host };
+    scene.background = new THREE.Color('#9fc4dc'); scene.environmentIntensity = 0.42; scene.fog = new THREE.Fog('#9fc4dc', 1800, 7500);
+    ground.visible = false; gridHelper.visible = false;
+    camera.near = 1; camera.far = 12000; camera.updateProjectionMatrix();
+    controls.minDistance = 8; controls.maxDistance = 4000; controls.screenSpacePanning = false;
+  } else scene.remove(isle.root);
+  isle.root = root; scene.add(root);
+  if (isleCam && !reset) { camera.position.copy(isleCam.pos); controls.target.copy(isleCam.target); }
+  else { camera.position.set(size * 0.55, size * 0.62, size * 0.95); controls.target.set(0, 0, size * 0.04); }
+  controls.update(); needsRender = true;
+}
+function isleHide() {
+  if (!isle) return;
+  const s = isle; isle = null;
+  isleCam = { pos: camera.position.clone(), target: controls.target.clone() };
+  scene.remove(s.root); scene.background = s.bg; scene.environmentIntensity = s.env; scene.fog = null; ground.visible = true; gridHelper.visible = true;
+  camera.near = s.near; camera.far = s.far; camera.updateProjectionMatrix();
+  controls.minDistance = s.minD; controls.maxDistance = s.maxD; controls.screenSpacePanning = s.ssp;
+  needsRender = true;
+}
+const isleActive = () => !!isle;
+
+const api = { isleShow, isleHide, isleActive, lampShow, lampScreen, lampHide, lampMove, lampView, sceneEdit, sceneEditSet, sceneSelection: () => [...pl.ids], sceneNudge, sceneTurn, sceneDrop, sceneToWall, sceneView, sceneCut, sceneRange, sceneStack, sceneIds,  worldShow, worldAdd, worldSetObject, worldModeSet, worldSnap, worldSetValues, worldFocusObject, worldHide, worldOn, worldHas, worldPick, worldMark, worldView, mapPins, mapShow, mapHide, mapFocus, mapSetMarker, mapOn, mapIsActive, animLoadRig, animSetClip, animPlay, animSeek, animSpeed, animSetLoop, animSetFollow, animOn, animState, animHasRig, animFit, animDispose, renderNow: () => { controls.update(); if (live && live.before) live.before(); renderer.render(scene, camera); if (live && live.after) live.after(); },
   sceneLoad, sceneSelect, sceneFocus, sceneMode, sceneUpdate, sceneFilter, sceneSetCollision, sceneOn, sceneClear, fitObject: () => fitScene(),
    setMainOffset, setMainUv, setGround, fitAll, mount, pickPoint, setPointMarkers, load, loadOverlay, clearOverlay, clear, loadObject, setExtras, setPaint, resetView, view, debugInfo };
 const always = new Set(['renderNow', 'resetView', 'view', 'debugInfo']);
@@ -1578,5 +1759,6 @@ window.Viewer3D.keepPlace = keepPlace;
 /** Für den Live-Editor: Zugriff auf die Szene und alle Funktionen an der Sperre vorbei. */
 window.Viewer3D.core = core;
 window.Viewer3D.raw = api;
+window.Viewer3D.parseGlb = parse;
 window.Viewer3D.setLive = (hooks) => { live = hooks; if (renderer) renderer.clippingPlanes = hooks ? [] : pl.cut ? [pl.cut] : []; needsRender = true; };
 window.dispatchEvent(new Event('viewer3d-ready'));

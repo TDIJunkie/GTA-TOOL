@@ -258,6 +258,7 @@ const WheelStudio = (() => {
   async function load3d(ed) {
     const m = ed.r.modell, b = await window.api.invoke('wheel:bytes', { file: m.datei });
     if (!b.ok) throw new Error(b.error);
+    if (!window.WheelLoad) await import('./wheelload.js');   // Lader für FBX, OBJ … erst holen, wenn sie gebraucht werden
     ed.parts3d = await window.WheelLoad.load(b.data, m.datei);
     const big = ed.parts3d.reduce((a, x, k) => (x.tris > ed.parts3d[a].tris ? k : a), 0);
     ed.parts3d.forEach((x, k) => { if (!m.teile[k]) m.teile[k] = x.image ? 'bild' : k === big ? 'lack' : x.color; });
@@ -588,7 +589,7 @@ const WheelStudio = (() => {
     if (r.art === 'neu') {
       const q = r.rim, sync = () => {};
       return [
-        h('div.wheel-cards', Object.entries(WheelGen.STYLES).map(([k, s]) => h(`button.wheel-card${q.style === k ? '.active' : ''}`, { onclick: () => { mark(); const { style, ...old } = { ...q }; const reset = { thick: WheelGen.RIM.thick, concave: old.concave < 0 ? WheelGen.RIM.concave : old.concave, hub: WheelGen.RIM.hub, split: 0.5 }; Object.assign(q, reset, s.set, { style: k }); changed(true); } }, h('span', s.icon), s.name))),
+        h('div.wheel-cards', Object.entries(WheelGen.STYLES).map(([k, s]) => h(`button.wheel-card${q.style === k ? '.active' : ''}`, { onclick: () => { mark(); const { style, ...old } = { ...q }; const reset = { thick: WheelGen.RIM.thick, concave: old.concave < 0 ? WheelGen.RIM.concave : old.concave, hub: WheelGen.RIM.hub, split: 0.5 }; Object.assign(q, reset, s.set, { style: k }); changed(true); } }, h('img.rim', { src: rimThumb(k) }), s.name))),
         h('button.btn.small', { onclick: () => { mark(); random(q); changed(true); } }, '🎲 Zufällige Felge'),
         h('h3', 'Speichen'),
         slider('Anzahl', q, 'spokes', 3, 30, 1, (v) => `${v}`),
@@ -678,6 +679,23 @@ const WheelStudio = (() => {
     return r;
   }
   const thumbs = {};
+  /** Kleines Bild einer Speichenform, direkt aus dem Baukasten gezeichnet */
+  function rimThumb(k) {
+    if (thumbs[`rim_${k}`]) return thumbs[`rim_${k}`];
+    const o = {}; WheelGen.rim({ ...clone(WheelGen.RIM), ...WheelGen.STYLES[k].set, style: k, size: 0.45, brake: false }, 0, o);
+    const c = WheelTex.canvas(112, 112), x = c.getContext('2d'), list = [];
+    const { v, i } = o.paint;
+    for (let q = 0; q < i.length; q += 3) {
+      const p = [0, 1, 2].map((j) => i[q + j] * F), nx = p.reduce((a, b) => a + v[b + 3], 0) / 3, nz = p.reduce((a, b) => a + v[b + 5], 0) / 3;
+      if (nx < 0.02) list.push({ x: p.reduce((a, b) => a + v[b], 0) / 3, l: Math.max(0.16, Math.min(1, 0.2 - nx * 0.52 + nz * 0.3)), p });
+    }
+    list.sort((a, b) => b.x - a.x);
+    for (const t of list) {
+      x.fillStyle = x.strokeStyle = `rgb(${[222, 228, 240].map((m) => Math.round(m * t.l)).join()})`; x.lineWidth = 0.6;
+      x.beginPath(); t.p.forEach((b, j) => x[j ? 'lineTo' : 'moveTo'](56 + v[b + 1] * 120, 56 - v[b + 2] * 120)); x.closePath(); x.fill(); x.stroke();
+    }
+    return (thumbs[`rim_${k}`] = c.toDataURL());
+  }
 
   function needTire(ed) {
     const t = ed.r.reifen;

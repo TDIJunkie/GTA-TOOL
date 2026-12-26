@@ -1,20 +1,22 @@
 ## Neu in dieser Version / What's new
 
 **🇩🇪**
-- 🛞 **Felgen & Reifen** (neu): Felgen mit Reglern bauen, GTA-Felgen und heruntergeladene Felgen bearbeiten oder ein eigenes 3D-Modell nehmen. Dazu eigene Reifen mit Profil, Aufschrift, Logos und Weißwand. Neue Felgen kommen ins Tuning-Menü oder ersetzen das Original.
-- 🐕 **Tiere** (neu): eigene Tiere aus 32 GTA-Tieren oder einem 3D-Modell erstellen. Größe, Verhalten, Fellfarben und Animationen lassen sich ändern.
-- 🛋 **Einrichten** (MLO Studio): Räume mit einem Klick möblieren, 12 Vorlagen zur Auswahl. Auch direkt bei „Gebäude begehbar machen“.
-- **Neuer Editor zum Platzieren** für Teile am Auto und Objekte in Interiors: mit der Maus ziehen, haftet an Boden, Wand und Karosserie, mit Raster, Mehrfachauswahl und Rückgängig.
+- 🖋 **Tattoos** (neu): eigene Tattoos zeichnen oder aus Bildern, Schrift und 32 fertigen Motiven zusammensetzen und direkt auf den Körper ziehen. GTA-Tattoos lassen sich übernehmen, ändern oder ersetzen.
+- 💇 **Haare & Bärte** (neu): Frisuren in 3D formen und schneiden, Bärte, Augenbrauen und Haaransätze direkt ins Gesicht malen, alle Haarfarben in der Vorschau.
+- 🏝 **Inseln** (neu): eigene Insel erzeugen, formen und frei auf der Karte platzieren. Auf der Minimap erscheint nur ein Symbol.
+- 💡 **Scheinwerfer & Lichter** (Fahrzeuge): Lichtpunkte, Auspuff, Neon und Sitze richtig setzen, Lichtfarbe und Reichweite einstellen (Farbe und Reichweite nur bei Addon-Fahrzeugen).
+- **Neues Design** mit Leiste links, dazu eine schnellere 3D-Ansicht.
 
-*Alles ist im Tool geprüft, aber noch nicht im Spiel getestet. Bitte zuerst auf einem Testserver ausprobieren und Fehler unter „Issues“ melden. Zum Testen im Spiel gibt es die Befehle `/felge` und `/tier`.*
+*Alles ist im Tool geprüft, aber noch nicht im Spiel getestet. Bitte zuerst auf einem Testserver ausprobieren und Fehler unter „Issues“ melden. Zum Testen im Spiel: `/tattoo`, `/frisur`, `/bart`, `/haarfarbe` und `/insel`.*
 
 **🇬🇧**
-- 🛞 **Wheels & tyres** (new): build rims with sliders, edit GTA rims and downloaded rims, or use your own 3D model. Create your own tyres with tread pattern, lettering, logos and whitewall. New rims are added to the tuning menu or replace the original.
-- 🐕 **Animals** (new): create your own animals from 32 GTA animals or a 3D model. Size, behaviour, coat colours and animations can be changed.
-- 🛋 **Furnish** (MLO Studio): furnish rooms with one click, 12 templates to choose from. Also available when making buildings enterable.
-- **New placement editor** for car parts and interior objects: drag with the mouse, snaps to floor, walls and bodywork, with grid, multi-select and undo.
+- 🖋 **Tattoos** (new): draw your own tattoos or combine images, lettering and 32 ready-made motifs, and drag them straight onto the body. GTA tattoos can be reused, edited or replaced.
+- 💇 **Hair & beards** (new): sculpt and cut hairstyles in 3D, paint beards, eyebrows and hairlines straight onto the face, preview all hair colours.
+- 🏝 **Islands** (new): generate and shape your own island and place it anywhere on the map. The minimap only shows an icon.
+- 💡 **Headlights & lights** (vehicles): reposition light points, exhaust, neon and seats, set light colour and range (colour and range for add-on vehicles only).
+- **New design** with a sidebar, plus a faster 3D view.
 
-*Everything was checked in the tool but not yet tested in the game. Please try it on a test server first and report problems under "Issues". Use the commands `/felge` (wheels) and `/tier` (animals) for testing in the game.*
+*Everything was checked in the tool but not yet tested in the game. Please try it on a test server first and report problems under "Issues". Test commands: `/tattoo`, `/frisur` (hair), `/bart` (beard), `/haarfarbe` (hair colour) and `/insel` (island).*
 
 ---
 

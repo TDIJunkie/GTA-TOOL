@@ -17,7 +17,7 @@ if (!process.argv.includes('--links')) {
 }
 
 // Verknüpfungen: jedes Studio direkt starten (neue Studios auch in scripts/installer.nsh eintragen)
-const STUDIOS = { Vehicle: 'vehicle', Clothing: 'clothing', MLO: 'mlo', Animation: 'anim', Prop: 'prop', Weapon: 'weapon', Animal: 'animal', Wheel: 'wheel' };
+const STUDIOS = { Vehicle: 'vehicle', Clothing: 'clothing', MLO: 'mlo', Animation: 'anim', Prop: 'prop', Weapon: 'weapon', Animal: 'animal', Wheel: 'wheel', Island: 'island', Tattoo: 'tattoo', Hair: 'hair' };
 const unpacked = path.join(root, 'dist', 'win-unpacked');
 const exe = path.join(unpacked, 'GTA Tool.exe');
 if (fs.existsSync(exe)) {

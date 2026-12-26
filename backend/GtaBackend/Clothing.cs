@@ -407,7 +407,7 @@ public static class Clothing
 
     // ------------------------------------------------------------------ Position / Größe
 
-    static YddFile LoadYdd(string file)
+    internal static YddFile LoadYdd(string file)
     {
         var data = File.ReadAllBytes(file);
         if (data.Length < 4 || data[0] != 'R') throw new UserError("Das Modell ist verschlüsselt (Escrow).");
