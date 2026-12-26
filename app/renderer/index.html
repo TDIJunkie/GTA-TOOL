@@ -51,8 +51,110 @@
           <span class="tile-title">Props / Objekte</span>
           <span class="tile-text">Eigene Objekte, Texturen, Kollision, Blender, GTA-Objekte als Vorlage</span>
         </button>
+        <button class="tile" data-goto="animal">
+          <span class="tile-icon">🐕</span>
+          <span class="tile-title">Tiere</span>
+          <span class="tile-text">Neue Tiere erstellen, vorhandene bearbeiten – mit Lauf-, Renn- und Steh-Animation</span>
+        </button>
+        <button class="tile" data-goto="wheel">
+          <span class="tile-icon">🛞</span>
+          <span class="tile-title">Felgen & Reifen</span>
+          <span class="tile-text">Neue Felgen bauen, GTA-Felgen bearbeiten, eigene Reifen mit Profil und Aufschrift</span>
+        </button>
       </div>
     </main>
+  </section>
+
+  <!-- ============ ANIMAL STUDIO ============ -->
+  <section id="view-animal" class="view hidden">
+    <header class="topbar">
+      <button class="btn ghost" data-goto="start">← Startseite</button>
+      <div class="brand">Animal Studio</div>
+      <div class="spacer"></div>
+      <span id="keys-badge-8" class="badge">GTA-Schlüssel …</span>
+      <button class="btn ghost" data-action="update" title="Nach einer neuen Version des GTA Tools suchen">⟳ Update prüfen</button>
+      <button class="btn ghost" data-action="settings">⚙ Einstellungen</button>
+    </header>
+    <main id="ts-empty" class="vs-empty">
+      <div class="dropzone" id="tdropzone">
+        <div class="drop-icon">🐕</div>
+        <h2>Tier erstellen oder öffnen</h2>
+        <p class="muted">Erstelle ein <b>neues Tier</b> aus einem GTA-Tier oder deinem eigenen 3D-Modell – oder ziehe ein heruntergeladenes Tier (Ordner, ZIP oder Dateien) hierher.<br>
+          Stehen, Laufen und Rennen sind bei jedem neuen Tier schon dabei.</p>
+        <div class="row center gap wrap">
+          <button class="btn primary big" id="ts-new">✨ Neues Tier erstellen</button>
+          <button class="btn big" id="ts-own">🧊 Aus eigenem 3D-Modell</button>
+          <button class="btn big" id="ts-orig">🦌 GTA-Tier bearbeiten</button>
+          <button class="btn big" data-topen="folder">📁 Ordner importieren</button>
+          <button class="btn big" data-topen="animalfiles">📄 Dateien öffnen</button>
+          <button class="btn big" data-topen="archive">🗜 ZIP / RAR öffnen</button>
+          <button class="btn big" data-sftp-open="animal">🌐 Vom Server (SFTP)</button>
+        </div>
+      </div>
+    </main>
+    <main id="ts-main" class="vs-main hidden">
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <div class="row gap-s">
+            <button class="btn small" id="ts-add">+ Hinzufügen</button>
+            <button class="btn small ghost" id="ts-close">Schließen</button>
+          </div>
+        </div>
+        <div class="tree" id="ts-tree"></div>
+      </aside>
+      <section class="content" id="ts-content"></section>
+    </main>
+    <footer class="statusbar">
+      <span id="ts-status-text" class="muted">Bereit.</span>
+      <div class="spacer"></div>
+      <button class="btn primary" id="ts-export" disabled>📦 Als FiveM-Resource exportieren</button>
+    </footer>
+  </section>
+
+  <!-- ============ WHEEL STUDIO ============ -->
+  <section id="view-wheel" class="view hidden">
+    <header class="topbar">
+      <button class="btn ghost" data-goto="start">← Startseite</button>
+      <div class="brand">Wheel Studio</div>
+      <div class="spacer"></div>
+      <span id="keys-badge-9" class="badge">GTA-Schlüssel …</span>
+      <button class="btn ghost" data-action="update" title="Nach einer neuen Version des GTA Tools suchen">⟳ Update prüfen</button>
+      <button class="btn ghost" data-action="settings">⚙ Einstellungen</button>
+    </header>
+    <main id="rs-empty" class="vs-empty">
+      <div class="dropzone" id="rdropzone">
+        <div class="drop-icon">🛞</div>
+        <h2>Felge oder Reifen bauen</h2>
+        <p class="muted">Baue eine <b>neue Felge</b> mit Reglern, nimm eine <b>Original-Felge aus GTA</b> als Vorlage – oder ziehe heruntergeladene Felgen (Ordner, ZIP oder .ydr) hierher.<br>
+          Zu jeder Felge gehört ein Reifen: mit eigenem Profil, Aufschrift und Logo.</p>
+        <div class="row center gap wrap">
+          <button class="btn primary big" id="rs-new">✨ Neue Felge bauen</button>
+          <button class="btn big" id="rs-gta">🏁 GTA-Felge bearbeiten</button>
+          <button class="btn big" id="rs-own">🧊 Aus eigenem 3D-Modell</button>
+          <button class="btn big" data-ropen="folder">📁 Ordner importieren</button>
+          <button class="btn big" data-ropen="wheelfiles">📄 Dateien öffnen</button>
+          <button class="btn big" data-ropen="archive">🗜 ZIP / RAR öffnen</button>
+          <button class="btn big" data-sftp-open="wheel">🌐 Vom Server (SFTP)</button>
+        </div>
+      </div>
+    </main>
+    <main id="rs-main" class="vs-main hidden">
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <div class="row gap-s">
+            <button class="btn small" id="rs-add">+ Hinzufügen</button>
+            <button class="btn small ghost" id="rs-close">Schließen</button>
+          </div>
+        </div>
+        <div class="tree" id="rs-tree"></div>
+      </aside>
+      <section class="content" id="rs-content"></section>
+    </main>
+    <footer class="statusbar">
+      <span id="rs-status-text" class="muted">Bereit.</span>
+      <div class="spacer"></div>
+      <button class="btn primary" id="rs-export" disabled>📦 Als FiveM-Resource exportieren</button>
+    </footer>
   </section>
 
   <!-- ============ VEHICLE STUDIO ============ -->
@@ -343,17 +445,23 @@
   </div>
 
   <script src="ui.js"></script>
+  <script src="placer.js"></script>
   <script src="vehicles.js"></script>
   <script src="clothing.js"></script>
   <script src="mlo.js"></script>
   <script src="anim.js"></script>
   <script src="props.js"></script>
   <script src="weapons.js"></script>
+  <script src="animals.js"></script>
+  <script src="wheelgen.js"></script>
+  <script src="wheeltex.js"></script>
+  <script src="wheels.js"></script>
   <script src="sftp.js"></script>
   <script src="placement.js"></script>
   <script src="walkin.js"></script>
   <script src="app.js"></script>
   <script type="module" src="viewer3d.js"></script>
+  <script type="module" src="wheelload.js"></script>
   <script type="module" src="live3d.js"></script>
   <script type="module" src="livecoll.js"></script>
   <script type="module" src="liveedit.js"></script>

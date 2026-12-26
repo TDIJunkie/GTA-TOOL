@@ -10,9 +10,10 @@ const MloStudio = (() => {
     mloKey: null,
     scene: null,        // mlo.scene
     entityId: null,
-    mode: 'translate',
+    picked: [],         // alle ausgewählten Objekte (Umschalt-Klick)
     showCollision: false,
     room: -1,
+    furn: { open: false, room: -1, preset: 'wohnung', level: 2, seed: 1, info: null },
     filter: '',
     dirty: false,
     version: {},        // Archetyp/Datei → Version (für 3D-Cache)
@@ -274,16 +275,16 @@ const MloStudio = (() => {
     }
   }
 
+  let renderNo = 0;
   async function render(keepScroll) {
-    const c = $('ms-content');
+    const c = $('ms-content'), my = ++renderNo;
     const scroll = c.scrollTop;
     c.innerHTML = '';
     const s = S.sel;
-    if (s.type === 'mlo') c.append(await viewMlo());
-    else if (s.type === 'model') c.append(await viewModel(s.file));
-    else if (s.type === 'ytd') c.append(await viewYtd(s.file));
-    else if (s.type === 'collision') c.append(viewCollision(s.file));
-    else c.append(viewOverview());
+    const view = s.type === 'mlo' ? await viewMlo() : s.type === 'model' ? await viewModel(s.file) : s.type === 'ytd' ? await viewYtd(s.file)
+      : s.type === 'collision' ? viewCollision(s.file) : viewOverview();
+    if (my !== renderNo) return;      // inzwischen wurde schon neu aufgebaut
+    c.replaceChildren(view);
     if (keepScroll) c.scrollTop = scroll;
   }
 
@@ -352,7 +353,9 @@ const MloStudio = (() => {
     if (gone()) return;
     S.sceneReady = true;
     applyFilter();
-    if (S.entityId) V.sceneSelect(S.entityId);
+    if (!entity(S.entityId)) { S.entityId = null; S.picked = []; } else if (!S.picked.includes(S.entityId)) S.picked = [S.entityId];
+    V.sceneSelect(S.entityId, S.picked.filter((id) => entity(id)));
+    if (S.placer) S.placer.selected(S.entityId, V.sceneSelection(), false);
     if (S.showCollision) await loadCollision();
     const miss = S.scene.archetypes.filter((a) => a.source === 'missing').length;
     if (status) status.textContent = `${S.scene.entities.length} Objekte · ${S.scene.archetypes.length} Modelle${miss ? ` · ${miss} nicht gefunden (orange Boxen)` : ''}`;
@@ -429,50 +432,95 @@ const MloStudio = (() => {
         ' (Gebäude, Räume, Portale, Türen – hier eingefügte Objekte bleiben erhalten)'));
     }
 
-    const modeBtn = (mode, label) => h(`button.btn.small${S.mode === mode ? '.primary' : ''}`, { onclick: () => { S.mode = mode; V.sceneMode(mode); render(true); } }, label);
     const roomSel = h('select', { onchange: (e) => { S.room = Number(e.target.value); applyFilter(); renderList(); } },
       h('option', { value: -1 }, 'Alle Räume'), (m.rooms || []).map((r) => h('option', { value: r.index, selected: S.room === r.index || null }, `Raum: ${r.name}`)));
-    wrap.append(h('div.mlo-toolbar',
-      modeBtn('translate', '✥ Verschieben'), modeBtn('rotate', '⟳ Drehen'),
+    const top = h('div', h('div.mlo-toolbar',
       h('label.check.small', h('input', { type: 'checkbox', checked: S.showCollision || null, onchange: async (e) => { S.showCollision = e.target.checked; if (S.showCollision) await loadCollision(); else await V.sceneSetCollision([], false); } }), ' Kollision anzeigen'),
       roomSel,
       h('span.spacer'),
       h('button.btn.small', { onclick: () => addDialog() }, '➕ Objekt einfügen'),
-      h('button.btn.small', { onclick: () => liveCollision(), title: 'Wände, Böden, Rampen und andere feste Formen direkt in das Interior ziehen' }, '🧱 Kollision einfügen'),
-      h('button.btn.small', { onclick: () => V.fitObject() }, '⟲ Ansicht')));
+      h('button.btn.small', { onclick: () => toggleFurnish(), title: 'Räume mit einem Klick einrichten: Wohnung, Büro, Laden, Bar …' }, '🛋 Einrichten'),
+      h('button.btn.small', { onclick: () => liveCollision(), title: 'Wände, Böden, Rampen und andere feste Formen direkt in das Interior ziehen' }, '🧱 Kollision einfügen')),
+      h('div#ms-furnish'));
 
+    if (S.furn.open) setTimeout(renderFurnish, 0);
     const viewer = h('div.viewer.tall', h('div.viewer-status', 'Interior wird geladen …'),
-      h('div.viewer-bar', h('span.viewer-hint', 'Klick: Objekt wählen · Pfeile/Ringe am Objekt ziehen: verschieben/drehen · Rechte Maustaste: Ansicht verschieben')));
-    wrap.append(viewer);
-    wrap.append(h('div#ms-missing'));
-    wrap.append(h('div#ms-entity'));
-    wrap.append(placementPanel(m));
-    wrap.append(h('div.section', h('div.section-head', h('h3', 'Objekte'), h('span.spacer'),
+      h('div.viewer-bar', h('span.viewer-hint', 'Klick: auswählen · Ausgewähltes ziehen: verschieben · daneben ziehen: Ansicht drehen · Rechte Maustaste: Ansicht schieben')));
+    const side = h('div', h('div#ms-entity'), h('div.section', h('div.section-head', h('h3', 'Objekte'), h('span.spacer'),
       h('input.search', { type: 'text', placeholder: 'Suchen …', value: S.filter, oninput: (e) => { S.filter = e.target.value; applyFilter(); renderList(); } })),
       h('div#ms-list.list.entity-list')));
+    const placer = Placer.create({
+      id: 'mlo', viewer, top, side, cut: true,
+      sticks: [['auto', 'Automatisch'], ['floor', 'Boden & Möbel'], ['wall', 'Wand'], ['free', 'Nichts (Höhe bleibt)']],
+      commit: onMoved, live: onLive,
+      select: (id, ids) => { S.entityId = id; S.picked = ids; renderEntity(); highlightList(); },
+      remove: removeEntities, duplicate: duplicateEntities,
+      undo: undoStep, undoState: async () => (await call('mlo:undoState', { key: S.mloKey }, { quiet: true })) || { undo: 0, redo: 0 },
+    });
+    wrap.append(placer.el, h('div#ms-missing'), placementPanel(m));
 
     setTimeout(async () => {
-      if (S.viewerBusy) return;
+      if (S.viewerBusy || !viewer.isConnected) return;
       V.mount(viewer);
-      V.sceneOn((id) => { S.entityId = id; renderEntity(); highlightList(); }, onMoved);
+      S.placer = placer;
       const keep = S.scene && S.lastMloShown === S.mloKey;
       const done = await loadScene(!!(S.scene && keep));
       if (!done) return;
       S.lastMloShown = S.mloKey;
-      V.sceneMode(S.mode);
+      placer.attach();
       renderEntity(); renderList();
     }, 0);
     return wrap;
   }
 
-  async function onMoved(id, pos, rot) {
-    const r = await call('mlo:setEntity', { key: S.mloKey, id, pos, rot }, { quiet: false });
-    if (!r) return;
-    const e = entity(id);
-    if (e) { e.position = pos; e.rotation = rot; }
+  async function onMoved(items) {
+    const r = await call('mlo:setEntity', { key: S.mloKey, items });
+    if (!r) { await loadScene(true); return; }
+    for (const i of items) { const e = entity(i.id); if (e) { e.position = i.pos; e.rotation = i.rot; } }
     S.dirty = true; updateStatus();
     renderEntity();
     $('ms-status-text').textContent += ' · gespeichert ✓';
+  }
+
+  /** Zahlenfelder während des Ziehens mitlaufen lassen. */
+  function onLive(id, pos, rot) {
+    const f = S.fields;
+    if (!f || f.id !== id) return;
+    const v = [...pos, ...toEuler(rot)];
+    f.inputs.forEach((i, k) => { i.value = v[k].toFixed(k < 3 ? 3 : 1); });
+  }
+
+  async function removeEntities(ids) {
+    const one = ids.length === 1 && entity(ids[0]);
+    if (ids.length > 1 && !await UI.confirm('Objekte löschen?', `${ids.length} Objekte aus dem Interior entfernen? Mit „Rückgängig“ holst du sie zurück.`, 'Löschen', { danger: true })) return;
+    const r = await call('mlo:deleteEntity', { key: S.mloKey, ids }, { busyText: 'Wird gelöscht …' });
+    if (!r) return;
+    S.entityId = null; S.picked = []; S.dirty = true;
+    window.Viewer3D.sceneSelect(null);
+    await afterStructureChange();
+    toast(one ? `„${one.name}“ gelöscht – Strg+Z holt es zurück.` : `${ids.length} Objekte gelöscht – Strg+Z holt sie zurück.`);
+  }
+
+  async function duplicateEntities(ids) {
+    const items = ids.map((id) => { const e = entity(id); return { copyFrom: id, pos: [e.position[0] + 0.5, e.position[1], e.position[2]] }; });
+    const r = await call('mlo:addEntity', { key: S.mloKey, items }, { busyText: 'Wird dupliziert …' });
+    if (!r) return;
+    S.entityId = r.ids[0]; S.picked = r.ids; S.dirty = true;
+    await afterStructureChange();
+    toast(ids.length > 1 ? `${ids.length} Objekte dupliziert – die Kopien sind ausgewählt.` : 'Dupliziert – die Kopie ist ausgewählt.');
+  }
+
+  async function undoStep(redo) {
+    const r = await call('mlo:undo', { key: S.mloKey, redo: !!redo });
+    if (!r) return;
+    if (!r.done) { toast(redo ? 'Nichts zu wiederholen.' : 'Nichts mehr rückgängig zu machen.'); return; }
+    S.dirty = true;
+    const n = S.scene ? S.scene.entities.length : 0;
+    const m = await call('mlo:analyze', null, { quiet: true });
+    const now = m && m.mlos.find((q) => q.key === S.mloKey);
+    if (!now || now.entities !== n) { S.entityId = null; S.picked = []; window.Viewer3D.sceneSelect(null); }   // die Nummern der Objekte haben sich verschoben
+    await afterStructureChange();
+    if (S.furn.open) await renderFurnish();
   }
 
   // Quaternion ⇄ Winkel (Grad), GTA-Achsen
@@ -493,13 +541,15 @@ const MloStudio = (() => {
     const box = $('ms-entity');
     if (!box) return;
     box.innerHTML = '';
+    S.fields = null;
     const e = entity(S.entityId);
-    if (!e) { box.append(h('div.notice.info', 'Klicke im 3D-Fenster oder in der Liste auf ein Objekt, um es zu verschieben, zu drehen oder zu löschen.')); return; }
+    if (!e) { box.append(h('div.notice.info', 'Klicke im 3D-Fenster oder in der Liste auf ein Objekt und zieh es dann mit der Maus an seinen Platz. Mehrere wählst du mit Umschalt + Klick.')); return; }
     const num = (v) => h('input.num', { type: 'number', step: '0.01', value: Number(v).toFixed(3) });
     const px = num(e.position[0]), py = num(e.position[1]), pz = num(e.position[2]);
     const eul = toEuler(e.rotation);
     const rx = num(eul[0]), ry = num(eul[1]), rz = num(eul[2]);
     const sc = num(e.scale[0]);
+    S.fields = { id: e.id, inputs: [px, py, pz, rx, ry, rz] };
     const room = S.scene.rooms && e.room >= 0 ? S.scene.rooms[e.room].name : '–';
     const arch = S.scene.archetypes.find((a) => a.name === e.name);
     const apply = async () => {
@@ -511,6 +561,7 @@ const MloStudio = (() => {
       e.position = pos; e.rotation = rot; e.scale = [s, s];
       window.Viewer3D.sceneUpdate(e.id, e);
       S.dirty = true; updateStatus();
+      if (S.placer) S.placer.refresh();
       toast('✓ Objekt gespeichert.');
     };
     const same = S.scene.entities.filter((x) => x.name === e.name).length;
@@ -528,20 +579,8 @@ const MloStudio = (() => {
         h('label', 'Größe', sc)),
       h('div.row.gap-s.wrap',
         h('button.btn.primary', { onclick: apply }, 'Übernehmen'),
-        h('button.btn', {
-          onclick: async () => {
-            const pos = [e.position[0] + 0.5, e.position[1], e.position[2]];
-            const r = await call('mlo:addEntity', { key: S.mloKey, copyFrom: e.id, pos }, { busyText: 'Wird dupliziert …' });
-            if (r) { S.entityId = r.id; S.dirty = true; await afterStructureChange(); toast('Objekt dupliziert – jetzt verschieben.'); }
-          },
-        }, '⧉ Duplizieren'),
-        h('button.btn.danger', {
-          onclick: async () => {
-            if (!await UI.confirm('Objekt löschen?', `„${e.name}“ aus dem Interior entfernen?`, 'Löschen', { danger: true })) return;
-            const r = await call('mlo:deleteEntity', { key: S.mloKey, id: e.id }, { busyText: 'Wird gelöscht …' });
-            if (r) { S.entityId = null; S.dirty = true; await afterStructureChange(); toast('Objekt gelöscht.'); }
-          },
-        }, '🗑 Löschen'),
+        h('button.btn', { onclick: () => duplicateEntities([e.id]) }, '⧉ Duplizieren'),
+        h('button.btn.danger', { onclick: () => removeEntities([e.id]) }, '🗑 Löschen'),
         h('button.btn', { onclick: () => addDialog({ swap: e, same }) }, '🔁 Modell ersetzen …'),
         arch && arch.model && !arch.encrypted ? h('button.btn', { onclick: () => liveModel(arch.model, arch.ytds, true), title: 'Bilder, Logos, Texte und Kollision direkt auf diesem Objekt' }, '🎨 Live-Editor') : null,
         e.source === 'gta' ? h('button.btn', { onclick: () => ownCopyDialog(e, same), title: 'Eigene Kopie anlegen und mit Bildern gestalten' }, '🎨 Live-Editor (eigene Kopie)') : null,
@@ -567,7 +606,7 @@ const MloStudio = (() => {
     for (const e of list.slice(0, 500)) {
       box.append(h(`div.list-row.clickable${e.id === S.entityId ? '.active' : ''}`, {
         'data-id': e.id,
-        onclick: () => { S.entityId = e.id; window.Viewer3D.sceneSelect(e.id); window.Viewer3D.sceneFocus(e.id); renderEntity(); highlightList(); },
+        onclick: (ev) => { const V = window.Viewer3D; V.sceneSelect(e.id, ev.shiftKey); const ids = V.sceneSelection(); S.entityId = ids.includes(e.id) ? e.id : ids[0]; S.picked = ids; if (!ev.shiftKey) V.sceneFocus(e.id); if (S.placer) S.placer.selected(S.entityId, ids, false); renderEntity(); highlightList(); },
       }, h('span', e.source === 'pack' ? '🧱' : e.source === 'gta' ? '🪑' : '⚠'),
       h('div.grow', h('div.name', e.name), h('div.muted.small', `${S.scene.rooms && e.room >= 0 ? S.scene.rooms[e.room].name : '–'}${e.set ? ' · ' + e.set : ''} · ${e.position.map((v) => v.toFixed(2)).join(' / ')}`))));
     }
@@ -575,7 +614,7 @@ const MloStudio = (() => {
   }
 
   function highlightList() {
-    document.querySelectorAll('#ms-list .list-row').forEach((r) => r.classList.toggle('active', r.dataset.id === S.entityId));
+    document.querySelectorAll('#ms-list .list-row').forEach((r) => r.classList.toggle('active', r.dataset.id === S.entityId || S.picked.includes(r.dataset.id)));
     // nur die Liste scrollen, nicht die ganze Seite
     const list = document.getElementById('ms-list');
     const a = document.querySelector('#ms-list .list-row.active');
@@ -617,6 +656,56 @@ const MloStudio = (() => {
           render(true);
         },
       }, '🎯 In der Welt platzieren (3D)'));
+  }
+
+  // ---------------------------------------------------------------- Standardeinrichtung
+
+  async function toggleFurnish() {
+    const f = S.furn;
+    f.open = !f.open;
+    if (f.open) {
+      const e = entity(S.entityId);
+      f.room = S.room > 0 ? S.room : e && e.room > 0 ? e.room : -1;
+    }
+    await renderFurnish();
+  }
+
+  async function renderFurnish() {
+    const box = $('ms-furnish'), f = S.furn;
+    if (!box) return;
+    if (!f.open) { box.replaceChildren(); return; }
+    const key = S.mloKey;
+    const info = await call('mlo:furnishInfo', { key }, { quiet: true });
+    if (!info || !f.open || key !== S.mloKey || !document.contains(box)) return;
+    if (!info.rooms.length) { box.replaceChildren(h('div.notice.warn', 'Dieses Interior hat keinen Raum, der eingerichtet werden kann.')); return; }
+    if (!info.rooms.some((r) => r.index === f.room)) f.room = info.rooms[0].index;
+    const cur = info.rooms.find((r) => r.index === f.room);
+    const pick = (label, key2, list, num) => h('label.furnish-field', h('span', label), h('select', { onchange: (e) => { f[key2] = num ? Number(e.target.value) : e.target.value; if (key2 !== 'level') f.seed = 1; if (key2 === 'room') renderFurnish(); } },
+      list.map(([v, t]) => h('option', { value: v, selected: f[key2] === v || null }, t))));
+    box.replaceChildren(h('div.furnish',
+      h('div.furnish-row',
+        pick('Raum', 'room', info.rooms.map((r) => [r.index, `${r.name} (${r.width.toFixed(1).replace('.', ',')} × ${r.depth.toFixed(1).replace('.', ',')} m)`]), true),
+        pick('Einrichtung', 'preset', info.presets.map((p) => [p.id, `${p.icon} ${p.name}`])),
+        pick('Menge', 'level', [[1, 'Wenig'], [2, 'Normal'], [3, 'Viel']], true),
+        h('button.btn.primary', { onclick: () => furnish(f.preset) }, '🛋 Einrichten'),
+        cur.pieces ? h('button.btn', { onclick: () => { f.seed++; furnish(f.preset); }, title: 'Gleiche Einrichtung, andere Plätze und Modelle' }, '🎲 Andere Aufstellung') : null,
+        cur.pieces ? h('button.btn', { onclick: () => furnish('') }, '🗑 Einrichtung entfernen') : null),
+      h('p.muted.small', cur.pieces
+        ? `In diesem Raum stehen ${cur.pieces} Teile vom Tool. Beim Neu-Einrichten werden nur diese ersetzt – selbst eingefügte Objekte bleiben stehen.`
+        : 'Das Tool misst den Raum aus und stellt Original-Möbel von GTA auf. Türen, Treppen und Wege bleiben frei. Jedes Teil lässt sich danach einzeln verschieben oder löschen.')));
+  }
+
+  async function furnish(preset) {
+    const f = S.furn;
+    if (preset) await ensureCatalog();
+    const r = await call('mlo:furnish', { key: S.mloKey, room: f.room, preset, level: f.level, seed: f.seed }, { busyText: preset ? 'Raum wird eingerichtet …' : 'Wird ausgeräumt …' });
+    if (!r) return;
+    S.entityId = null; S.dirty = true;
+    await afterStructureChange();
+    await renderFurnish();
+    if (!preset) { toast(`${r.removed} Teile entfernt.`); return; }
+    toast(`✓ ${r.added} Teile aufgestellt.${r.missing.length ? ' Für einen Teil der Einrichtung war kein Platz.' : ''}`);
+    for (const w of r.warnings) toast(w, 'warn');
   }
 
   // ---------------------------------------------------------------- Objekt einfügen
@@ -686,7 +775,7 @@ const MloStudio = (() => {
             }
             const r = await call('mlo:addEntity', { key: S.mloKey, name: chosen, pos, rot: [0, 0, 0, 1], room: roomIdx }, { busyText: 'Wird eingefügt …' });
             if (!r) return true;
-            S.entityId = r.id; S.dirty = true;
+            S.entityId = r.id; S.picked = [r.id]; S.dirty = true;
             await afterStructureChange();
             window.Viewer3D.sceneFocus(r.id);
             toast(`„${chosen}“ eingefügt – jetzt mit dem Griff platzieren.`);
@@ -874,7 +963,7 @@ const MloStudio = (() => {
     for (const y of ytds) wrap.append(await textureSection(y, `Texturen aus ${base(y)}`));
     setTimeout(async () => {
       const V = window.Viewer3D;
-      if (S.viewerBusy) return;
+      if (S.viewerBusy || !viewer.isConnected) return;
       V.mount(viewer); V.setGround('main'); V.setMainOffset(0, 0, 0, 1);
       const gta = await call('mlo:gtaYtds', { file }, { quiet: true });   // Original-Texturen aus GTA nur für die Vorschau
       const r = await window.api.invoke('model:preview', { file, ytds: [...ytds, ...(gta ? gta.ytds : [])] });
@@ -966,7 +1055,7 @@ const MloStudio = (() => {
       h('div.notice.info', 'Tipp: Im Interior lässt sich die Kollision über „Kollision anzeigen“ zusammen mit den Objekten einblenden.'));
     setTimeout(async () => {
       const V = window.Viewer3D;
-      if (S.viewerBusy) return;
+      if (S.viewerBusy || !viewer.isConnected) return;
       V.mount(viewer); V.setGround('main'); V.setMainOffset(0, 0, 0, 1);
       const r = await window.api.invoke('mlo:collision', { ybn: file, pos: m && m.instance ? m.instance.position : null, rot: m && m.instance ? m.instance.rotation : null });
       if (S.viewerBusy || !viewer.isConnected) return;
@@ -1120,7 +1209,7 @@ const MloStudio = (() => {
         modal({
           title: `✓ „${r.name}“ ist begehbar`,
           body: h('div',
-            h('p', plan ? 'Tür und Raum wurden neu gebaut. Eingefügte Möbel sind noch an ihrem Platz.' : 'Das Gebäude ist aufgeschnitten und hat jetzt Tür, Raum, Portal, Kollision und Licht. Es ist leer – Möbel kannst du hier im MLO Studio einfügen.'),
+            h('p', plan ? 'Tür und Raum wurden neu gebaut. Eingefügte Möbel sind noch da.' : 'Das Gebäude ist aufgeschnitten und hat jetzt Tür, Raum, Portal, Kollision und Licht. ' + (r.furniture ? 'Die Einrichtung steht schon drin. Mit „🛋 Einrichten“ bekommst du eine andere Aufstellung.' : 'Es ist leer – mit „🛋 Einrichten“ stellst du passende Möbel auf.')),
             r.warnings.length ? h('div.notice.warn', h('ul', r.warnings.map((w) => h('li', w)))) : null,
             r.hidden ? h('p.muted.small', 'Kleinteile, die in der Tür oder im Raum standen, wurden ausgeblendet.') : null,
             h('div.notice.info', 'Zum Testen: „Als FiveM-Resource exportieren“ und auf dem Server starten. Das alte Gebäude blendet dort ein kleines Skript aus, die Karten von GTA bleiben unverändert.'),

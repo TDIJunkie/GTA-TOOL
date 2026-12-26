@@ -35,7 +35,7 @@ const WalkIn = (() => {
     const st = {
       step: 'map', kinds: { haus: true, hochhaus: true, wohnwagen: true, huette: false, container: false }, spots: [], view: { x: 900, y: 1800, height: 8500 },
       arch: null, center: null, reach: 14, kind: 'haus', doors: [], windows: [], door: null, room: null, touched: false, steps: [], warnings: [], measuring: false,
-      floors: 0, maxFloors: 1, levels: [], stairs: null,      // floors 0 = Vorschlag des Tools
+      floors: 0, maxFloors: 1, levels: [], stairs: null, furniture: [], presets: [],      // floors 0 = Vorschlag des Tools
       type: 'original', gtaDoor: 'v_ilev_ra_door1_l', gtaDoors: [], hingeRight: false, light: true, stepsOn: true, win: false, walls: 'tapete', floor: 'lino', ceiling: 'putz',
     };
     let tok = 0, fitTok = 0, fitTimer = null, closed = false;
@@ -140,7 +140,7 @@ const WalkIn = (() => {
       const area = WorldPlace.loadArea({ V, pos: spot.pos, radius: RADIUS, status, alive: () => my === tok, first: spot.name });
       if (edit) {
         st.door = JSON.parse(JSON.stringify(edit.door)); st.room = { ...edit.room }; st.touched = true;
-        Object.assign(st, { hingeRight: edit.hingeRight, light: edit.light, stepsOn: edit.steps, walls: edit.walls, floor: edit.floor, ceiling: edit.ceiling, win: (edit.windows || []).length > 0, floors: edit.floors || 1, levels: edit.levels || [], stairs: null });
+        Object.assign(st, { hingeRight: edit.hingeRight, light: edit.light, stepsOn: edit.steps, walls: edit.walls, floor: edit.floor, ceiling: edit.ceiling, win: (edit.windows || []).length > 0, floors: edit.floors || 1, levels: edit.levels || [], stairs: null, furniture: (edit.furniture || []).slice() });
         if (edit.doorType === 'original' || edit.doorType === 'keine') st.type = edit.doorType; else { st.type = 'gta'; st.gtaDoor = edit.doorType; }
         V.worldView(st.door.pos, st.door.dir); marks(); drawPanel();
       }
@@ -304,6 +304,13 @@ const WalkIn = (() => {
         check('Licht an der Decke', 'light'),
         check(st.steps.length ? `Stufen vor der Tür (${st.steps.length})` : 'Stufen vor der Tür (hier nicht nötig)', 'stepsOn'),
         st.windows.length ? check(`Fenster durchsichtig machen (${st.windows.length} gefunden)`, 'win', () => { if (st.levels.length) measure(); else marks(); }) : null);
+      if (room && st.presets.length) {
+        const all = st.levels.length + 1;
+        out.push(h('h4', '🛋 Einrichtung'), ...Array.from({ length: all }, (_, i) => h('label.pos-row', h('span', all > 1 ? (i ? `Etage ${i + 1}` : 'Erdgeschoss') : 'Möbel'),
+          h('select', { onchange: (e) => { st.furniture[i] = e.target.value; } }, h('option', { value: '' }, 'Leer lassen'),
+            st.presets.map((p) => h('option', { value: p.id, selected: st.furniture[i] === p.id || null }, `${p.icon} ${p.name}`))))),
+        h('p.muted.small', edit ? 'Ändern sich Raum oder Tür, wird neu aufgestellt. Sonst bleiben die Möbel stehen.' : 'Lässt sich später im MLO Studio unter „🛋 Einrichten“ ändern.'));
+      }
       panel.replaceChildren(...out.filter(Boolean));
       panel.scrollTop = scroll;
     }
@@ -318,6 +325,7 @@ const WalkIn = (() => {
       const plan = {
         name, arch: st.arch, center: st.center, door: st.door, room: st.room, floors: st.levels.length + 1, levels: st.levels, stairs: st.stairs, windows: st.win ? st.windows : [], doorType: doorType(),
         hingeRight: st.hingeRight, light: st.light, steps: st.stepsOn, walls: st.walls, floor: st.floor, ceiling: st.ceiling,
+        furniture: Array.from({ length: st.levels.length + 1 }, (_, i) => st.furniture[i] || ''),
       };
       const r = await call('walkin:build', { plan }, { busyText: 'Wird begehbar gemacht …' });
       if (!r) return true;
@@ -329,6 +337,7 @@ const WalkIn = (() => {
     // ---------------------------------------------------------------- Start
 
     goBtn.style.display = 'none';
+    call('mlo:furnishInfo', {}, { quiet: true }).then((d) => { st.presets = (d && d.presets) || []; if (st.door) drawPanel(); });
     call('walkin:doors', null, { quiet: true }).then((d) => { st.gtaDoors = d || []; if (st.type === 'gta') drawPanel(); });
     setTimeout(async () => {
       if (closed) return;

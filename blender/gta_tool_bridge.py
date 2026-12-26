@@ -55,6 +55,8 @@ NEW_MLO = str(ARGS.get("new-mlo") or "").strip().lower()     # Neues Interior vo
 IS_MLO = bool(NEW_MLO)
 IS_NEW = bool(NEW_PROP)
 MODEL = NEW_MLO if IS_MLO else NEW_PROP if IS_NEW else (YFT.name[:-len(".ycd.xml")].lower() if IS_ANIM else YFT.stem.lower())
+IS_ANIMAL = bool(ARGS.get("animal"))    # Animal Studio: --ydd oder --ycd gehört zu einem Tier
+OWN_MODEL = ARGS.get("own-model")        # eigene 3D-Datei, die gleich mit geladen wird
 ANIM = {"clip": None, "full": False, "action_end": None}
 STATE = {"exports": 0, "last": None, "error": None}
 
@@ -617,6 +619,8 @@ def do_export_ydd():
         bpy.ops.object.mode_set(mode="OBJECT")
     convert_shaped_boxes()
     fix_flat_boxes()
+    if IS_ANIMAL:
+        animal_refresh_lods()
     for o in bpy.data.objects:
         if o.type == "ARMATURE":
             o.data.pose_position = "REST"
@@ -671,7 +675,7 @@ def anim_import():
                 o.data.pose_position = "POSE"
                 armatures.append(o)
     if not armatures:
-        raise RuntimeError("Der Freemode-Körper konnte nicht geladen werden (Skelett fehlt).")
+        raise RuntimeError("Der Körper konnte nicht geladen werden (Skelett fehlt).")
     target = armatures[0]
     target.name = "Skelett"
     for o in armatures[1:]:
@@ -711,6 +715,9 @@ def anim_import():
     start, end = action.frame_range
     scene.frame_start = int(round(start))
     scene.frame_end = max(int(round(end)), scene.frame_start + 1)
+    if ca.end_frame > ca.start_frame + 0.5:   # bei Tieren liegen viele Clips hintereinander in einer langen Animation
+        scene.frame_start = int(round(ca.start_frame))
+        scene.frame_end = max(int(round(ca.end_frame)), scene.frame_start + 1)
     scene.frame_set(scene.frame_start)
     ANIM["clip"] = clip.name
     ANIM["action_end"] = end
@@ -2092,6 +2099,665 @@ def draw_vehicle_tools(col):
     box.label(text="Farbe/Muster: im GTA Tool einstellen")
 
 
+# ---------------------------------------------------------------- Tier (Animal Studio)
+# Ein GTA-Tier besteht aus mehreren Teilen (head, uppr, lowr …). Der Körper steckt fast immer in „head“, die übrigen Teile
+# sind bei GTA selbst nur ein einziges Dreieck. Ein eigenes 3D-Modell wird genauso eingebaut: alles in den Körper-Teil.
+# Das Spiel setzt je Teil genau EINE Farbtextur ein – mehrere Bilder kommen deshalb zusammen in eine Textur.
+
+OWN_COLL = "Eigenes Modell"
+ANIMAL = {"high": {}}
+MAX_TRIS = 40000
+
+
+def animal_parts():
+    """Modell-Teile des Tieres, das mit den meisten Flächen (Körper) zuerst."""
+    parts = [o for o in model_objects(clothing_root()) if o.type == "MESH" and stype(o) == "sollumz_drawable_model"]
+    if not parts:
+        raise RuntimeError("Das Tier wurde in der Szene nicht gefunden. Wurde es gelöscht?")
+    return sorted(parts, key=lambda o: -len(o.data.polygons))
+
+
+def _coords(mesh):
+    import numpy as np
+    v = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
+    mesh.vertices.foreach_get("co", v)
+    return v.reshape(-1, 3)
+
+
+def _mesh_state(mesh):
+    import hashlib
+    return hashlib.md5(_coords(mesh).tobytes()).hexdigest() if mesh else None
+
+
+def _lods(o):
+    return [o.sz_lods.high, o.sz_lods.medium, o.sz_lods.low, o.sz_lods.very_low]
+
+
+def animal_remember():
+    for o in animal_parts():
+        high = o.sz_lods.high.mesh
+        ANIMAL["high"][o.name] = {"state": _mesh_state(high), "polys": [len(x.mesh.polygons) if x.mesh else 0 for x in _lods(o)],
+                                  "lods": [_mesh_state(x.mesh) for x in _lods(o)]}
+
+
+def _decimated(o, mesh, ratio):
+    """Vereinfachte Kopie eines Meshes; Gewichte, UVs und Farben bleiben erhalten."""
+    tmp = bpy.data.objects.new("gta_lod", mesh.copy())
+    bpy.context.scene.collection.objects.link(tmp)
+    try:
+        if not tmp.vertex_groups:   # die Namen der Gruppen stecken seit Blender 3 im Mesh
+            for g in o.vertex_groups:
+                tmp.vertex_groups.new(name=g.name)
+        m = tmp.modifiers.new("Weniger", "DECIMATE")
+        m.ratio = max(0.01, min(1.0, ratio))
+        m.use_collapse_triangulate = True
+        dg = bpy.context.evaluated_depsgraph_get()
+        dg.update()
+        return bpy.data.meshes.new_from_object(tmp.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg)
+    finally:
+        old = tmp.data
+        bpy.data.objects.remove(tmp, do_unlink=True)
+        bpy.data.meshes.remove(old)
+
+
+def animal_refresh_lods():
+    """Wurde nur das nahe Modell umgeformt, die Fern-Modelle daraus neu erzeugen – sonst springt das Tier aus der Entfernung zurück."""
+    for o in animal_parts():
+        was = ANIMAL["high"].get(o.name)
+        if was is None or not o.sz_lods.high.mesh:
+            continue
+        now = _mesh_state(o.sz_lods.high.mesh)
+        if now == was["state"]:
+            continue
+        for i, lod in enumerate(_lods(o)):
+            if i == 0 or not lod.mesh or was["polys"][0] < 50 or _mesh_state(lod.mesh) != was["lods"][i]:
+                continue
+            lod.mesh = _decimated(o, o.sz_lods.high.mesh, was["polys"][i] / max(1, was["polys"][0]))
+            was["lods"][i] = _mesh_state(lod.mesh)
+        was["state"] = now
+
+
+def _bounds(objs, dg=None):
+    from mathutils import Vector
+    pts = []
+    for o in objs:
+        eo = o.evaluated_get(dg) if dg else o
+        pts += [o.matrix_world @ Vector(c) for c in eo.bound_box]
+    lo = Vector([min(p[i] for p in pts) for i in range(3)])
+    hi = Vector([max(p[i] for p in pts) for i in range(3)])
+    return lo, hi
+
+
+def own_meshes():
+    """Eigene Objekte des Nutzers: alles Sichtbare, das nicht zum Tier gehört."""
+    return plain_meshes(bpy.context.scene.objects)
+
+
+def own_holder(create=False):
+    e = bpy.data.objects.get(OWN_COLL)
+    if e is None and create:
+        e = bpy.data.objects.new(OWN_COLL, None)
+        e.empty_display_size = 0.3
+        bpy.context.scene.collection.objects.link(e)
+    return e
+
+
+def animal_import(path):
+    p = Path(path)
+    ext = p.suffix.lower()
+    before = set(bpy.data.objects)
+    if ext in (".glb", ".gltf"):
+        bpy.ops.import_scene.gltf(filepath=str(p))
+    elif ext == ".fbx":
+        if hasattr(bpy.ops.wm, "fbx_import"):
+            bpy.ops.wm.fbx_import(filepath=str(p))
+        else:
+            bpy.ops.import_scene.fbx(filepath=str(p))
+    elif ext == ".obj":
+        bpy.ops.wm.obj_import(filepath=str(p))
+    elif ext == ".stl":
+        bpy.ops.wm.stl_import(filepath=str(p))
+    elif ext == ".blend":
+        with bpy.data.libraries.load(str(p), link=False) as (src, dst):
+            dst.objects = list(src.objects)
+        for o in dst.objects:
+            if o is not None:
+                bpy.context.scene.collection.objects.link(o)
+    else:
+        raise RuntimeError(f"Dieses Format wird nicht unterstützt: {ext}. Möglich sind GLB, GLTF, FBX, OBJ, STL und BLEND.")
+    new = [o for o in bpy.data.objects if o not in before]
+    for o in list(new):
+        if o.type in {"CAMERA", "LIGHT"}:
+            new.remove(o)
+            bpy.data.objects.remove(o, do_unlink=True)
+    if not any(o.type == "MESH" for o in new):
+        raise RuntimeError("In der Datei ist kein 3D-Modell.")
+    for o in new:   # Knochen-Darstellungen und andere Hilfsobjekte des Importers nicht mitnehmen
+        if o.type == "MESH" and any(getattr(b, "custom_shape", None) == o for a in new if a.type == "ARMATURE" for b in a.pose.bones):
+            o.hide_set(True)
+    animal_fit()
+    return new
+
+
+def animal_fit(turn=0.0):
+    """Eigenes Modell so drehen, skalieren und hinstellen, dass es über dem GTA-Tier liegt."""
+    import math
+    from mathutils import Matrix
+    meshes = own_meshes()
+    if not meshes:
+        raise RuntimeError("Kein eigenes Modell gefunden. Bitte zuerst eine 3D-Datei laden oder etwas modellieren.")
+    holder = own_holder(create=True)
+    roots = []
+    for o in meshes:
+        r = o
+        while r.parent is not None and r.parent != holder:
+            r = r.parent
+        if r not in roots and r != holder:
+            roots.append(r)
+    for r in roots:
+        if r.parent is None:
+            r.parent = holder
+            r.matrix_parent_inverse = holder.matrix_world.inverted()
+    vl = bpy.context.view_layer
+    vl.update()
+    dg = bpy.context.evaluated_depsgraph_get()
+    tlo, thi = _bounds(animal_parts()[:1])
+    lo, hi = _bounds(meshes, dg)
+    size = hi - lo
+    if not turn and size.x > size.y * 1.15 and (thi - tlo).y > (thi - tlo).x:
+        turn = math.pi / 2   # GTA-Tiere schauen nach vorn (+Y), das Modell liegt quer
+    if turn:
+        mid = (lo + hi) / 2
+        holder.matrix_world = Matrix.Translation(mid) @ Matrix.Rotation(turn, 4, "Z") @ Matrix.Translation(-mid) @ holder.matrix_world
+        vl.update()
+        lo, hi = _bounds(meshes, dg)
+        size = hi - lo
+    want = thi - tlo
+    axis = max(range(3), key=lambda i: want[i])
+    k = want[axis] / max(size[axis], 1e-6)
+    holder.matrix_world = Matrix.Scale(k, 4) @ holder.matrix_world
+    vl.update()
+    lo, hi = _bounds(meshes, dg)
+    mid, tmid = (lo + hi) / 2, (tlo + thi) / 2
+    move = tmid - mid
+    move.z = tlo.z - lo.z   # auf die Füße stellen
+    holder.matrix_world = Matrix.Translation(move) @ holder.matrix_world
+    vl.update()
+    for o in animal_parts():
+        o.show_in_front = True
+        o.display_type = "WIRE"
+    bpy.ops.object.select_all(action="DESELECT")
+    holder.hide_select = False
+    holder.select_set(True)
+    vl.objects.active = holder
+
+
+def _weights_from(template, points):
+    """Knochen-Gewichte des Tieres auf Punkte übertragen: nächste Stelle der Oberfläche, zwischen den Ecken gemittelt."""
+    import numpy as np
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+    from mathutils.interpolate import poly_3d_calc
+    names, index = [], {}
+    verts, polys, rows = [], [], []
+    for o in template:
+        mesh = o.sz_lods.high.mesh or o.data
+        if len(mesh.polygons) < 8 and len(template) > 1 and polys:
+            continue   # leere Teile (ein Dreieck im Nullpunkt)
+        base = len(verts)
+        gmap = {}
+        for g in o.vertex_groups:
+            if g.name not in index:
+                index[g.name] = len(names)
+                names.append(g.name)
+            gmap[g.index] = index[g.name]
+        mw = o.matrix_world
+        for v in mesh.vertices:
+            verts.append(mw @ v.co)
+            rows.append([(gmap[g.group], g.weight) for g in v.groups if g.group in gmap and g.weight > 0])
+        polys += [[base + i for i in p.vertices] for p in mesh.polygons]
+    tree = BVHTree.FromPolygons(verts, polys)
+    w = np.zeros((len(points), len(names)), dtype=np.float32)
+    for i, p in enumerate(points):
+        loc, _, face, _ = tree.find_nearest(Vector(p))
+        if face is None:
+            continue
+        ids = polys[face]
+        for vi, f in zip(ids, poly_3d_calc([verts[j] for j in ids], loc)):
+            for g, x in rows[vi]:
+                w[i, g] += x * f
+    return names, w
+
+
+def _smooth(w, edges, rounds):
+    """Übergänge glätten, damit Beine und Hals beim Laufen nicht einreißen."""
+    import numpy as np
+    n = np.bincount(edges.ravel(), minlength=len(w)).astype(np.float32)[:, None]
+    for _ in range(rounds):
+        s = np.zeros_like(w)
+        np.add.at(s, edges[:, 0], w[edges[:, 1]])
+        np.add.at(s, edges[:, 1], w[edges[:, 0]])
+        w = np.where(n > 0, 0.5 * w + 0.5 * s / np.maximum(n, 1), w)
+    return w
+
+
+def _linked_image(sock):
+    """Bild hinter einem Eingang suchen (auch durch Normal-Map-, Misch- und Trenn-Nodes hindurch)."""
+    seen, todo = set(), [sock]
+    while todo:
+        s = todo.pop(0)
+        for l in getattr(s, "links", []):
+            n = l.from_node
+            if n in seen:
+                continue
+            seen.add(n)
+            if n.bl_idname == "ShaderNodeTexImage" and n.image is not None:
+                return n.image
+            todo += [i for i in n.inputs if i.is_linked]
+    return None
+
+
+def _pixels(img, w, h):
+    import numpy as np
+    c = img.copy()
+    try:
+        if tuple(c.size) != (w, h):
+            c.scale(w, h)
+        px = np.empty(w * h * c.channels, dtype=np.float32)
+        c.pixels.foreach_get(px)
+        px = px.reshape(h, w, c.channels)
+        out = np.ones((h, w, 4), dtype=np.float32)
+        out[..., :min(4, c.channels)] = px[..., :4]
+        if c.channels == 1:
+            out[..., 1] = out[..., 2] = out[..., 0]
+        return out
+    finally:
+        bpy.data.images.remove(c)
+
+
+def _own_textures(mesh):
+    """Alle Bilder des Modells in eine Farb- (und wenn vorhanden Normal-)Textur legen und die UVs darauf umrechnen."""
+    import math
+    import numpy as np
+
+    def pow2(n, top):
+        return max(64, min(top, 2 ** math.ceil(math.log2(max(1, n)) - 0.2)))
+    cells = []
+    for i, m in enumerate(mesh.materials):
+        color, normal, flat = None, None, (0.6, 0.6, 0.6, 1.0)
+        bsdf, inp = _base_color_input(m) if m is not None else (None, None)
+        if inp is not None:
+            color = _linked_image(inp)
+            if color is None:
+                flat = tuple(inp.default_value)
+            nrm = bsdf.inputs.get("Normal")
+            normal = _linked_image(nrm) if nrm is not None else None
+        elif m is not None and m.node_tree:
+            color = next((n.image for n in tex_nodes(m) if n.image.size[0]), None)
+        if color is not None and not color.size[0]:
+            color = None
+        cells.append((color, normal if normal is not None and normal.size[0] else None, flat))
+    used = np.empty(len(mesh.polygons), dtype=np.int32)
+    mesh.polygons.foreach_get("material_index", used)
+    used = np.clip(used, 0, max(0, len(cells) - 1))
+    if not cells:
+        cells = [(None, None, (0.6, 0.6, 0.6, 1.0))]
+    keys, uniq = {}, []
+    cell_of = np.zeros(len(cells), dtype=np.int32)
+    for i, c in enumerate(cells):
+        if i not in used and len(cells) > 1:
+            continue
+        if c[0] and max(c[0].size) <= 16 and not c[1]:   # einfarbig: gleiche Farben nur einmal
+            key = tuple(round(float(x), 2) for x in _pixels(c[0], 1, 1)[0, 0])
+        else:
+            key = c[0].name if c[0] else tuple(round(x, 4) for x in c[2])
+        if key not in keys:
+            uniq.append(c)
+        cell_of[i] = keys.setdefault(key, len(keys))
+    grid = math.ceil(math.sqrt(len(uniq)))
+    grid = 2 ** math.ceil(math.log2(grid)) if grid > 1 else 1
+    big = max([max(c[0].size) for c in uniq if c[0]] or [64])
+    if len(uniq) == 1 and uniq[0][0]:
+        W, H = pow2(uniq[0][0].size[0], 2048), pow2(uniq[0][0].size[1], 2048)
+    else:
+        W = H = min(2048, pow2(big, 1024) * grid)
+    cw, ch = W // grid, H // grid
+    col = np.ones((H, W, 4), dtype=np.float32)
+    nrm = np.empty((H, W, 4), dtype=np.float32)
+    nrm[:] = (0.5, 0.5, 1.0, 1.0)
+
+    def srgb(c):
+        return 12.92 * c if c <= 0.0031308 else 1.055 * (c ** (1 / 2.4)) - 0.055
+    for k, (ci, ni, flat) in enumerate(uniq):
+        y, x = (k // grid) * ch, (k % grid) * cw
+        col[y:y + ch, x:x + cw] = _pixels(ci, cw, ch) if ci else [srgb(v) for v in flat[:3]] + [1.0]
+        if ni:
+            nrm[y:y + ch, x:x + cw] = _pixels(ni, cw, ch)
+    # UVs
+    if not mesh.uv_layers:
+        mesh.uv_layers.new(name="UVMap 0")
+    active = next((u for u in mesh.uv_layers if u.active_render), mesh.uv_layers[0])
+    uv = np.empty(len(mesh.loops) * 2, dtype=np.float32)
+    active.data.foreach_get("uv", uv)
+    uv = uv.reshape(-1, 2)
+    start = np.empty(len(mesh.polygons), dtype=np.int32)
+    total = np.empty(len(mesh.polygons), dtype=np.int32)
+    mesh.polygons.foreach_get("loop_start", start)
+    mesh.polygons.foreach_get("loop_total", total)
+    tiled = False
+    if len(uniq) > 1:
+        face = np.repeat(np.arange(len(start)), total)
+        order = np.concatenate([np.arange(s, s + t) for s, t in zip(start, total)]) if len(start) else np.empty(0, dtype=np.int32)
+        lo = np.full((len(start), 2), np.inf, dtype=np.float32)
+        np.minimum.at(lo, face, uv[order])
+        uv[order] -= np.floor(lo + 1e-5)[face]
+        tiled = bool((uv > 1.01).any())
+        uv = np.clip(uv, 0.0, 1.0)
+        pad = 1.0 / min(cw, ch)
+        uv = uv * (1 - 2 * pad) + pad   # am Rand nicht in das Nachbarbild greifen
+        k = cell_of[used][face]
+        uv[order, 0] = (uv[order, 0] + (k % grid)) / grid
+        uv[order, 1] = (uv[order, 1] + (k // grid)) / grid
+    while mesh.uv_layers:
+        mesh.uv_layers.remove(mesh.uv_layers[0])
+    for name in ("UVMap 0", "UVMap 1"):
+        mesh.uv_layers.new(name=name).data.foreach_set("uv", uv.ravel())
+
+    def image(name, px, data):
+        img = bpy.data.images.new(name, W, H, alpha=True, is_data=data)
+        img.pixels.foreach_set(px.ravel())
+        img.update()
+        img.pack()
+        return img
+    has_normal = any(c[1] for c in uniq)
+    spec = np.empty((H, W, 4), dtype=np.float32)
+    spec[:] = (0.12, 0.25, 0.0, 1.0)   # wenig Glanz, wie Fell
+    return image("tier_farbe", col, False), image("tier_normal", nrm, True), image("tier_glanz", spec, True), len(uniq), has_normal, tiled
+
+
+def _tiny(o, name):
+    """Leeres Teil wie bei GTA: ein winziges Dreieck."""
+    import numpy as np
+    src = o.sz_lods.high.mesh or o.data
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([(0, 0, 0), (0.0001, 0, 0), (0, 0.0001, 0)], [], [(0, 1, 2)])
+    me.materials.append(src.materials[0])
+    for n in ("UVMap 0", "UVMap 1"):
+        me.uv_layers.new(name=n)
+    for ca in src.color_attributes:
+        v = np.empty(len(ca.data) * 4, dtype=np.float32)
+        ca.data.foreach_get("color", v)
+        a = me.color_attributes.new(name=ca.name, type="BYTE_COLOR", domain="CORNER")
+        a.data.foreach_set("color", np.tile(np.median(v.reshape(-1, 4), axis=0), len(a.data)).astype(np.float32))
+    return me
+
+
+def _set_lods(o, meshes):
+    """Meshes für nah/mittel/fern setzen; fehlende Stufen bleiben leer."""
+    names = ("HIGH", "MEDIUM", "LOW", "VERYLOW")
+    o.sz_lods.active_lod_level = next((i.identifier for i in o.sz_lods.bl_rna.properties["active_lod_level"].enum_items
+                                       if i.identifier.upper().endswith("_HIGH") and "VERY" not in i.identifier.upper()), o.sz_lods.active_lod_level)
+    for lod, me in zip(_lods(o), meshes + [None] * (len(names) - len(meshes))):
+        if lod.mesh is not None or me is not None:
+            lod.mesh = me
+
+
+def animal_adopt(meshes=None):
+    """Eigenes Modell zum Tier machen: Skelett-Gewichte vom GTA-Tier, GTA-Material, Texturen, Fern-Modelle."""
+    import numpy as np
+    if bpy.context.object and bpy.context.object.mode != "OBJECT":
+        bpy.ops.object.mode_set(mode="OBJECT")
+    meshes = meshes or own_meshes()
+    if not meshes:
+        raise RuntimeError("Kein eigenes Modell gefunden. Bitte zuerst eine 3D-Datei laden oder etwas modellieren.")
+    parts = animal_parts()
+    body = parts[0]
+    lo, hi = _bounds(meshes, bpy.context.evaluated_depsgraph_get())
+    tlo, thi = _bounds(parts[:1])
+    ratio = max(hi - lo) / max(max(thi - tlo), 1e-6)
+    if not 0.4 < ratio < 2.5:
+        raise RuntimeError("Dein Modell ist viel größer oder kleiner als das Tier. Bitte zuerst „Einpassen“ drücken. Die endgültige Größe stellst du danach im GTA Tool ein.")
+    dups = prepared_copies(meshes, "eigenes_tier")
+    # Beim Zusammenfügen muss die benutzte UV-Karte überall gleich heißen
+    for d in dups:
+        act = next((u for u in d.data.uv_layers if u.active_render), d.data.uv_layers[0]).name
+        for n in [u.name for u in d.data.uv_layers if u.name != act]:
+            d.data.uv_layers.remove(d.data.uv_layers[n])
+        d.data.uv_layers[0].name = "UVMap 0"
+        d.vertex_groups.clear()
+        for me in [d.data]:
+            if me.shape_keys:
+                d.shape_key_clear()
+    bpy.ops.object.select_all(action="DESELECT")
+    for d in dups:
+        d.select_set(True)
+    bpy.context.view_layer.objects.active = dups[0]
+    if len(dups) > 1:
+        bpy.ops.object.join()
+    own = bpy.context.view_layer.objects.active
+    mesh = own.data
+    notes = []
+    mesh.calc_loop_triangles()
+    tris = len(mesh.loop_triangles)
+    if tris < 4:
+        raise RuntimeError("Dein Modell hat keine Flächen.")
+    if tris > MAX_TRIS:
+        mesh = _decimated(own, mesh, MAX_TRIS / tris)
+        notes.append(f"von {tris} auf {len(mesh.polygons)} Dreiecke vereinfacht")
+    color, normal, spec, pics, has_normal, tiled = _own_textures(mesh)
+    if pics > 1:
+        notes.append(f"{pics} Farben/Bilder zu einer Textur vereint")
+    if tiled:
+        notes.append("wiederholte (gekachelte) Texturen gehen beim Vereinen nicht – bitte Aussehen prüfen")
+
+    # Gewichte
+    co = _coords(mesh)
+    edges = np.empty(len(mesh.edges) * 2, dtype=np.int32)
+    mesh.edges.foreach_get("vertices", edges)
+    # Punkte an derselben Stelle (harte Kanten, UV-Nähte) gemeinsam rechnen, sonst reißt das Modell beim Laufen auf
+    eps = max(float((co.max(axis=0) - co.min(axis=0)).max()) * 2e-5, 1e-7)
+    _, first, weld = np.unique(np.round(co / eps).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+    weld = weld.ravel()
+    names, w = _weights_from(parts, co[first])
+    links = weld[edges.reshape(-1, 2)]
+    w = _smooth(w, np.unique(np.sort(links[links[:, 0] != links[:, 1]], axis=1), axis=0), 5)[weld]
+    order = np.argsort(-w, axis=1)[:, :4]
+    top = np.take_along_axis(w, order, axis=1)
+    top[top < 0.01] = 0
+    s = top.sum(axis=1, keepdims=True)
+    if (s <= 0).any():
+        raise RuntimeError("Die Knochen des Tieres konnten nicht auf dein Modell übertragen werden.")
+    top /= s
+
+    # Material: das des Körpers, mit den eigenen Bildern
+    src = body.sz_lods.high.mesh or body.data
+    mat = src.materials[0].copy()
+    if MAT_KEY in src.materials[0]:
+        mat[MAT_KEY] = src.materials[0][MAT_KEY]
+    was = _load(mat, MAT_KEY) or {}
+    for n in tex_nodes(src.materials[0]):
+        t = mat.node_tree.nodes.get(n.name)
+        slot, name = n.name.lower(), (was.get(n.name) or [""])[0]
+        if slot.startswith("diffuse"):
+            t.image = color
+        elif name and "checker" not in name:   # „givemechecker“ ist das neutrale Bild von GTA und gehört allen Teilen
+            if slot.startswith("bump"):
+                t.image = normal
+            elif slot.startswith("spec"):
+                t.image = spec
+    mesh.materials.clear()
+    mesh.materials.append(mat)
+    mesh.polygons.foreach_set("material_index", [0] * len(mesh.polygons))
+    colors = {}
+    for ca in src.color_attributes:
+        v = np.empty(len(ca.data) * 4, dtype=np.float32)
+        ca.data.foreach_get("color", v)
+        colors[ca.name] = np.median(v.reshape(-1, 4), axis=0)
+    for n in [c.name for c in mesh.color_attributes]:
+        mesh.color_attributes.remove(mesh.color_attributes[n])
+    for n in ("Color 1", "Color 2"):
+        a = mesh.color_attributes.new(name=n, type="BYTE_COLOR", domain="CORNER")
+        a.data.foreach_set("color", np.tile(colors.get(n, np.array([1, 1, 1, 1] if n == "Color 1" else [0, 0, 0, 0])), len(a.data)).astype(np.float32))
+    mesh.transform(body.matrix_world.inverted())
+    mesh.name = "eigenes_tier"
+
+    levels = sum(1 for x in _lods(body) if x.mesh)
+    for o in parts[1:]:
+        me = _tiny(o, o.name + "_leer")
+        bone = o.vertex_groups[0].name if o.vertex_groups else "SKEL_ROOT"
+        n = sum(1 for x in _lods(o) if x.mesh)
+        _set_lods(o, [me])
+        o.vertex_groups.clear()
+        g = o.vertex_groups.new(name=bone)
+        _weigh(me, {g.index: np.ones(3, dtype=np.float32)}, 3)
+        _set_lods(o, [me] + [me.copy() for _ in range(n - 1)])   # Kopien erst jetzt: Gruppen und Gewichte stecken im Mesh
+    _set_lods(body, [mesh])
+    body.vertex_groups.clear()
+    used = {int(i) for i in np.unique(order[top > 0])}
+    gi = {i: body.vertex_groups.new(name=names[i]).index for i in sorted(used)}
+    full = np.zeros_like(w)
+    np.put_along_axis(full, order, top, axis=1)
+    _weigh(mesh, {gi[i]: full[:, i] for i in used}, len(mesh.vertices))
+    _set_lods(body, [mesh] + [_decimated(body, mesh, r) for r in (0.3, 0.1, 0.05)[:levels - 1]])
+    if not body.modifiers.get("Armature"):
+        arm = next((o for o in bpy.data.objects if o.type == "ARMATURE" and not o.name.startswith("REF_")), None)
+        if arm and not any(m.type == "ARMATURE" for m in body.modifiers):
+            body.modifiers.new("Armature", "ARMATURE").object = arm
+
+    bpy.data.objects.remove(own, do_unlink=True)
+    for o in meshes:
+        o.hide_set(True)
+    for o in parts:
+        o.show_in_front = False
+        o.display_type = "TEXTURED"
+    STATE["own"] = True   # das GTA Tool gleicht dann alle Fellfarben an
+    animal_remember()
+    bpy.ops.object.select_all(action="DESELECT")
+    body.select_set(True)
+    bpy.context.view_layer.objects.active = body
+    print("[GTA Tool] Eigenes Tier:", len(mesh.polygons), "Flächen,", len(used), "Knochen,", notes)
+    return notes
+
+
+def _weigh(mesh, groups, count):
+    """Gewichte direkt in ein Mesh schreiben (das Objekt zeigt vielleicht gerade eine andere Entfernungsstufe)."""
+    import bmesh
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    layer = bm.verts.layers.deform.verify()
+    for v in bm.verts:
+        v[layer].clear()
+    bm.verts.ensure_lookup_table()
+    for g, w in groups.items():
+        for i in range(count):
+            if w[i] > 0:
+                bm.verts[i][layer][g] = float(w[i])
+    bm.to_mesh(mesh)
+    bm.free()
+
+
+class _AnimalOp:
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        try:
+            msg = self.work(context)
+            STATE["error"] = None
+            self.report({"INFO"}, msg)
+            return {"FINISHED"}
+        except Exception as exc:  # noqa: BLE001
+            traceback.print_exc()
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+
+
+class GTATOOL_OT_animal_import(_AnimalOp, bpy.types.Operator):
+    bl_idname = "gtatool.animal_import"
+    bl_label = "3D-Datei laden …"
+    bl_description = "Eigenes oder heruntergeladenes Tier-Modell laden (GLB, FBX, OBJ, STL, BLEND) und einpassen"
+    filepath: bpy.props.StringProperty(subtype="FILE_PATH")
+    filter_glob: bpy.props.StringProperty(default="*.glb;*.gltf;*.fbx;*.obj;*.stl;*.blend", options={"HIDDEN"})
+
+    def invoke(self, context, event):
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def work(self, context):
+        animal_import(self.filepath)
+        return "Geladen und eingepasst. Jetzt Beine und Kopf über das Drahtgitter schieben, dann „Zum Tier machen“."
+
+
+class GTATOOL_OT_animal_fit(_AnimalOp, bpy.types.Operator):
+    bl_idname = "gtatool.animal_fit"
+    bl_label = "Einpassen"
+    bl_description = "Eigenes Modell auf Größe und Position des GTA-Tieres bringen"
+    turn: bpy.props.BoolProperty(default=False, options={"HIDDEN"})
+
+    def work(self, context):
+        animal_fit(3.14159265 if self.turn else 0.0)
+        return "Eingepasst."
+
+
+class GTATOOL_OT_animal_adopt(_AnimalOp, bpy.types.Operator):
+    bl_idname = "gtatool.animal_adopt"
+    bl_label = "Zum Tier machen"
+    bl_description = "Ersetzt den Körper des GTA-Tieres durch dein Modell. Skelett und Animationen bleiben"
+
+    def work(self, context):
+        notes = animal_adopt()
+        return "Fertig – mit „Speichern & zurück“ ins GTA Tool schicken." + (" (" + "; ".join(notes) + ")" if notes else "")
+
+
+class GTATOOL_OT_animal_pose(_AnimalOp, bpy.types.Operator):
+    bl_idname = "gtatool.animal_sculpt"
+    bl_label = "Körper formen (Sculpt)"
+    bl_description = "Körper auswählen und in den Sculpt-Modus wechseln"
+
+    def work(self, context):
+        body = animal_parts()[0]
+        bpy.ops.object.mode_set(mode="OBJECT") if context.object and context.object.mode != "OBJECT" else None
+        bpy.ops.object.select_all(action="DESELECT")
+        body.hide_select = False
+        body.select_set(True)
+        context.view_layer.objects.active = body
+        bpy.ops.object.mode_set(mode="SCULPT")
+        return "Mit dem Pinsel „Grab“ (G) ziehst du die Form zurecht."
+
+
+ANIMAL_OPS = (GTATOOL_OT_animal_import, GTATOOL_OT_animal_fit, GTATOOL_OT_animal_adopt, GTATOOL_OT_animal_pose)
+
+
+def draw_animal_tools(col):
+    col.separator()
+    box = col.box()
+    box.label(text="Tier umformen", icon="SCULPTMODE_HLT")
+    box.operator(GTATOOL_OT_animal_pose.bl_idname, icon="BRUSH_DATA")
+    box = col.box()
+    box.label(text="Eigenes 3D-Modell benutzen", icon="IMPORT")
+    box.operator(GTATOOL_OT_animal_import.bl_idname, text="1. 3D-Datei laden …", icon="FILE_FOLDER")
+    r = box.row(align=True)
+    r.operator(GTATOOL_OT_animal_fit.bl_idname, text="2. Einpassen", icon="FULLSCREEN_ENTER").turn = False
+    r.operator(GTATOOL_OT_animal_fit.bl_idname, text="Umdrehen", icon="FILE_REFRESH").turn = True
+    box.operator(GTATOOL_OT_animal_adopt.bl_idname, text="3. Zum Tier machen", icon="CHECKMARK")
+    for line in ("Beine und Kopf müssen ungefähr", "auf dem Drahtgitter liegen."):
+        box.label(text=line)
+
+
+def test_animal(steps):
+    """Nur für automatische Tests: reshape | import:<datei> | turn | adopt"""
+    for step in steps.split(","):
+        kind, _, arg = step.partition(":")
+        if kind == "reshape":
+            for v in animal_parts()[0].data.vertices:
+                v.co.x *= 1.8
+        elif kind == "import":
+            animal_import(arg)
+        elif kind == "turn":
+            animal_fit(3.14159265)
+        elif kind == "adopt":
+            print("TEST adopt", animal_adopt())
+
+
 class GTATOOL_OT_send_back(bpy.types.Operator):
     bl_idname = "gtatool.send_back"
     bl_label = "Speichern & zurück zum GTA Tool"
@@ -2134,7 +2800,9 @@ class GTATOOL_PT_panel(bpy.types.Panel):
             if CLIP:
                 col.label(text=f"Clip: {CLIP}")
         else:
-            col.label(text=f"Modell: {MODEL}", icon="AUTO")
+            col.label(text=f"{'Tier' if IS_ANIMAL else 'Modell'}: {MODEL}", icon="AUTO")
+            if IS_ANIMAL:
+                draw_animal_tools(col)
             if EXT == ".yft":
                 draw_vehicle_tools(col)
         shown = False
@@ -2181,6 +2849,9 @@ class GTATOOL_PT_panel(bpy.types.Panel):
                          "3. Bone wählen, R = drehen", "4. I = Keyframe setzen", "Leertaste = abspielen"):
                 col.label(text=line)
             col.label(text="Clip-Namen nicht ändern.", icon="INFO")
+            if IS_ANIMAL and not ANIM["full"]:
+                for line in ("Nur die Bilder zwischen Start und Ende", "der Zeitleiste gehören zu diesem Clip."):
+                    col.label(text=line)
         else:
             if EXT != ".ybn":
                 for line in ("Texturen kommen mit zurück:", "• bemalen (Texture Paint)", "• anderes Bild am Material wählen", "• neues Material mit Bild"):
@@ -2294,6 +2965,15 @@ def main():
                 pass
     if IS_YDD:
         import_body_reference()
+    if IS_ANIMAL:
+        for cls in ANIMAL_OPS:
+            try:
+                bpy.utils.register_class(cls)
+            except ValueError:
+                pass
+        animal_remember()
+        if OWN_MODEL:
+            animal_import(OWN_MODEL)
     if ARGS.get("surroundings"):
         try:
             mlo_load_surroundings(ARGS["surroundings"])
@@ -2307,6 +2987,8 @@ def main():
             test_vehicle(str(ARGS["test-vehicle"]))
         if ARGS.get("test-textures"):
             test_textures(str(ARGS["test-textures"]))
+        if ARGS.get("test-animal"):
+            test_animal(str(ARGS["test-animal"]))
         do_export()
         bpy.ops.wm.quit_blender()
         return

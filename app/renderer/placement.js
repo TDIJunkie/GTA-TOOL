@@ -57,13 +57,14 @@ const WorldPlace = (() => {
       hIn.addEventListener('change', () => { const v = parseFloat(hIn.value); if (!Number.isNaN(v)) { st.heading = ((v % 360) + 360) % 360; V.worldSetValues(st.pos, st.heading); } });
       const status = h('div.viewer-status', 'Umgebung wird geladen …');
       const viewEl = h('div.viewer', { style: { height: '520px' } }, status,
-        h('div.viewer-bar', h('span.viewer-hint', 'Pfeile ziehen: verschieben · Ring (Modus „Drehen“): drehen · Linke Maustaste: Ansicht drehen · Rechte: verschieben · Mausrad: zoomen')));
-      let mode = 'translate';
+        h('div.viewer-bar', h('span.viewer-hint', 'Objekt ziehen: über das Gelände schieben · Mausrad dabei: drehen · daneben ziehen: Ansicht drehen · Rechte: verschieben · Mausrad: zoomen')));
+      let mode = 'drag';
       const modeBtns = h('span.row.gap-s');
       const drawModes = () => {
         modeBtns.innerHTML = '';
         modeBtns.append(
-          h(`button.btn.small${mode === 'translate' ? '.primary' : ''}`, { onclick: () => { mode = 'translate'; V.worldModeSet(mode); drawModes(); } }, '✥ Verschieben'),
+          h(`button.btn.small${mode === 'drag' ? '.primary' : ''}`, { title: 'Objekt mit der Maus über das Gelände ziehen, Mausrad dabei: drehen', onclick: () => { mode = 'drag'; V.worldModeSet(mode); drawModes(); } }, '✋ Ziehen'),
+          h(`button.btn.small${mode === 'translate' ? '.primary' : ''}`, { onclick: () => { mode = 'translate'; V.worldModeSet(mode); drawModes(); } }, '✥ Pfeile'),
           h(`button.btn.small${mode === 'rotate' ? '.primary' : ''}`, { onclick: () => { mode = 'rotate'; V.worldModeSet(mode); drawModes(); } }, '⟳ Drehen'));
       };
       drawModes();

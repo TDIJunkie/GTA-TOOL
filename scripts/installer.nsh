@@ -10,9 +10,21 @@
   CreateShortCut "$SMPROGRAMS\GTA Tool - Animation Studio.lnk" "$INSTDIR\GTA Tool.exe" "--anim-studio" "$INSTDIR\GTA Tool.exe" 0
   CreateShortCut "$DESKTOP\GTA Tool - Prop Studio.lnk" "$INSTDIR\GTA Tool.exe" "--prop-studio" "$INSTDIR\GTA Tool.exe" 0
   CreateShortCut "$SMPROGRAMS\GTA Tool - Prop Studio.lnk" "$INSTDIR\GTA Tool.exe" "--prop-studio" "$INSTDIR\GTA Tool.exe" 0
+  CreateShortCut "$DESKTOP\GTA Tool - Weapon Studio.lnk" "$INSTDIR\GTA Tool.exe" "--weapon-studio" "$INSTDIR\GTA Tool.exe" 0
+  CreateShortCut "$SMPROGRAMS\GTA Tool - Weapon Studio.lnk" "$INSTDIR\GTA Tool.exe" "--weapon-studio" "$INSTDIR\GTA Tool.exe" 0
+  CreateShortCut "$DESKTOP\GTA Tool - Animal Studio.lnk" "$INSTDIR\GTA Tool.exe" "--animal-studio" "$INSTDIR\GTA Tool.exe" 0
+  CreateShortCut "$DESKTOP\GTA Tool - Wheel Studio.lnk" "$INSTDIR\GTA Tool.exe" "--wheel-studio" "$INSTDIR\GTA Tool.exe" 0
+  CreateShortCut "$SMPROGRAMS\GTA Tool - Animal Studio.lnk" "$INSTDIR\GTA Tool.exe" "--animal-studio" "$INSTDIR\GTA Tool.exe" 0
+  CreateShortCut "$SMPROGRAMS\GTA Tool - Wheel Studio.lnk" "$INSTDIR\GTA Tool.exe" "--wheel-studio" "$INSTDIR\GTA Tool.exe" 0
 !macroend
 
 !macro customUnInstall
+  Delete "$DESKTOP\GTA Tool - Weapon Studio.lnk"
+  Delete "$SMPROGRAMS\GTA Tool - Weapon Studio.lnk"
+  Delete "$DESKTOP\GTA Tool - Animal Studio.lnk"
+  Delete "$DESKTOP\GTA Tool - Wheel Studio.lnk"
+  Delete "$SMPROGRAMS\GTA Tool - Animal Studio.lnk"
+  Delete "$SMPROGRAMS\GTA Tool - Wheel Studio.lnk"
   Delete "$DESKTOP\GTA Tool - Prop Studio.lnk"
   Delete "$SMPROGRAMS\GTA Tool - Prop Studio.lnk"
   Delete "$DESKTOP\GTA Tool - MLO Studio.lnk"

@@ -98,6 +98,7 @@ public static class ExportMerge
     static bool GeneratedExtra(string gen, string rel)
     {
         var n = Path.GetFileName(rel).ToLowerInvariant();
+        if (n is Wheels.LuaFile or "felgen.json") return false; // Namen der Felgen, Regler zum Weiterbauen
         if (n == WeaponSkins.LuaFile) return false; // Zusatz-Skins brauchen ihr Script (Skin-Liste, Namen)
         if (OwnMap.IsScript(Path.Combine(gen, rel))) return false; // blendet ersetzte Original-Objekte aus
         return n is "fxmanifest.lua" or "__resource.lua" or "liesmich.txt" || n.EndsWith(".lua");

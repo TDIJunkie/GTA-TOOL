@@ -698,3 +698,35 @@ danach 3D-Editor im Tool, GLB/FBX-Import/Export (Sollumz-Ersatz), neues Prop/MLO
 - [x] Große Kartenstücke ab 25 m Höhe dürfen bis 130 m breit sein (`Ent.Big`). Fenster, die mehr als 1,5 m vor der Raumwand liegen, bleiben zu (sonst entsteht ein langer Schacht).
 - Häuserliste erweitert: alle Gebäude ab 8 m Höhe vermessen (vorher nur bis 22 m Höhe und 40 m Breite).
 - Getestet: Treppen in der Kollision von unten bis oben „abgelaufen“ (Stufenhöhe, Kopffreiheit, Löcher im Boden), Bilder aus Blender, Ablauf in der App. **Im Spiel noch ungetestet.**
+
+### Stand 26.12.2026 (5) – Animal Studio (Version 0.10.0)
+- Start: Kachel „Tiere“ oder `GTA Tool.exe --animal-studio` (`Animal Studio.lnk`). Sitzung `sessions.animal`.
+- [x] Neuer Bereich „Tiere“: `Animals.cs` (Vorlagen, Analyse, Export), `AnimalShape.cs` (Teile zusammenlegen, umbenennen, Größe), `tiere.json` (32 GTA-Tiere mit peds.meta-Eintrag im Klartext), `animals.js`, `animal:*` in `main.js`.
+- Ein Tier = `.yft` (Skelett, Ragdoll), `.ydd`, `.ytd`, `.ymt` + Eintrag in `data/peds.meta`. Hunde & Co. liegen in GTA in Einzelteilen: als neues Tier zu einer Datei vereint (`IsStreamedGfx=false`), als Ersatz bleiben es Einzelteile (`a_c_husky^head_000_r.ydd`).
+- Eigene Animationen: `creatures@<name>@move.ycd` + `data/clip_sets.xml` (`CLIP_SETS_FILE`); `fallbackId` = Clip-Set des GTA-Tieres, fehlende Clips kommen von dort. Nötig bei geänderter Größe, Tempo oder Blender-Bearbeitung. Export verlangt Stehen, Laufen und Rennen; „Fehlende Animationen ergänzen“ holt sie vom GTA-Tier.
+- Größe: Modell, Skelett, Ragdoll (Masse k³, Trägheit k⁵) und Positionsspuren der Animationen zusammen. `PedCapsuleName` bleibt, einstellbar unter „Verhalten“.
+- Blender-Brücke `--animal`: „3D-Datei laden“, „Einpassen“, „Umdrehen“, „Zum Tier machen“ (Gewichte vom GTA-Tier, alle Bilder in eine Textur, Fern-Modelle, GTA-Material `ped.sps`). Nur umgeformt: Fern-Modelle werden beim Export neu erzeugt.
+- Fellfarben: `head_diff_000_a/b/c`, das Spiel würfelt. Nach „Zum Tier machen“ werden alle angeglichen, sonst über den Knopf oder im Live-Editor.
+- Behoben (auch für Personen-Animationen): Sollumz liest Drehungen mit fünf Kanälen falsch → werden vor Blender ausgerechnet. Teilen sich Clips eine Animation, bekommt der bearbeitete eine eigene. Tempo geht jetzt auch bei Clips aus mehreren Animationen.
+- Getestet: alle 32 Tiere angelegt, Größe/Umbenennen/Export/Wiederöffnen, Blender ohne Fenster, Oberfläche. **Im Spiel noch ungetestet**, vor allem `CLIP_SETS_FILE` (eigene Animationen).
+
+### Stand 26.12.2026 (6) – Standardeinrichtungen und neuer Editor zum Platzieren (Version 0.10.0)
+- [x] `Furnish.cs` + `einrichtung.json` (12 Vorlagen): misst den Raum aus der Kollision aus, stellt GTA-Möbel in Gruppen auf, hält Türen, Treppen und Wege frei. Möbel tragen GUIDs `0x6A7Bxxxx` – nur diese werden ersetzt oder ausgeräumt.
+- Bei Rockstar-Interiors liegt die Raumbox oft um den Nullpunkt des Raums. `RoomBox` nimmt deshalb die Kollision mit der Raumnummer, sonst die Portale.
+- [x] Oberfläche: „🛋 Einrichten“ im MLO Studio, eine Auswahl je Etage bei „Gebäude begehbar“ (`Plan.Furniture`). Neubau ohne Änderung an Raum/Auswahl fasst die Möbel nicht an.
+- Behoben: Beim Neubau blieb der Raum eingefügter Objekte nicht erhalten (falsche Etage bei geänderter Raumhöhe) → `MloCreate.RoomFor`.
+- [x] `placer.js` + Abschnitt „Platzieren“ in `viewer3d.js`: gemeinsamer Editor für Teile am Auto und Objekte im Interior; Ziehen auch in der Welt-Platzierung. Haftet an Boden/Wand/Karosserie, Raster, Winkel, Magnet,
+      Mehrfachauswahl, Rückgängig, Tasten, „Decke weg“, Vollbild. Was auf einem Möbel steht, kommt beim Schieben mit.
+- Rückgängig im MLO: `main.js` merkt sich die YTYP vor jeder Änderung (60 Schritte); ändert etwas anderes die Datei, verfallen die Stände.
+- Behoben: zwei schnelle Neuaufbauten der Ansicht hängten sie doppelt ein (`renderNo`).
+- Getestet: Einrichtungen in eigenen und GTA-Interiors, Bilder von oben, Bedienung mit echter Maus in der App (ohne Fenster). **Im Spiel noch ungetestet.**
+
+### Stand 26.12.2026 (7) – Felgen Studio (Version 0.10.0)
+- Start: Kachel „Felgen & Reifen“ oder `GTA Tool.exe --wheel-studio` (`Wheel Studio.lnk`). Sitzung `sessions.wheel`.
+- [x] `Wheels.cs` (Lesen, Bauen, GTA-Katalog, carcols, Export), `wheelgen.js` (Felgen- und Reifenform), `wheeltex.js` (Flanke, Profil, Farbtafel), `wheelload.js` (GLB/FBX/OBJ/STL), `wheels.js` (Oberfläche), `wheel:*` in `main.js`.
+- Felge = `.ydr`, 1 m Durchmesser, Achse X, Außenseite −X, Shader `vehicle_tire`, 3 Detailstufen. `matDiffuseColor` 4 = Felgenfarbe aus der Werkstatt, 5 = Farbe der Textur. `rimRadius` in der carcols = Innenradius des Reifens.
+- Jede Felge ist ein Satz Regler („Rezept“) in `felgen.json`: `neu` (Regler), `vorlage` (GTA/Download, `felgen/<name>/quelle.felge`), `modell` (3D-Datei). Die `.ydr` wird 0,9 s nach der letzten Änderung neu gebaut. Rezepte und Vorlagen gehen beim Export mit, damit alles wieder bearbeitbar ist.
+- Eigener Reifen auf einer Vorlage: Reifen-Dreiecke werden erkannt (`findTire`) und ersetzt. Bringt die Vorlage gleichnamige Texturen mit, weicht `prefix()` auf `_v2` aus.
+- Zusätzliche Felgen: Eintrag in `data/felgen/carcols.meta` (Motorrad: vorn und hinten), Namen per `felgen.lua`. Ersetzen = gleicher Dateiname wie die GTA-Felge, kein Eintrag.
+- Blender: das Ergebnis wird zur neuen Vorlage, die Regler beginnen darauf neu.
+- Getestet: 30 GTA-Felgen verlustfrei gelesen/geschrieben, alle Formen und Profile angesehen, Ersetzen/Zusätzlich, 3D-Modell (OBJ), Umbenennen, Duplizieren, Löschen, Export und Wiederöffnen, Blender ohne Fenster. **Im Spiel noch ungetestet.** Offen: Vorschau am Auto.

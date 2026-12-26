@@ -30,6 +30,7 @@ public static partial class WalkIn
         public int Floors { get; set; } = 1;
         public List<RoomBox> Levels { get; set; } = new();  // Etagen über dem Erdgeschoss
         public StairBox Stairs { get; set; }
+        public List<string> Furniture { get; set; } = new();  // Einrichtung je Etage, leer = keine
     }
 
     const string PlanDir = "begehbar";
@@ -520,9 +521,33 @@ public static partial class WalkIn
             WriteOutside(sessionDir, plans, o, st, backupDir, plan, inside.items);
             Directory.CreateDirectory(Dir(sessionDir));
             File.WriteAllText(Path.Combine(Dir(sessionDir), plan.Name + ".plan.json"), JsonSerializer.Serialize(plan, Json));
-            return new { name = plan.Name, key = $"stream/{plan.Name}.ytyp|{plan.Name}", models = o.Models, collisions = o.Collisions, hidden = o.Hidden, replaced = o.Touched.Count - o.Hidden, touched = o.Touched.Select(e => new { name = e.Name, pos = new[] { e.D.position.X, e.D.position.Y, e.D.position.Z } }).ToList(), files = o.Files.Keys.OrderBy(x => x).ToList(), warnings = warnings.Distinct().ToList(), result };
+            int placed = Furnish_(c, sessionDir, plan, before, backupDir, warnings);
+            return new { furniture = placed, name = plan.Name, key = $"stream/{plan.Name}.ytyp|{plan.Name}", models = o.Models, collisions = o.Collisions, hidden = o.Hidden, replaced = o.Touched.Count - o.Hidden, touched = o.Touched.Select(e => new { name = e.Name, pos = new[] { e.D.position.X, e.D.position.Y, e.D.position.Z } }).ToList(), files = o.Files.Keys.OrderBy(x => x).ToList(), warnings = warnings.Distinct().ToList(), result };
         }
         finally { Textures.TryDelete(tmp); }
+    }
+
+    /// <summary>Gewählte Einrichtungen aufstellen. Hat sich an Raum und Auswahl nichts geändert, bleibt alles stehen, wie es ist.</summary>
+    static int Furnish_(Ctx c, string sessionDir, Plan plan, Plan before, string backupDir, List<string> warnings)
+    {
+        static string Of(Plan p, int i) => p?.Furniture != null && i < p.Furniture.Count ? p.Furniture[i] ?? "" : "";
+        static string Shape(Plan p) => JsonSerializer.Serialize(new { p.Room, p.Door, p.Levels, p.Stairs });
+        bool moved = before != null && Shape(before) != Shape(plan);
+        int n = 0, floors = 1 + (plan.Levels?.Count ?? 0);
+        for (int i = 0; i < floors; i++)
+        {
+            string now = Of(plan, i), was = Of(before, i);
+            if (now == was && (now == "" || !moved)) continue;
+            string key = $"stream/{plan.Name}.ytyp|{plan.Name}";
+            try { n += Furnish.Place(sessionDir, key, i + 1, now, 2, 1 + i, c.Props, backupDir).added; }
+            catch (Exception ex)
+            {
+                if (ex is not UserError) Program.Log($"Einrichtung: {ex}");
+                warnings.Add((floors > 1 ? $"Einrichtung in Etage {i + 1}: " : "Einrichtung: ") + (ex is UserError ? ex.Message : "Das hat nicht geklappt. Bitte im MLO Studio unter „Einrichten“ noch einmal versuchen."));
+                if (was != "") Furnish.Place(sessionDir, key, i + 1, "", 2, 1, c.Props, backupDir);      // die alte passt nicht mehr zum neuen Raum
+            }
+        }
+        return n;
     }
 
     /// <summary>Wieder zumachen: Interior löschen, Karte ohne diese Öffnung neu schreiben.</summary>

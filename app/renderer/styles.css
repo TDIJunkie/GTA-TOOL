@@ -215,7 +215,7 @@ code { background: var(--panel-3); padding: 1px 6px; border-radius: 4px; font-si
 .modal-head { display: flex; align-items: center; padding: 16px 20px; border-bottom: 1px solid var(--line); }
 .modal-head h2 { margin: 0; font-size: 17px; flex: 1; }
 .modal-body { padding: 18px 20px; overflow: auto; user-select: text; }
-.modal-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--line); }
+.modal-foot { flex-wrap: wrap; display: flex; justify-content: flex-end; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--line); }
 
 .field { margin-bottom: 16px; }
 .field label { display: block; font-weight: 600; margin-bottom: 4px; }
@@ -336,6 +336,34 @@ select {
 
 /* ---------- MLO Studio ---------- */
 .mlo-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.furnish { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+.furnish-row { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
+.furnish-field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.furnish p { margin: 8px 0 0; }
+/* Editor zum Platzieren (Auto-Teile, Interior) */
+.placer { position: relative; margin-bottom: 16px; }
+.placer-bar { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding: 8px 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px 10px 0 0; border-bottom: 0; }
+.placer-group { display: inline-flex; gap: 4px; }
+.placer-pick { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.placer-pick select { padding: 4px 6px; font-size: 12px; }
+.placer-pick input[type=range] { width: 70px; accent-color: var(--accent); }
+.placer-main { position: relative; }
+.placer-main .viewer { border-radius: 0 0 12px 12px; margin-bottom: 14px; }
+.placer-act { position: absolute; top: 10px; right: 12px; display: flex; gap: 5px; align-items: center; flex-wrap: wrap; justify-content: flex-end; max-width: 75%; }
+.placer-act .btn, .placer-act > span { background: rgba(21, 23, 28, .85); }
+.placer-act > span { padding: 3px 9px; border-radius: 99px; }
+.placer-help { position: absolute; left: 12px; top: 42px; pointer-events: none; }
+.placer-help table { background: rgba(21, 23, 28, .9); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; }
+.placer-help td { padding: 1px 10px 1px 0; }
+.placer.full { position: fixed; inset: 0; z-index: 39; margin: 0; background: var(--bg); display: grid; grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr) 360px; }
+.placer.full .placer-top { grid-column: 1 / -1; padding: 10px 12px 0; }
+.placer.full .placer-bar { grid-column: 1 / -1; border-radius: 0; border-left: 0; border-right: 0; }
+.placer.full .placer-main { grid-row: 3; min-height: 0; }
+.placer.full .placer-main .viewer { height: 100%; margin: 0; border: 0; border-radius: 0; }
+.placer.full .placer-side { grid-row: 3; overflow: auto; padding: 12px; border-left: 1px solid var(--line); }
+.placer.full .entity-grid { grid-template-columns: repeat(3, 1fr); }
+.placer.full .entity-grid input { min-width: 0; width: 100%; }
+.placer.full .entity-list { max-height: none; }
 .entity-panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 16px; }
 .entity-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .entity-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 12px; margin-bottom: 10px; }
@@ -470,3 +498,41 @@ pre.code {
 .walk-panel .pos-row { margin-bottom: 7px; }
 .walk-panel select { min-width: 0; width: 100%; }
 .walk-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; }
+
+/* ---------- Animal Studio ---------- */
+.animal-new { display: grid; grid-template-columns: 220px 1fr; gap: 16px; }
+.animal-list { max-height: 430px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); padding: 6px; }
+.animal-preview { height: 280px; margin-bottom: 12px; }
+.animal-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.animal-roles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 14px 0; }
+.animal-role { display: flex; flex-direction: column; gap: 6px; }
+.animal-role.active { border-color: var(--accent); }
+
+/* ---------- Felgen Studio ---------- */
+.wheel-edit { display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: 14px; height: calc(100vh - 250px); min-height: 420px; }
+.wheel-left { display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.wheel-left .viewer { flex: 1; height: auto; min-height: 0; border: 0; border-radius: 0; margin: 0; }
+.wheel-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px; background: var(--panel-2); border-bottom: 1px solid var(--line); }
+.wheel-side { overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius); padding: 0 12px 14px; background: var(--panel); }
+.wheel-side h3 { margin: 16px 0 6px; }
+.wheel-tabs { position: sticky; top: 0; z-index: 1; padding: 10px 0; background: var(--panel); }
+.wheel-tabs .btn { flex: 1; padding-left: 4px; padding-right: 4px; white-space: nowrap; }
+.wheel-row { display: grid; grid-template-columns: 108px minmax(0, 1fr) 68px; align-items: center; gap: 8px; margin: 5px 0; font-size: 13px; }
+.wheel-row > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wheel-row .mono { min-width: 0; color: var(--muted); text-align: right; font-size: 12px; white-space: nowrap; }
+.wheel-row input[type=range], .wheel-row select { width: 100%; min-width: 0; }
+.wheel-row input[type=color] { width: 44px; height: 26px; padding: 2px; }
+.wheel-row input[type=color]:disabled { opacity: 0.25; }
+.wheel-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 4px 0 10px; }
+.wheel-card { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 8px 4px; font: inherit; font-size: 11.5px; line-height: 1.2; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.wheel-card > span { font-size: 18px; }
+.wheel-card:hover { background: var(--panel-3); }
+.wheel-card.active { border-color: var(--accent); }
+.wheel-card img { width: 40px; height: 56px; border-radius: 4px; }
+.wheel-chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 4px 0 8px; }
+.wheel-dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; border: 1px solid #0006; margin-right: 5px; vertical-align: -1px; }
+.wheel-items { margin: 6px 0; }
+.wheel-items .tree-item .name { flex: 1; }
+.wheel-stripe { border-top: 1px solid var(--line); padding-top: 6px; margin-top: 6px; }
+.wheel-new { display: grid; grid-template-columns: 300px 1fr; gap: 16px; margin-top: 10px; }
+.wheel-pick { height: 330px; margin-bottom: 10px; }

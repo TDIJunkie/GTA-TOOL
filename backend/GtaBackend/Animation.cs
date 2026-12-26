@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml;
 using CodeWalker.GameFiles;
 using SharpDX;
@@ -35,9 +36,9 @@ public static class Animations
         return ycd;
     }
 
-    static string ToXml(string file) => YcdXml.GetXml(Load(file));
+    internal static string ToXml(string file) => YcdXml.GetXml(Load(file));
 
-    static byte[] FromXml(string xml)
+    internal static byte[] FromXml(string xml)
     {
         var y = XmlYcd.GetYcd(xml);
         var data = y.Save();
@@ -67,7 +68,7 @@ public static class Animations
         return JenkHash.GenHash(s.ToLowerInvariant());
     }
 
-    static string ShortName(string name)
+    internal static string ShortName(string name)
     {
         var n = (name ?? "").Replace('\\', '/');
         var i = n.LastIndexOf('/');
@@ -184,14 +185,14 @@ public static class Animations
         return list;
     }
 
-    static float ClipDuration(ClipBase clip)
+    internal static float ClipDuration(ClipBase clip)
     {
         if (clip is ClipAnimationList cl) return cl.Duration;
         if (clip is ClipAnimation ca) return Math.Max(0.001f, (ca.EndTime - ca.StartTime) / (ca.Rate <= 0 ? 1f : ca.Rate));
         return 0;
     }
 
-    static object ClipInfo(ClipBase clip)
+    internal static object ClipInfo(ClipBase clip)
     {
         var parts = Parts(clip);
         var tracks = parts.SelectMany(p => p.anim.BoneIds?.data_items ?? Array.Empty<AnimationBoneId>()).ToList();
@@ -251,6 +252,14 @@ public static class Animations
         var q = seq[bi].EvaluateQuaternion(l);
         if (!float.IsFinite(q.X + q.Y + q.Z + q.W) || q.LengthSquared() < 1e-8f) return Quaternion.Identity;
         return Quaternion.Normalize(q);
+    }
+
+    /// <summary>Ersten vorhandenen Clip aus einer Namensliste abtasten (Vorschau).</summary>
+    public static object SampleByName(string file, List<string> names, int fps)
+    {
+        var clips = Load(file).ClipMapEntries.Where(c => c?.Clip != null).Select(c => c.Clip).ToList();
+        var hit = names.Select(n => clips.FirstOrDefault(c => ShortName(c.Name).Equals(n, StringComparison.OrdinalIgnoreCase))).FirstOrDefault(c => c != null);
+        return hit == null ? null : Sample(file, hit.Hash.Hash.ToString(Inv), fps);
     }
 
     /// <summary>Clip mit fester Bildrate abtasten. Ergebnis: Spuren je Bone-Tag (Float32 als Base64).</summary>
@@ -401,7 +410,18 @@ public static class Animations
         var file = Path.Combine(sessionDir, rel);
         var doc = Doc(file);
         var clip = FindClip(doc, uint.Parse(clipId, Inv));
-        if (clip["AnimationHash"] == null) throw new UserError("Bei Clips aus mehreren Animationen kann das Tempo hier nicht geändert werden.");
+        if (clip["AnimationHash"] == null)
+        {
+            // Clip aus mehreren Animationen (z. B. Hunde): alle gleich schneller oder langsamer, Ausschnitt bleibt
+            var parts = clip["Animations"]?.ChildNodes.OfType<XmlElement>().Where(i => i["Rate"] != null).ToList();
+            if (parts == null || parts.Count == 0 || clip["Duration"] == null) throw new UserError("Bei diesem Clip kann das Tempo nicht geändert werden.");
+            rate = Math.Clamp(rate, 0.05f, 10f);
+            void Mul(XmlElement e, float k) => e.SetAttribute("value", (float.Parse(e.GetAttribute("value"), Inv) * k).ToString("R", Inv));
+            foreach (var i in parts) Mul(i["Rate"], rate);
+            Mul(clip["Duration"], 1 / rate);
+            SaveXml(file, doc, backupDir);
+            return Result(sessionDir, new { id = clipId });
+        }
         var ah = HashOf(clip["AnimationHash"].InnerText);
         var anim = Items(doc, "Animations").FirstOrDefault(a => HashOf(a["Hash"]?.InnerText) == ah) ?? throw new UserError("Die Animation zum Clip fehlt.");
         float adur = GetValue(anim, "Duration", 0);
@@ -525,8 +545,45 @@ public static class Animations
         Directory.CreateDirectory(workDir);
         var name = Path.GetFileNameWithoutExtension(file).ToLowerInvariant();
         var xmlFile = Path.Combine(workDir, name + ".ycd.xml");
-        File.WriteAllText(xmlFile, ToXml(file), new UTF8Encoding(false));
+        File.WriteAllText(xmlFile, PlainQuaternions(file), new UTF8Encoding(false));
         return new { xml = xmlFile, name };
+    }
+
+    /// <summary>
+    /// Drehungen mit fünf Kanälen (drei Werte + zwei berechnete) liest Sollumz falsch – Pfoten und Finger wären in Blender verdreht.
+    /// Solche Spuren deshalb vorher ausrechnen und als vier einfache Kanäle schreiben.
+    /// </summary>
+    static string PlainQuaternions(string file)
+    {
+        var xml = ToXml(file);
+        var anims = new Dictionary<uint, CodeWalker.GameFiles.Animation>();
+        foreach (var e in Load(file).AnimMapEntries ?? Array.Empty<AnimationMapEntry>())
+            if (e?.Animation?.Sequences?.data_items != null) anims[e.Hash.Hash] = e.Animation;
+        static bool Odd(AnimSequence s) => s != null && s.IsType7Quat && s.Channels?.Length > 4;
+        if (!anims.Values.Any(a => a.Sequences.data_items.Any(s => s?.Sequences?.Any(Odd) == true))) return xml;
+        var doc = new XmlDocument();
+        doc.LoadXml(xml);
+        int n = 0;
+        foreach (var item in Items(doc, "Animations"))
+        {
+            if (!anims.TryGetValue(HashOf(item["Hash"]?.InnerText), out var a)) continue;
+            var seqs = item["Sequences"]?.ChildNodes.OfType<XmlElement>().ToList();
+            for (int s = 0; s < (seqs?.Count ?? 0) && s < a.Sequences.data_items.Length; s++)
+            {
+                var src = a.Sequences.data_items[s];
+                var data = seqs[s]["SequenceData"]?.ChildNodes.OfType<XmlElement>().ToList();
+                for (int i = 0; i < (data?.Count ?? 0) && i < (src?.Sequences?.Length ?? 0); i++)
+                {
+                    if (!Odd(src.Sequences[i]) || data[i]["Channels"] is not { } ch) continue;
+                    var q = Enumerable.Range(0, Math.Max(1, (int)src.NumFrames)).Select(k => src.Sequences[i].EvaluateQuaternion(k)).ToList();
+                    ch.InnerXml = string.Concat(new Func<Quaternion, float>[] { v => v.X, v => v.Y, v => v.Z, v => v.W }
+                        .Select(g => $"<Item><Type value=\"RawFloat\" /><Values>{string.Join(" ", q.Select(v => Fin(g(v)).ToString("R", Inv)))}</Values></Item>"));
+                    n++;
+                }
+            }
+        }
+        Program.Log($"{n} Drehspuren für Blender ausgerechnet");
+        return doc.OuterXml;
     }
 
     /// <summary>
@@ -564,7 +621,17 @@ public static class Animations
                 if (na == null) continue;
                 var oa = Items(doc, "Animations").FirstOrDefault(a => HashOf(a["Hash"]?.InnerText) == ah);
                 var ia = doc.ImportNode(na, true);
-                if (oa != null) oa.ParentNode.ReplaceChild(ia, oa);
+                // Teilen sich mehrere Clips diese Animation, bekommt der bearbeitete eine eigene – die anderen bleiben, wie sie sind
+                if (oa != null && Items(doc, "Clips").Any(c => c != imported && ClipAnimHashes(c).Contains(ah)))
+                {
+                    var have = Items(doc, "Animations").Select(a => HashOf(a["Hash"]?.InnerText)).ToHashSet();
+                    var own = $"{ShortName(imported["Name"]?.InnerText ?? imported["Hash"]?.InnerText)}_eigen";
+                    for (int i = 2; have.Contains(JenkHash.GenHash(own)); i++) own = Regex.Replace(own, @"_eigen\d*$", "_eigen" + i.ToString(Inv));
+                    ia["Hash"].InnerText = own;
+                    foreach (XmlElement r in imported.SelectNodes(".//AnimationHash")) if (HashOf(r.InnerText) == ah) r.InnerText = own;
+                    doc.DocumentElement["Animations"].AppendChild(ia);
+                }
+                else if (oa != null) oa.ParentNode.ReplaceChild(ia, oa);
                 else doc.DocumentElement["Animations"].AppendChild(ia);
             }
             changed.Add(ShortName(nc["Name"]?.InnerText ?? nc["Hash"]?.InnerText));

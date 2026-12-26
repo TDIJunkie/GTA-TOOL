@@ -188,6 +188,19 @@ async function loadOverlay(buffer, { keepCamera = false } = {}) {
   needsRender = true;
 }
 
+/** Fertig gebautes three-Objekt als Hauptmodell zeigen (Felgen Studio). */
+function loadObject(root, { keepCamera = false, dir = null } = {}) {
+  mapHide(); worldHide(); sceneClear(); clearOverlay();
+  loadSeq++;
+  animDispose(); disposeObject(extras); extras = null;
+  root.traverse((c) => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
+  disposeObject(main);
+  main = root; scene.add(root);
+  placeOnGround();
+  if (!keepCamera) { if (dir) view(...dir); else fit(main); }
+  needsRender = true;
+}
+
 function clearOverlay() { disposeObject(overlay); overlay = null; needsRender = true; }
 function clear() { animDispose(); disposeObject(main); disposeObject(overlay); disposeObject(extras); main = overlay = extras = null; needsRender = true; }
 
@@ -360,6 +373,8 @@ const toGtaPos = (v) => [v.x, -v.z, v.y];
 const toGtaQuat = (q) => [q.x, -q.z, q.y, q.w];
 
 function sceneClear() {
+  sceneEdit(null);
+  pl.ids = new Set(); plMarks();
   animDispose();
   if (tctrl) { tctrl.detach(); }
   if (selBox) { scene.remove(selBox); selBox = null; }
@@ -380,8 +395,11 @@ function ensureTransformControls() {
   const helper = tctrl.getHelper ? tctrl.getHelper() : tctrl;
   scene.add(helper);
   tctrl.addEventListener('change', () => { if (selBox) selBox.update(); needsRender = true; });
+  tctrl.addEventListener('mouseDown', () => { pl.start = plStart(); });
+  tctrl.addEventListener('objectChange', () => plFollow());
   tctrl.addEventListener('dragging-changed', (e) => {
     controls.enabled = !e.value;
+    if (!e.value && pl.on && pl.commit && tctrl.object && tctrl.object !== worldObj) { plCommit(); return; }
     if (!e.value && tctrl.object && onMoved) {
       const o = tctrl.object;
       onMoved(o.userData.entityId, toGtaPos(o.position), toGtaQuat(o.quaternion));
@@ -394,20 +412,28 @@ function hookPicking() {
   pickHooked = true;
   const el = renderer.domElement;
   let down = null;
-  el.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; });
+  el.addEventListener('pointerdown', (e) => { down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null; });
   el.addEventListener('pointerup', (e) => {
-    if (live || !down || !sceneRoot || (tctrl && tctrl.dragging)) return;
+    if (live || worldActive || pl.swallow || !down || !sceneRoot || (tctrl && tctrl.dragging)) return;
     if (Math.abs(e.clientX - down.x) + Math.abs(e.clientY - down.y) > 4) return;
     const r = el.getBoundingClientRect();
     const ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
-    const hits = ray.intersectObjects(sceneRoot.children.filter((c) => c.visible), true);
+    const hits = ray.intersectObjects(sceneRoot.children.filter((c) => c.visible), true).filter(plSeen);
     for (const h of hits) {
       let o = h.object;
       while (o && o.userData.entityId === undefined) o = o.parent;
       if (o && o.userData.locked) continue;   // z. B. das Fahrzeug beim Teile-Platzieren
-      if (o && o.visible) { sceneSelect(o.userData.entityId); if (onPick) onPick(o.userData.entityId); return; }
+      if (o && o.visible) {
+        const id = o.userData.entityId, now = performance.now();
+        const twice = pl.on && pl.lastPick && pl.lastPick.id === id && now - pl.lastPick.t < 350;
+        pl.lastPick = { id, t: now };
+        if (twice) sceneStack(id); else sceneSelect(id, pl.on && e.shiftKey);
+        if (onPick) onPick(selectedId, [...pl.ids]);
+        return;
+      }
     }
+    if (pl.on && !e.shiftKey && pl.ids.size) { sceneSelect(null); if (onPick) onPick(null, []); }
   });
 }
 
@@ -459,7 +485,7 @@ async function sceneLoad(items, entities, { keepCamera = false } = {}) {
   hookPicking();
   ensureTransformControls();
   if (!keepCamera) fitScene();
-  if (keepSel) sceneSelect(keepSel);
+  if (keepSel) sceneSelect(keepSel, [...pl.ids].filter((i) => entities.some((e) => e.id === i)));
   needsRender = true;
 }
 
@@ -489,8 +515,15 @@ function fitObject(obj, ownBox) {
   needsRender = true;
 }
 
-function sceneSelect(id) {
+/** add: zur Auswahl dazunehmen oder wieder herausnehmen (Umschalt-Klick) */
+function sceneSelect(id, add = false) {
+  if (add === true && id != null) {
+    if (pl.ids.has(id) && pl.ids.size > 1) { pl.ids.delete(id); if (id === selectedId) id = [...pl.ids].pop(); else id = selectedId; }
+    else pl.ids.add(id);
+  } else if (!Array.isArray(add)) pl.ids = new Set(id == null ? [] : [id]);
+  else pl.ids = new Set([id, ...add].filter((v) => v != null));
   selectedId = id;
+  plMarks();
   if (selBox) { scene.remove(selBox); selBox = null; }
   if (!sceneRoot) return;
   const o = sceneRoot.children.find((c) => c.userData.entityId === id);
@@ -498,7 +531,7 @@ function sceneSelect(id) {
   selBox = new THREE.BoxHelper(o, 0x3dbb84);
   scene.add(selBox);
   ensureTransformControls();
-  tctrl.attach(o);
+  if (pl.on && pl.mode === 'drag') tctrl.detach(); else tctrl.attach(o);
   needsRender = true;
 }
 
@@ -515,13 +548,20 @@ function sceneFocus(id) {
   needsRender = true;
 }
 
-function sceneMode(mode) { ensureTransformControls(); tctrl.setMode(mode); tctrl.setSpace(mode === 'rotate' ? 'local' : 'world'); needsRender = true; }
+function sceneMode(mode) {
+  ensureTransformControls();
+  pl.mode = mode;
+  if (mode === 'drag') { tctrl.detach(); needsRender = true; return; }
+  const at = sceneRoot && sceneRoot.children.find((c) => c.userData.entityId === selectedId);
+  if (at && !worldActive) tctrl.attach(at);
+  tctrl.setMode(mode); tctrl.setSpace(mode === 'rotate' ? 'local' : 'world'); needsRender = true; }
 
 function sceneUpdate(id, e) {
   const o = sceneRoot && sceneRoot.children.find((c) => c.userData.entityId === id);
   if (!o) return;
   applyTransform(o, e);
   if (selBox) selBox.update();
+  for (const b of pl.boxes) b.update();
   needsRender = true;
 }
 
@@ -552,7 +592,366 @@ async function sceneSetCollision(buffers, visible, faint) {
   needsRender = true;
 }
 
-function sceneOn(pick, moved) { onPick = pick; onMoved = moved; }
+// ================================================================ Platzieren
+// Gemeinsamer Editor für Auto-Teile, MLO-Objekte und die Welt-Platzierung: direkt mit der Maus ziehen (bleibt auf Boden, Tisch,
+// Wand oder Karosserie), Raster, Magnet, mehrere Objekte zusammen, Tasten. Die Bedienleiste dazu steht in placer.js.
+
+const pl = {
+  on: false, mode: 'translate', stick: 'auto', grid: 0, angle: 0, magnet: true, align: true, carry: true, ids: new Set(), boxes: [],
+  commit: null, live: null, start: null, drag: null, swallow: false, cut: null, lastPick: null, hooked: false,
+};
+
+/** cfg: { commit([{ id, pos, rot }]), live(id, pos, rot), stick, grid, angle, magnet, align } oder null = aus */
+function sceneEdit(cfg) {
+  pl.on = !!cfg;
+  pl.commit = cfg ? cfg.commit : null;
+  pl.live = cfg ? cfg.live : null;
+  if (!cfg) { pl.drag = null; pl.lastPick = null; sceneCut(null); sceneEditSet({ grid: 0, angle: 0 }); return; }
+  plHook();
+  sceneEditSet(cfg);
+}
+
+function sceneEditSet(o) {
+  for (const k of ['stick', 'grid', 'angle', 'magnet', 'align', 'carry']) if (o[k] !== undefined) pl[k] = o[k];
+  if (tctrl) { tctrl.setTranslationSnap(pl.grid || null); tctrl.setRotationSnap(pl.angle ? (pl.angle * Math.PI) / 180 : null); }
+}
+
+const sceneIds = () => (sceneRoot ? sceneRoot.children.map((c) => c.userData.entityId) : []);
+const plFind = (id) => sceneRoot && sceneRoot.children.find((c) => c.userData.entityId === id);
+/** Ausgewählte Objekte, das zuletzt angeklickte zuerst. */
+function plObjs() {
+  if (worldActive) return worldObj ? [worldObj] : [];
+  return [selectedId, ...[...pl.ids].filter((i) => i !== selectedId)].map(plFind).filter((o) => o && !o.userData.locked);
+}
+function plMarks() {
+  for (const b of pl.boxes) scene.remove(b);
+  pl.boxes = [];
+  for (const id of pl.ids) {
+    const o = id !== selectedId && plFind(id);
+    if (!o) continue;
+    const b = new THREE.BoxHelper(o, 0x7fd8ff);
+    pl.boxes.push(b); scene.add(b);
+  }
+}
+const plSeen = (h) => !pl.cut || h.point.y <= pl.cut.constant;
+
+/** Was auf einem Möbelstück steht oder liegt. */
+function plOn(o) {
+  const b = new THREE.Box3().setFromObject(o), more = [];
+  if (!sceneRoot || b.max.x - b.min.x > 6 || b.max.z - b.min.z > 6) return more;
+  for (const c of sceneRoot.children) {
+    if (c === o || c.userData.locked || !c.visible) continue;
+    const k = new THREE.Box3().setFromObject(c), m = k.getCenter(new THREE.Vector3());
+    if (k.isEmpty() || m.x < b.min.x || m.x > b.max.x || m.z < b.min.z || m.z > b.max.z) continue;
+    if (k.max.x - k.min.x > (b.max.x - b.min.x) * 1.1 + 0.05 || k.max.z - k.min.z > (b.max.z - b.min.z) * 1.1 + 0.05) continue;
+    if (k.min.y > b.min.y + 0.15 && k.min.y < b.max.y + 0.06) more.push(c);
+  }
+  return more;
+}
+/** Auswahl in Ausgangslage; was darauf steht, kommt mit. */
+function plStart() { return [...new Set([...plObjs(), ...(pl.carry && !worldActive ? plObjs().flatMap(plOn) : [])])].map((o) => ({ o, p: o.position.clone(), q: o.quaternion.clone() })); }
+/** Die übrigen Objekte machen die Bewegung des ersten mit. */
+function plFollow() {
+  const s = pl.start;
+  if (!s || !s.length) return;
+  const a = s[0], turn = a.o.quaternion.clone().multiply(a.q.clone().invert());
+  for (const b of s.slice(1)) {
+    b.o.position.copy(b.p).sub(a.p).applyQuaternion(turn).add(a.o.position);
+    b.o.quaternion.copy(turn).multiply(b.q);
+  }
+  for (const b of pl.boxes) b.update();
+  if (selBox) selBox.update();
+  if (pl.live && !worldActive) pl.live(a.o.userData.entityId, toGtaPos(a.o.position), toGtaQuat(a.o.quaternion));
+  needsRender = true;
+}
+function plCommit() {
+  const s = pl.start || [];
+  pl.start = null;
+  if (worldActive) { if (worldObj && worldOnChange) worldOnChange(worldGta(worldObj)); return; }
+  const list = s.filter((b) => b.o.position.distanceTo(b.p) > 1e-5 || Math.abs(b.o.quaternion.dot(b.q)) < 1 - 1e-9)
+    .map((b) => ({ id: b.o.userData.entityId, pos: toGtaPos(b.o.position), rot: toGtaQuat(b.o.quaternion) }));
+  if (list.length && pl.commit) pl.commit(list);
+}
+/** Änderung ohne Maus: fn verschiebt/dreht das erste Objekt, der Rest zieht mit. */
+function plChange(fn) {
+  const objs = plObjs();
+  if (!objs.length) return false;
+  pl.start = plStart();
+  if (fn(objs[0]) === false) { pl.start = null; return false; }
+  plFollow(); plCommit();
+  return true;
+}
+
+/** Kasten um das Objekt in seinen eigenen Achsen (Meter, Größe schon eingerechnet). */
+function plBox(o) {
+  const keepP = o.position.clone(), keepQ = o.quaternion.clone();
+  o.position.set(0, 0, 0); o.quaternion.identity(); o.updateMatrixWorld(true);
+  const b = new THREE.Box3().setFromObject(o);
+  o.position.copy(keepP); o.quaternion.copy(keepQ); o.updateMatrixWorld(true);
+  return b;
+}
+function plCorners(b, q) {
+  const r = [];
+  for (let i = 0; i < 8; i++) r.push(new THREE.Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).applyQuaternion(q));
+  return r;
+}
+
+const plRay = new THREE.Raycaster();
+/** Erster Treffer der Umgebung; ok(Richtung der Fläche) wählt aus. */
+function plCast(from, dir, far, ok) {
+  const root = worldActive ? worldRoot : sceneRoot;
+  if (!root) return null;
+  const skip = new Set([...plObjs(), ...(pl.start || []).map((s) => s.o)]);
+  plRay.set(from, dir); plRay.near = 0; plRay.far = far;
+  for (const h of plRay.intersectObjects(root.children.filter((c) => c.visible && !skip.has(c)), true)) {
+    if (!h.face || !h.object.isMesh || !plSeen(h)) continue;
+    const n = h.face.normal.clone().transformDirection(h.object.matrixWorld);
+    if (n.dot(dir) > 0) n.negate();
+    if (!ok || ok(n)) return { point: h.point, n, distance: h.distance };
+  }
+  return null;
+}
+const plDown = new THREE.Vector3(0, -1, 0);
+const plSupport = (x, y, z) => plCast(new THREE.Vector3(x, y, z), plDown, 400, (n) => n.y > 0.6);
+
+function plBegin(e) {
+  const objs = plObjs();
+  if (!objs.length) return null;
+  const el = renderer.domElement, r = el.getBoundingClientRect();
+  const ndc = (cx, cy) => new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
+  const ray = new THREE.Raycaster(); ray.setFromCamera(ndc(e.clientX, e.clientY), camera);
+  // Nur wenn das Objekt unter der Maus wirklich ausgewählt ist – sonst dreht sich wie gewohnt die Ansicht
+  const all = worldActive ? [worldObj, ...worldRoot.children] : sceneRoot.children;
+  const hit = ray.intersectObjects(all.filter((c) => c.visible), true).filter((h) => h.object.isMesh && plSeen(h))[0];
+  if (!hit) return null;
+  let top = hit.object;
+  while (top && !all.includes(top)) top = top.parent;
+  if (!objs.includes(top)) return null;
+  const o = objs[0], box = plBox(o), size = box.getSize(new THREE.Vector3());
+  if (!worldActive && Math.max(size.x, size.z) > 12) return null;       // Gebäudehülle: nur mit den Pfeilen
+  const corners = plCorners(box, o.quaternion);
+  const low = Math.min(...corners.map((c) => c.y)), c = box.getCenter(new THREE.Vector3()).applyQuaternion(o.quaternion);
+  const mid = c.clone().add(o.position);
+  pl.start = plStart();
+  let stick = worldActive ? 'floor' : pl.stick;
+  if (stick === 'auto') {
+    const s = plSupport(mid.x, o.position.y + low + 0.3, mid.z);
+    if (s && Math.abs(s.point.y - o.position.y - low) < 0.25) stick = 'floor';
+    else {
+      const reach = Math.max(size.x, size.z) / 2 + 0.25;
+      stick = [0, 1, 2, 3].some((i) => plCast(mid, new THREE.Vector3(i === 0 ? 1 : i === 1 ? -1 : 0, 0, i === 2 ? 1 : i === 3 ? -1 : 0).applyQuaternion(o.quaternion).setY(0).normalize(), reach, (n) => Math.abs(n.y) < 0.5)) ? 'wall' : 'free';
+    }
+  }
+  const at = mid.clone().project(camera), m = ndc(e.clientX, e.clientY);
+  const d = { stick, box, low: worldActive ? 0 : low, grab: hit.point.clone(), off: new THREE.Vector2(at.x - m.x, at.y - m.y), ndc, x: e.clientX, y: e.clientY, moved: false, wheel: 0, base: null, queued: null };
+  if (stick === 'wall' || stick === 'body') d.base = plTouch(d, m);
+  return d;
+}
+
+/** Punkt auf Wand oder Karosserie unter der Mausposition und die Lage des Objekts, das dort anliegt. */
+function plTouch(d, m) {
+  const o = pl.start[0], ray = new THREE.Raycaster();
+  ray.setFromCamera(m.clone().add(d.off), camera);
+  const h = plCast(ray.ray.origin, ray.ray.direction, 400, d.stick === 'wall' ? (n) => Math.abs(n.y) < 0.5 : null);
+  if (!h) return null;
+  const n = h.n.clone();
+  if (d.stick === 'wall') n.setY(0).normalize();
+  const q = o.q.clone();
+  if (pl.align || d.stick === 'wall') {
+    let from = d.base ? d.base.n : null;
+    if (!from) {
+      // Wo liegt es jetzt an? Sonst zeigt die Vorderseite (GTA: -Y) von der Fläche weg
+      const mid = d.box.getCenter(new THREE.Vector3()).applyQuaternion(o.q).add(o.p);
+      const near = plCast(mid, n.clone().negate(), d.box.getSize(new THREE.Vector3()).length() / 2 + 0.2, null);
+      from = near ? n : d.stick === 'wall' ? new THREE.Vector3(0, 0, 1).applyQuaternion(o.q).setY(0).normalize() : n;
+    }
+    if (from.lengthSq() > 0.5) {
+      const turn = d.stick === 'wall'
+        ? new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(n.x, n.z) - Math.atan2(from.x, from.z))
+        : new THREE.Quaternion().setFromUnitVectors(from, n);
+      q.premultiply(turn);
+    }
+  }
+  const cs = plCorners(d.box, q), c = d.box.getCenter(new THREE.Vector3()).applyQuaternion(q);
+  const min = Math.min(...cs.map((v) => v.dot(n)));
+  return { n, q, p: h.point.clone().sub(c).addScaledVector(n, c.dot(n) - min) };
+}
+
+function plSnap(v, free) {
+  if (!pl.grid || free) return;
+  const org = worldActive ? toThreePos(worldOrigin) : new THREE.Vector3();
+  for (const a of ['x', 'z']) v[a] = Math.round((v[a] + org[a]) / pl.grid) * pl.grid - org[a];
+}
+
+/** Bündig an Wände und Nachbarn, wenn die Lücke klein ist. */
+function plMagnet(o, box) {
+  const mid = box.getCenter(new THREE.Vector3()).applyQuaternion(o.quaternion).add(o.position), size = box.getSize(new THREE.Vector3());
+  for (const a of ['x', 'z']) {
+    let best = null;
+    for (const s of [1, -1]) {
+      const dir = new THREE.Vector3(a === 'x' ? s : 0, 0, a === 'z' ? s : 0).applyQuaternion(o.quaternion);
+      if (Math.abs(dir.y) > 0.1) continue;
+      dir.setY(0).normalize();
+      const h = plCast(mid, dir, size[a] / 2 + 0.12, (n) => n.dot(dir) < -0.98);
+      const gap = h ? h.distance - size[a] / 2 : null;
+      if (gap !== null && gap > -0.1 && (!best || Math.abs(gap) < Math.abs(best.gap))) best = { gap, dir };
+    }
+    if (best) { o.position.addScaledVector(best.dir, best.gap); mid.addScaledVector(best.dir, best.gap); }
+  }
+}
+
+function plMove() {
+  const d = pl.drag;
+  if (!d || !d.queued || !pl.start || !pl.start.length) return;
+  const e = d.queued; d.queued = null;
+  const s = pl.start[0], o = s.o, m = d.ndc(e.x, e.y);
+  if (d.stick === 'wall' || d.stick === 'body') {
+    const t = plTouch(d, m);
+    if (!t) return;
+    // Kleinen Abstand vom Anfang behalten (z. B. leicht in die Karosserie eingelassen)
+    const rest = d.base ? s.p.clone().sub(d.base.p) : new THREE.Vector3();
+    const deep = d.base ? rest.dot(d.base.n) : 0;
+    o.quaternion.copy(t.q); o.position.copy(t.p);
+    if (rest.length() < 0.3) { if (d.stick === 'body') o.position.addScaledVector(t.n, deep); }
+    if (d.stick === 'body' && pl.grid && !e.ctrl) for (const a of ['x', 'z']) o.position[a] = Math.round(o.position[a] / pl.grid) * pl.grid;
+    if (d.stick === 'wall' && pl.grid && !e.ctrl) o.position.y = Math.round(o.position.y / pl.grid) * pl.grid;
+  } else {
+    const ray = new THREE.Raycaster(); ray.setFromCamera(m, camera);
+    const on = new THREE.Vector3();
+    if (Math.abs(ray.ray.direction.y) < 0.03 || !ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -d.grab.y), on)) return;
+    if (on.distanceTo(d.grab) > (worldActive ? 400 : 60)) return;
+    o.quaternion.copy(s.q);
+    o.position.set(s.p.x + on.x - d.grab.x, o.position.y, s.p.z + on.z - d.grab.z);
+    plSnap(o.position, e.ctrl);
+    if (d.stick === 'floor') {
+      const c = d.box.getCenter(new THREE.Vector3()).applyQuaternion(o.quaternion).add(o.position);
+      const up = plSupport(worldActive ? o.position.x : c.x, o.position.y + d.low + (worldActive ? 6 : 1.1), worldActive ? o.position.z : c.z);
+      if (up) o.position.y = up.point.y - d.low;
+    }
+  }
+  if (d.wheel) o.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), d.wheel));
+  if (pl.magnet && !worldActive && !pl.grid && !e.ctrl && d.stick === 'floor') plMagnet(o, d.box);
+  plFollow();
+  if (worldActive && worldOnChange) worldOnChange(worldGta(worldObj));
+}
+
+function plHook() {
+  if (pl.hooked || !renderer) return;
+  pl.hooked = true;
+  const el = renderer.domElement;
+  const ready = (e) => !live && e.button === 0 && !e.shiftKey && ((worldActive && worldObj && worldMode === 'drag') || (!worldActive && pl.on && pl.mode === 'drag' && sceneRoot));
+  el.addEventListener('pointerdown', (e) => {
+    pl.swallow = false;
+    if (!ready(e)) return;
+    const d = plBegin(e);
+    if (!d) return;
+    pl.drag = d;
+    controls.enabled = false;
+    try { el.setPointerCapture(e.pointerId); } catch { /* künstlicher Zeiger */ }
+  }, true);
+  el.addEventListener('pointermove', (e) => {
+    const d = pl.drag;
+    if (!d) return;
+    if (!d.moved && Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) < 5) return;
+    d.moved = true; pl.swallow = true;
+    const first = !d.queued;
+    d.queued = { x: e.clientX, y: e.clientY, ctrl: e.ctrlKey };
+    d.last = d.queued;
+    if (first) requestAnimationFrame(plMove);
+  }, true);
+  const end = () => {
+    const d = pl.drag;
+    if (!d) return;
+    plMove();
+    pl.drag = null;
+    controls.enabled = true;
+    if (d.moved) { plCommit(); setTimeout(() => { pl.swallow = false; }, 0); } else pl.start = null;
+  };
+  el.addEventListener('pointerup', end, true);
+  el.addEventListener('pointercancel', end, true);
+  // Beim Ziehen dreht das Mausrad das Objekt
+  el.addEventListener('wheel', (e) => {
+    const d = pl.drag;
+    if (!d) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    d.moved = true; pl.swallow = true;
+    d.wheel += (Math.sign(e.deltaY) * (pl.angle || 15) * Math.PI) / 180;
+    d.queued = d.last || { x: d.x, y: d.y, ctrl: false };
+    requestAnimationFrame(plMove);
+  }, { capture: true, passive: false });
+}
+
+/** Mit den Pfeiltasten: rechts/vor aus Sicht der Kamera, auf die nächste Achse gelegt; hoch = Höhe. */
+function sceneNudge(right, fwd, up, step) {
+  const f = controls.target.clone().sub(camera.position).setY(0);
+  const ahead = Math.abs(f.x) > Math.abs(f.z) ? new THREE.Vector3(Math.sign(f.x) || 1, 0, 0) : new THREE.Vector3(0, 0, Math.sign(f.z) || -1);
+  const side = new THREE.Vector3(-ahead.z, 0, ahead.x);
+  return plChange((o) => { o.position.addScaledVector(side, right * step).addScaledVector(ahead, fwd * step); o.position.y += up * step; });
+}
+/** Drehen um die Hochachse, alle zusammen um das zuletzt gewählte Objekt. */
+function sceneTurn(deg) { return plChange((o) => { o.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (deg * Math.PI) / 180)); }); }
+/** Auf die Fläche darunter stellen. */
+function sceneDrop() {
+  return plChange((o) => {
+    const b = plBox(o), low = Math.min(...plCorners(b, o.quaternion).map((c) => c.y)), c = b.getCenter(new THREE.Vector3()).applyQuaternion(o.quaternion).add(o.position);
+    const h = plSupport(c.x, o.position.y + low + 0.5, c.z) || plSupport(c.x, c.y + 0.5, c.z);
+    if (!h) return false;
+    o.position.y = h.point.y - low;
+  });
+}
+/** Mit der Rückseite (GTA: +Y) an die Wand, sonst an die nächste. */
+function sceneToWall() {
+  return plChange((o) => {
+    const b = plBox(o), size = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3()).applyQuaternion(o.quaternion).add(o.position);
+    let best = null;
+    for (const [i, v] of [[0, 0, -1], [1, 0, 0], [-1, 0, 0], [0, 0, 1]].entries()) {
+      const dir = new THREE.Vector3(...v).applyQuaternion(o.quaternion).setY(0).normalize();
+      const h = plCast(c, dir, 15, (n) => Math.abs(n.y) < 0.3);
+      if (!h) continue;
+      const gap = h.distance - (v[0] ? size.x : size.z) / 2, cost = i ? gap * 2.5 + 0.5 : gap;
+      if (!best || cost < best.cost) best = { cost, gap, dir };
+    }
+    if (!best) return false;
+    o.position.addScaledVector(best.dir, best.gap);
+  });
+}
+/** Objekt und alles, was darauf steht oder liegt. */
+function sceneStack(id) {
+  const o = plFind(id);
+  if (!o) return;
+  const more = plOn(o).map((c) => c.userData.entityId);
+  sceneSelect(id, more);
+  return more.length;
+}
+
+/** Blickrichtung: oben, vorne, hinten, links, rechts – auf die Auswahl oder die ganze Szene. */
+function sceneView(side) {
+  if (!sceneRoot) return;
+  const objs = plObjs(), box = new THREE.Box3();
+  if (objs.length) for (const o of objs) box.expandByObject(o); else { fitScene(); box.setFromCenterAndSize(controls.target, new THREE.Vector3(1, 1, 1)); }
+  const c = box.getCenter(new THREE.Vector3());
+  const dist = objs.length ? Math.max(box.getSize(new THREE.Vector3()).length() * 1.8, 3) : camera.position.distanceTo(controls.target);
+  const dir = { oben: [0, 1, 0.001], vorne: [0, 0.12, -1], hinten: [0, 0.12, 1], links: [-1, 0.12, 0], rechts: [1, 0.12, 0] }[side];
+  controls.target.copy(c);
+  camera.position.copy(c).addScaledVector(new THREE.Vector3(...dir).normalize(), dist);
+  controls.update();
+  needsRender = true;
+}
+/** Alles über dieser Höhe (GTA-Z) wegschneiden, damit man von oben in den Raum sieht. */
+function sceneCut(z) {
+  pl.cut = z == null ? null : new THREE.Plane(new THREE.Vector3(0, -1, 0), z);
+  if (renderer) renderer.clippingPlanes = pl.cut ? [pl.cut] : [];
+  needsRender = true;
+}
+/** Höhenbereich der sichtbaren Szene. */
+function sceneRange() {
+  if (!sceneRoot) return [0, 3];
+  const box = new THREE.Box3();
+  for (const o of sceneRoot.children) if (o.visible) box.expandByObject(o);
+  return box.isEmpty() ? [0, 3] : [box.min.y, box.max.y];
+}
+
+function sceneOn(pick, moved) { sceneEdit(null); onPick = pick; onMoved = moved; }
 
 // ================================================================ Animationsmodus
 // Freemode-Körper als Skin-Modell (Bones mit userData.tag), YCD-Spuren werden als AnimationClip abgespielt.
@@ -879,6 +1278,7 @@ function worldShow(origin, { fromScene = false } = {}) {
     return;
   }
   mapHide();
+  sceneCut(null);
   const captured = fromScene && sceneRoot ? sceneRoot.clone(true) : null;
   worldSaved = { sceneRoot, onMoved, bg: scene.background, near: camera.near, far: camera.far, minD: controls.minDistance, maxD: controls.maxDistance, maxPolar: controls.maxPolarAngle };
   if (tctrl) tctrl.detach();
@@ -959,14 +1359,16 @@ function worldSetObject(pos, heading, box) {
   g.rotation.set(0, (heading * Math.PI) / 180, 0, 'YXZ');
   worldObj = g;
   scene.add(g);
-  worldModeSet('translate');
-  tctrl.attach(g);
+  plHook();
+  worldModeSet(worldMode);
   needsRender = true;
 }
 
+let worldMode = 'drag';
 function worldModeSet(mode) {
   ensureTransformControls();
-  tctrl.setMode(mode);
+  worldMode = mode;
+  if (mode === 'drag') tctrl.detach(); else { tctrl.attach(worldObj); tctrl.setMode(mode); }
   tctrl.setSpace(mode === 'rotate' ? 'local' : 'world');
   tctrl.showX = mode !== 'rotate'; tctrl.showZ = mode !== 'rotate'; tctrl.showY = true;
   if (!worldChangeHooked) {
@@ -1153,9 +1555,9 @@ function setPointMarkers(points, color = '#ffcc00') {
   needsRender = true;
 }
 
-const api = { worldShow, worldAdd, worldSetObject, worldModeSet, worldSnap, worldSetValues, worldFocusObject, worldHide, worldOn, worldHas, worldPick, worldMark, worldView, mapPins, mapShow, mapHide, mapFocus, mapSetMarker, mapOn, mapIsActive, animLoadRig, animSetClip, animPlay, animSeek, animSpeed, animSetLoop, animSetFollow, animOn, animState, animHasRig, animFit, animDispose, renderNow: () => { controls.update(); if (live && live.before) live.before(); renderer.render(scene, camera); if (live && live.after) live.after(); },
+const api = { sceneEdit, sceneEditSet, sceneSelection: () => [...pl.ids], sceneNudge, sceneTurn, sceneDrop, sceneToWall, sceneView, sceneCut, sceneRange, sceneStack, sceneIds,  worldShow, worldAdd, worldSetObject, worldModeSet, worldSnap, worldSetValues, worldFocusObject, worldHide, worldOn, worldHas, worldPick, worldMark, worldView, mapPins, mapShow, mapHide, mapFocus, mapSetMarker, mapOn, mapIsActive, animLoadRig, animSetClip, animPlay, animSeek, animSpeed, animSetLoop, animSetFollow, animOn, animState, animHasRig, animFit, animDispose, renderNow: () => { controls.update(); if (live && live.before) live.before(); renderer.render(scene, camera); if (live && live.after) live.after(); },
   sceneLoad, sceneSelect, sceneFocus, sceneMode, sceneUpdate, sceneFilter, sceneSetCollision, sceneOn, sceneClear, fitObject: () => fitScene(),
-   setMainOffset, setMainUv, setGround, fitAll, mount, pickPoint, setPointMarkers, load, loadOverlay, clearOverlay, clear, setExtras, setPaint, resetView, view, debugInfo };
+   setMainOffset, setMainUv, setGround, fitAll, mount, pickPoint, setPointMarkers, load, loadOverlay, clearOverlay, clear, loadObject, setExtras, setPaint, resetView, view, debugInfo };
 const always = new Set(['renderNow', 'resetView', 'view', 'debugInfo']);
 window.Viewer3D = Object.fromEntries(Object.entries(api).map(([k, f]) => [k, always.has(k) ? f : (...a) => (live ? undefined : f(...a))]));
 /** Platz im Fenster und Kamera merken; die zurückgegebene Funktion stellt beides wieder her (falls der Platz noch da ist). */
@@ -1176,5 +1578,5 @@ window.Viewer3D.keepPlace = keepPlace;
 /** Für den Live-Editor: Zugriff auf die Szene und alle Funktionen an der Sperre vorbei. */
 window.Viewer3D.core = core;
 window.Viewer3D.raw = api;
-window.Viewer3D.setLive = (hooks) => { live = hooks; needsRender = true; };
+window.Viewer3D.setLive = (hooks) => { live = hooks; if (renderer) renderer.clippingPlanes = hooks ? [] : pl.cut ? [pl.cut] : []; needsRender = true; };
 window.dispatchEvent(new Event('viewer3d-ready'));

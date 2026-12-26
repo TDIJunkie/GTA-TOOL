@@ -139,11 +139,8 @@ public static class Model3D
         for (int i = 0; i < n; i++) Abs(i, 0);
 
         var b = new Builder { RigBones = bones, RigAbs = abs };
-        for (int k = 0; k < models.Count; k++)
+        void AddTextures(string yt)
         {
-            var mf = models[k];
-            if (!File.Exists(mf)) continue;
-            var yt = k < ytds.Count ? ytds[k] : null;
             if (!string.IsNullOrEmpty(yt) && File.Exists(yt))
             {
                 try
@@ -155,6 +152,14 @@ public static class Model3D
                 }
                 catch (Exception ex) { Program.Log($"Rig-Textur {yt}: {ex.Message}"); }
             }
+        }
+        // Texturdateien ohne eigenes Modell (z. B. Einzelteile bei Hunden) gelten für alle Modelle
+        for (int k = models.Count; k < ytds.Count; k++) AddTextures(ytds[k]);
+        for (int k = 0; k < models.Count; k++)
+        {
+            var mf = models[k];
+            if (!File.Exists(mf)) continue;
+            AddTextures(k < ytds.Count ? ytds[k] : null);
             try
             {
                 var ydd = new YddFile();

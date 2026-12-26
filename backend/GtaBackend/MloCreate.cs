@@ -27,7 +27,7 @@ public static class MloCreate
     const uint GuidBase = 0x6A7A0000;
     internal static bool IsToolGuid(uint g) => (g & 0xFFFF0000) == GuidBase;
 
-    class Kept { public string Arch; public float[] Pos; public float[] Rot; public float Sxy, Sz, Lod; public uint Flags, Guid; }
+    class Kept { public string Arch; public float[] Pos; public float[] Rot; public float Sxy, Sz, Lod; public uint Flags, Guid; public string Room; }
 
     /// <summary>Im MLO Studio eingefügte Objekte aus der bisherigen YTYP übernehmen.</summary>
     static List<Kept> KeptEntities(string ytypFile, string mloName)
@@ -40,16 +40,19 @@ public static class MloCreate
             y.Load(File.ReadAllBytes(ytypFile));
             var h = JenkHash.GenHash(mloName);
             var mlo = y.AllArchetypes?.OfType<MloArchetype>().FirstOrDefault(a => a._BaseArchetypeDef.name.Hash == h);
+            var roomOf = new Dictionary<uint, string>();
+            foreach (var rm in mlo?.rooms ?? Array.Empty<MCMloRoomDef>()) foreach (var a in rm.AttachedObjects ?? Array.Empty<uint>()) roomOf.TryAdd(a, rm.RoomName);
+            uint at = 0;
             foreach (var e in mlo?.entities ?? Array.Empty<MCEntityDef>())
             {
-                var d = e._Data;
+                var d = e._Data; uint me = at++;
                 if (IsToolGuid(d.guid)) continue;
                 var nm = JenkIndex.TryGetString(d.archetypeName.Hash);
                 if (string.IsNullOrEmpty(nm)) nm = Props.NameOf(d.archetypeName.Hash) ?? $"hash_{d.archetypeName.Hash:X8}";
                 res.Add(new Kept
                 {
                     Arch = nm, Pos = new[] { d.position.X, d.position.Y, d.position.Z }, Rot = new[] { d.rotation.X, d.rotation.Y, d.rotation.Z, d.rotation.W },
-                    Sxy = d.scaleXY, Sz = d.scaleZ, Lod = d.lodDist, Flags = d.flags, Guid = d.guid,
+                    Sxy = d.scaleXY, Sz = d.scaleZ, Lod = d.lodDist, Flags = d.flags, Guid = d.guid, Room = roomOf.GetValueOrDefault(me),
                 });
             }
         }
@@ -158,6 +161,16 @@ public static class MloCreate
                 k.Pos = new[] { p.X, p.Y, p.Z }; k.Rot = new[] { q.X, q.Y, q.Z, q.W };
             }
         if (move is { } mc && !mc.IsIdentity) Collision.Move(Path.Combine(s, name + MloPack.ExtraSuffix + ".ybn"), mc, backupDir);   // im Live-Editor eingefügte Teile ebenso
+        // Jedes Objekt bleibt in seinem Raum; erst wenn es dort nicht mehr hineinpasst, entscheidet die Position
+        int RoomFor(Kept k)
+        {
+            bool In(int ri, float e) => Enumerable.Range(0, 3).All(a => k.Pos[a] >= data.rooms[ri].min[a] - e && k.Pos[a] <= data.rooms[ri].max[a] + e);
+            int same = k.Room == null ? -1 : data.rooms.FindIndex(o => string.Equals(o.name, k.Room, StringComparison.OrdinalIgnoreCase));
+            if (same >= 0 && In(same, 0.35f)) return same + 1;
+            for (int ri = 0; ri < data.rooms.Count; ri++) if (In(ri, 0.05f)) return ri + 1;
+            return same >= 0 ? same + 1 : Furnish.IsOurs(k.Guid) ? -1 : 1;
+        }
+        kept.RemoveAll(k => RoomFor(k) < 0);      // Einrichtung des Tools in einem Raum, den es nicht mehr gibt
         float lodShell = Math.Max(200, data.lodDist), lodDoor = Math.Max(100, data.lodDist);
 
         // ---------------- YTYP
@@ -253,15 +266,7 @@ public static class MloCreate
         for (int i = 0; i < data.objects.Count; i++) attached[Math.Clamp(data.objects[i].room, 0, nRooms - 1)].Add(own + i);
         for (int i = 0; i < kept.Count; i++)
         {
-            var p = kept[i].Pos;
-            int r = 1;
-            for (int ri = 0; ri < data.rooms.Count; ri++)
-            {
-                var rm = data.rooms[ri];
-                bool inside = true;
-                for (int k = 0; k < 3; k++) inside &= p[k] >= rm.min[k] - 0.05f && p[k] <= rm.max[k] + 0.05f;
-                if (inside) { r = ri + 1; break; }
-            }
+            int r = RoomFor(kept[i]);
             attached[Math.Min(r, nRooms - 1)].Add(own + data.objects.Count + i);
         }
         var portalCount = new int[nRooms];

@@ -88,6 +88,14 @@ public static class Collision
         }
     }
 
+    /// <summary>Nur die Dreiecke, die zu einem Raum des Interiors gehören (Raumnummer im Material).</summary>
+    internal static void TessellateRoom(Bounds b, Matrix parent, int room, Action<Vector3, Vector3, Vector3> tri)
+    {
+        if (b is BoundComposite c) { var m = b.Parent != null ? Clean(b.Transform) * parent : parent; foreach (var k in c.Children?.data_items ?? Array.Empty<Bounds>()) TessellateRoom(k, m, room, tri); }
+        else if (b is BoundGeometry g) { for (int i = 0; i < (g.Polygons?.Length ?? 0); i++) if (g.GetMaterial(i).RoomId == room) Polygon(g, g.Polygons[i], parent, tri); }
+        else if (b != null && b.RoomId == room) Tessellate(b, parent, tri);
+    }
+
     internal static void TessellatePolygon(BoundGeometry g, BoundPolygon p, Action<Vector3, Vector3, Vector3> tri) => Polygon(g, p, Matrix.Identity, tri);
 
     static void Polygon(BoundGeometry g, BoundPolygon p, Matrix m, Action<Vector3, Vector3, Vector3> tri)

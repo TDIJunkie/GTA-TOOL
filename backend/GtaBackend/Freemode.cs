@@ -17,7 +17,7 @@ public static class Freemode
 
     static readonly Dictionary<string, RpfFile> OpenArchives = new(StringComparer.OrdinalIgnoreCase);
 
-    static RpfFile Archive(string path)
+    internal static RpfFile Archive(string path)
     {
         if (OpenArchives.TryGetValue(path, out var r)) return r;
         r = new RpfFile(path, Path.GetFileName(path));
@@ -26,7 +26,7 @@ public static class Freemode
         return r;
     }
 
-    static IEnumerable<(RpfFile owner, RpfFileEntry entry)> Walk(RpfFile f)
+    internal static IEnumerable<(RpfFile owner, RpfFileEntry entry)> Walk(RpfFile f)
     {
         foreach (var e in f.AllEntries ?? new List<RpfEntry>())
             if (e is RpfFileEntry fe) yield return (f, fe);
@@ -34,14 +34,14 @@ public static class Freemode
             foreach (var x in Walk(c)) yield return x;
     }
 
-    static byte[] Extract(RpfFile owner, RpfFileEntry fe)
+    internal static byte[] Extract(RpfFile owner, RpfFileEntry fe)
     {
         var data = owner.ExtractFile(fe);
         if (data != null && fe is RpfResourceFileEntry rr) data = ResourceBuilder.AddResourceHeader(rr, ResourceBuilder.Compress(data));
         return data;
     }
 
-    static void RequireGta(string gtaPath)
+    internal static void RequireGta(string gtaPath)
     {
         if (string.IsNullOrEmpty(gtaPath) || !File.Exists(Path.Combine(gtaPath, "GTA5.exe")))
             throw new UserError("Bitte in den Einstellungen den GTA-V-Ordner (mit GTA5.exe) angeben.");

@@ -11,7 +11,7 @@ namespace GtaBackend;
 /// </summary>
 public static class Mlo
 {
-    static string Stream(string sessionDir) => Path.Combine(sessionDir, "stream");
+    internal static string Stream(string sessionDir) => Path.Combine(sessionDir, "stream");
 
     internal static YtypFile LoadYtyp(string file)
     {
@@ -45,7 +45,7 @@ public static class Mlo
     static float[] V3(Vector3 v) => new[] { v.X, v.Y, v.Z };
     static float[] Q(Quaternion q) => new[] { q.X, q.Y, q.Z, q.W };
 
-    static string ArchName(MetaHash h)
+    internal static string ArchName(MetaHash h)
     {
         var s = h.ToString();
         bool unknown = s.StartsWith("hash_", StringComparison.OrdinalIgnoreCase) || s.StartsWith("0x") || s.All(char.IsDigit);
@@ -55,9 +55,9 @@ public static class Mlo
 
     // ------------------------------------------------------------------ Übersicht
 
-    class PackArch { public string Name; public string Ytyp; public string Model; public string Txd; public bool IsMlo; }
+    internal class PackArch { public string Name; public string Ytyp; public string Model; public string Txd; public bool IsMlo; }
 
-    static Dictionary<string, PackArch> PackArchetypes(string sessionDir)
+    internal static Dictionary<string, PackArch> PackArchetypes(string sessionDir)
     {
         RegisterNames(sessionDir);
         var map = new Dictionary<string, PackArch>(StringComparer.OrdinalIgnoreCase);
@@ -158,7 +158,7 @@ public static class Mlo
 
     // ------------------------------------------------------------------ Szene eines MLO
 
-    static (YtypFile ytyp, MloArchetype mlo, string file) Find(string sessionDir, string key)
+    internal static (YtypFile ytyp, MloArchetype mlo, string file) Find(string sessionDir, string key)
     {
         var parts = key.Split('|');
         var file = Path.Combine(sessionDir, parts[0]);
@@ -171,7 +171,7 @@ public static class Mlo
     }
 
     /// <summary>Alle Objekte: Index "e:3" (Hauptliste) oder "s:1:4" (Objekt-Set 1, Objekt 4).</summary>
-    static IEnumerable<(string id, MCEntityDef ent, string set)> AllEntities(MloArchetype m)
+    internal static IEnumerable<(string id, MCEntityDef ent, string set)> AllEntities(MloArchetype m)
     {
         for (int i = 0; i < (m.entities?.Length ?? 0); i++) yield return ($"e:{i}", m.entities[i], null);
         for (int s = 0; s < (m.entitySets?.Length ?? 0); s++)
@@ -181,7 +181,7 @@ public static class Mlo
         }
     }
 
-    static int RoomOf(MloArchetype m, int entityIndex)
+    internal static int RoomOf(MloArchetype m, int entityIndex)
     {
         if (m.rooms == null) return -1;
         for (int r = 0; r < m.rooms.Length; r++)
@@ -320,7 +320,7 @@ public static class Mlo
 
     // ------------------------------------------------------------------ Bearbeiten
 
-    static void SaveYtyp(YtypFile y, string file, string backupDir)
+    internal static void SaveYtyp(YtypFile y, string file, string backupDir)
     {
         var bytes = y.Save();
         Session.Backup(file, backupDir);
@@ -349,27 +349,32 @@ public static class Mlo
         return new { ok = true };
     }
 
+    /// <summary>Objekt aus der Hauptliste nehmen; Räume und Portale zählen danach richtig weiter.</summary>
+    internal static void RemoveEntity(MloArchetype m, int idx)
+    {
+        var list = m.entities.ToList();
+        list.RemoveAt(idx);
+        m.entities = list.ToArray();
+        // Raum-Zuordnungen nachziehen (Indizes verschieben sich)
+        foreach (var r in m.rooms ?? Array.Empty<MCMloRoomDef>())
+        {
+            if (r.AttachedObjects == null) continue;
+            r.AttachedObjects = r.AttachedObjects.Where(o => o != idx).Select(o => o > idx ? o - 1 : o).ToArray();
+        }
+        foreach (var p in m.portals ?? Array.Empty<MCMloPortalDef>())
+        {
+            if (p.AttachedObjects == null) continue;
+            p.AttachedObjects = p.AttachedObjects.Where(o => o != idx).Select(o => o > idx ? o - 1 : o).ToArray();
+        }
+        for (int i = 0; i < m.entities.Length; i++) m.entities[i].Index = i;
+    }
+
     public static object DeleteEntity(string sessionDir, string key, string id, string backupDir)
     {
         var (y, m, file) = Find(sessionDir, key);
         if (id.StartsWith("e:"))
         {
-            int idx = int.Parse(id[2..]);
-            var list = m.entities.ToList();
-            list.RemoveAt(idx);
-            m.entities = list.ToArray();
-            // Raum-Zuordnungen nachziehen (Indizes verschieben sich)
-            foreach (var r in m.rooms ?? Array.Empty<MCMloRoomDef>())
-            {
-                if (r.AttachedObjects == null) continue;
-                r.AttachedObjects = r.AttachedObjects.Where(o => o != idx).Select(o => o > idx ? o - 1 : o).ToArray();
-            }
-            foreach (var p in m.portals ?? Array.Empty<MCMloPortalDef>())
-            {
-                if (p.AttachedObjects == null) continue;
-                p.AttachedObjects = p.AttachedObjects.Where(o => o != idx).Select(o => o > idx ? o - 1 : o).ToArray();
-            }
-            for (int i = 0; i < m.entities.Length; i++) m.entities[i].Index = i;
+            RemoveEntity(m, int.Parse(id[2..]));
         }
         else
         {

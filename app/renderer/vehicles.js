@@ -234,20 +234,24 @@ const VehicleStudio = (() => {
     return { vehicle: null, part: null, name: base(file).replace(/\.yft$/, ''), encrypted: o && o.encrypted, size: o && o.size, label: 'Modell' };
   }
 
+  let renderNo = 0;
   async function render(keepScroll = false, flashName = null) {
-    const c = $('vs-content');
+    const c = $('vs-content'), my = ++renderNo;
     const scroll = c.scrollTop;
     const s = S.sel || { type: 'overview' };
     c.innerHTML = '';
-    if (s.type === 'overview') c.append(viewOverview());
-    else if (s.type === 'vehicle') c.append(viewVehicle(vehicleOf(s.vehicle)));
-    else if (s.type === 'model') c.append(await viewModel(s));
-    else if (s.type === 'ytd') c.append(await viewYtd(s.file, flashName));
-    else if (s.type === 'meta') c.append(viewMeta());
-    else if (s.type === 'livery') c.append(await viewLivery(vehicleOf(s.vehicle)));
-    else if (s.type === 'equip') c.append(await viewEquip(vehicleOf(s.vehicle)));
-    else if (s.type === 'sound') c.append(await viewSound(s.vehicle ? vehicleOf(s.vehicle) : null));
-    else c.append(viewOther(s.file));
+    let view;
+    if (s.type === 'overview') view = viewOverview();
+    else if (s.type === 'vehicle') view = viewVehicle(vehicleOf(s.vehicle));
+    else if (s.type === 'model') view = await viewModel(s);
+    else if (s.type === 'ytd') view = await viewYtd(s.file, flashName);
+    else if (s.type === 'meta') view = viewMeta();
+    else if (s.type === 'livery') view = await viewLivery(vehicleOf(s.vehicle));
+    else if (s.type === 'equip') view = await viewEquip(vehicleOf(s.vehicle));
+    else if (s.type === 'sound') view = await viewSound(s.vehicle ? vehicleOf(s.vehicle) : null);
+    else view = viewOther(s.file);
+    if (my !== renderNo) return;      // inzwischen wurde schon neu aufgebaut
+    c.replaceChildren(view);
     if (keepScroll) c.scrollTop = scroll;
     const vEl = c.querySelector('.viewer');
     if (vEl && vEl._spec) attachViewer(vEl);
@@ -1156,12 +1160,25 @@ const VehicleStudio = (() => {
   }
 
   let placeSeq = 0;
+  /** Vor jeder Änderung an den aufgesetzten Teilen: Stand für „Rückgängig“ merken. */
+  function placeStep(place) { (place.undo || (place.undo = [])).push(JSON.stringify(place.parts)); if (place.undo.length > 60) place.undo.shift(); place.redo = []; }
+  function placeUndo(place, redo) {
+    const from = (redo ? place.redo : place.undo) || [];
+    if (!from.length) return;
+    const to = redo ? 'undo' : 'redo';
+    (place[to] || (place[to] = [])).push(JSON.stringify(place.parts));
+    place.parts = JSON.parse(from.pop());
+    if (!place.parts.some((p) => p.id === place.sel)) place.sel = null;
+    render(true);
+  }
+  const round3 = (a) => a.map((n) => Math.round(n * 1000) / 1000);
 
   /** Teil zur Platzier-Liste: Startposition = Bone des Tuningteils (z. B. Dach), sonst Fahrzeugmitte. */
   function addPlacePart(v, info, place, part) {
     const bones = (info.modelInfo && info.modelInfo.bones) || [];
     const b = part.bone && bones.find((x) => x.name && x.name.toLowerCase() === part.bone.toLowerCase());
     const p = { id: `teil${++placeSeq}`, file: part.file, name: part.name, ytds: part.ytds || [], pos: b && b.pos ? [...b.pos] : [0, 0, 0], rot: [0, 0, 0, 1], always: true };
+    placeStep(place);
     place.parts.push(p);
     place.sel = p.id;
     render(true);
@@ -1220,7 +1237,7 @@ const VehicleStudio = (() => {
       title: '🧩 Teil aufs Auto setzen',
       wide: true,
       body: h('div',
-        h('p.muted', 'Wähle ein Teil – z. B. Lichtbalken, Gitter, Rufnummer oder Rammschutz. Danach im 3D-Fenster mit Pfeilen (verschieben) und Ringen (drehen) platzieren.'),
+        h('p.muted', 'Wähle ein Teil – z. B. Lichtbalken, Gitter, Rufnummer oder Rammschutz. Danach ziehst du es im 3D-Fenster mit der Maus an die richtige Stelle – es bleibt dabei auf der Karosserie.'),
         search, list,
         h('div.row.gap-s', { style: { marginTop: '10px' } },
           h('button.btn', {
@@ -1240,19 +1257,32 @@ const VehicleStudio = (() => {
   /** 3D: Auto (gesperrt) + Teile als verschiebbare Objekte. */
   function placeViewer(v, spec, place) {
     const V = () => window.Viewer3D;
-    const modeBtn = (mode, label) => h(`button.btn.small${place.mode === mode ? '.primary' : ''}`, {
-      onclick: (e) => {
-        place.mode = mode;
-        if (V()) V().sceneMode(mode);
-        e.currentTarget.parentNode.querySelectorAll('.btn.small').forEach((b) => b.classList.toggle('primary', b === e.currentTarget));
-      },
-    }, label);
     const status = h('div.viewer-status', 'Auto und Teile werden geladen …');
     const el = h('div.viewer.tall', status,
-      h('div.viewer-bar',
-        h('span.row.gap-s', modeBtn('translate', '✥ Verschieben'), modeBtn('rotate', '⟳ Drehen')),
-        h('button.btn.small', { onclick: () => V() && V().fitObject() }, '⟲ Ansicht'),
-        h('span.viewer-hint', 'Klick aufs Teil: auswählen · Pfeile/Ringe ziehen · Rechte Maustaste: Ansicht verschieben')));
+      h('div.viewer-bar', h('span.viewer-hint', 'Klick: Teil wählen · Teil ziehen: über das Auto schieben · Mausrad dabei: drehen · daneben ziehen: Ansicht drehen')));
+    const part = (id) => place.parts.find((x) => x.id === id);
+    const copy = (ids, change) => {
+      placeStep(place);
+      const made = ids.map(part).filter(Boolean).map((p) => ({ ...p, ...change(p), id: `teil${++placeSeq}` }));
+      place.parts.push(...made);
+      place.sel = made.length ? made[0].id : null; place.picked = made.map((p) => p.id);
+      render(true);
+    };
+    const ed = Placer.create({
+      id: 'auto', viewer: el, side: h('div#vs-place-list.list'), stick: 'body', align: true, wall: false, magnet: false, carry: false,
+      sticks: [['body', 'Karosserie'], ['floor', 'Fläche darunter'], ['free', 'Nichts (Höhe bleibt)']],
+      commit: async (items) => { placeStep(place); for (const i of items) { const p = part(i.id); if (p) { p.pos = round3(i.pos); p.rot = i.rot; } } renderPlaceList(v, place); },
+      live: (id, pos, rot) => { const f = place.fields; if (f && f.id === id) [...pos, ...toEuler(rot)].forEach((n, k) => { f.inputs[k].value = n.toFixed(k < 3 ? 3 : 0); }); },
+      select: (id, ids) => { place.sel = id; place.picked = ids; renderPlaceList(v, place); },
+      remove: (ids) => { placeStep(place); place.parts = place.parts.filter((p) => !ids.includes(p.id)); place.sel = null; place.picked = []; render(true); },
+      duplicate: (ids) => copy(ids, (p) => ({ pos: round3([p.pos[0], p.pos[1], p.pos[2] + 0.15]) })),
+      undo: (redo) => placeUndo(place, redo),
+      undoState: () => ({ undo: (place.undo || []).length, redo: (place.redo || []).length }),
+      extra: [
+        { label: '⇋ Andere Seite', title: 'Gespiegelte Kopie auf die andere Autoseite setzen', run: (ids) => copy(ids, (p) => ({ pos: [-p.pos[0], p.pos[1], p.pos[2]], rot: [p.rot[0], -p.rot[1], -p.rot[2], p.rot[3]] })) },
+        { label: '↔ Mittig', title: 'Genau auf die Mitte des Autos', run: (ids) => { placeStep(place); for (const id of ids) { const p = part(id); p.pos = [0, p.pos[1], p.pos[2]]; V().sceneUpdate(id, { position: p.pos, rotation: p.rot, scale: [1, 1] }); } renderPlaceList(v, place); ed.refresh(); } },
+      ],
+    });
     el._scene = async () => {
       const token = ++preview.token;
       await viewerReady();
@@ -1273,28 +1303,22 @@ const VehicleStudio = (() => {
         await Vw.sceneLoad(items, ents, { keepCamera: keep });
         preview.sceneKey = v.model;
         preview.lastKey = null;
-        Vw.sceneMode(place.mode);
-        Vw.sceneOn((id) => { place.sel = id; renderPlaceList(v, place); }, (id, pos, rot) => {
-          const p = place.parts.find((x) => x.id === id);
-          if (!p) return;
-          p.pos = pos.map((n) => Math.round(n * 1000) / 1000);
-          p.rot = rot;
-          renderPlaceList(v, place);
-        });
-        if (place.sel) Vw.sceneSelect(place.sel);
+        if (place.sel) Vw.sceneSelect(place.sel, (place.picked || []).filter((id) => part(id)));
+        ed.attach();
         status.textContent = `${place.parts.length} Teil${place.parts.length === 1 ? '' : 'e'} – noch nicht eingebaut`;
       } catch (e) {
         status.textContent = `3D-Ansicht nicht möglich: ${e.message}`;
         status.classList.add('err');
       }
     };
-    return el;
+    return ed.el;
   }
 
   function renderPlaceList(v, place) {
     const box = document.getElementById('vs-place-list');
     if (!box) return;
     box.innerHTML = '';
+    place.fields = null;
     for (const p of place.parts) {
       const sel = p.id === place.sel;
       const row = h(`div.list-row${sel ? '.active' : ''}`, {
@@ -1302,31 +1326,27 @@ const VehicleStudio = (() => {
       }, h('span', '🧩'), h('div.grow', h('div.name', p.name), h('div.muted.small', `Position ${p.pos.map((n) => n.toFixed(2)).join(' / ')} · Drehung ${toEuler(p.rot).map((n) => n.toFixed(0) + '°').join(' / ')}`)),
       h('label.check.small', { title: 'Beim Spawnen immer dran (sonst im Spiel als Extra zuschaltbar)' },
         h('input', { type: 'checkbox', checked: p.always || null, onchange: (e) => { p.always = e.target.checked; } }), ' immer dran'),
-      h('button.btn.small', { title: 'Entfernen', onclick: () => { place.parts = place.parts.filter((x) => x !== p); if (place.sel === p.id) place.sel = null; render(true); } }, '✕'));
+      h('button.btn.small', { title: 'Entfernen', onclick: () => { placeStep(place); place.parts = place.parts.filter((x) => x !== p); if (place.sel === p.id) place.sel = null; render(true); } }, '✕'));
       box.append(row);
       if (sel) {
         const num = (val, step) => h('input.num', { type: 'number', step, value: Number(val).toFixed(step === '1' ? 0 : 3) });
         const eu = toEuler(p.rot);
         const px = num(p.pos[0], '0.01'), py = num(p.pos[1], '0.01'), pz = num(p.pos[2], '0.01');
         const rx = num(eu[0], '1'), ry = num(eu[1], '1'), rz = num(eu[2], '1');
+        place.fields = { id: p.id, inputs: [px, py, pz, rx, ry, rz] };
         const apply = () => {
+          placeStep(place);
           p.pos = [px, py, pz].map((i) => Number(i.value) || 0);
           p.rot = fromEuler(Number(rx.value) || 0, Number(ry.value) || 0, Number(rz.value) || 0);
           if (window.Viewer3D) window.Viewer3D.sceneUpdate(p.id, { position: p.pos, rotation: p.rot, scale: [1, 1] });
           renderPlaceList(v, place);
         };
         for (const i of [px, py, pz, rx, ry, rz]) i.addEventListener('change', apply);
-        const nudge = (axis, d) => { p.pos[axis] = Math.round((p.pos[axis] + d) * 1000) / 1000; if (window.Viewer3D) window.Viewer3D.sceneUpdate(p.id, { position: p.pos, rotation: p.rot, scale: [1, 1] }); renderPlaceList(v, place); };
         box.append(h('div.entity-panel',
           h('div.entity-grid',
             h('label', 'X (links/rechts)', px), h('label', 'Y (vorne/hinten)', py), h('label', 'Z (Höhe)', pz),
             h('label', 'Drehung X°', rx), h('label', 'Drehung Y°', ry), h('label', 'Drehung Z°', rz)),
-          h('div.row.gap-s.wrap',
-            h('span.muted.small', 'Feinjustieren (1 cm):'),
-            h('button.btn.small', { onclick: () => nudge(2, 0.01) }, '▲ höher'), h('button.btn.small', { onclick: () => nudge(2, -0.01) }, '▼ tiefer'),
-            h('button.btn.small', { onclick: () => nudge(1, 0.01) }, '⇧ vor'), h('button.btn.small', { onclick: () => nudge(1, -0.01) }, '⇩ zurück'),
-            h('button.btn.small', { onclick: () => nudge(0, -0.01) }, '⇦ links'), h('button.btn.small', { onclick: () => nudge(0, 0.01) }, '⇨ rechts'),
-            h('button.btn.small', { onclick: () => { p.pos = [0, p.pos[1], p.pos[2]]; apply(); px.value = '0.000'; } }, 'Mittig'))));
+          h('p.muted.small', 'Feinjustieren: Pfeiltasten und Bild auf/ab, mit Umschalt je 1 cm.')));
       }
     }
   }
@@ -1337,7 +1357,6 @@ const VehicleStudio = (() => {
         h('button.btn.small', { onclick: () => placePickDialog(v, info, place) }, '➕ Teil hinzufügen')),
       h('p.muted.small', 'Lichtbalken, Gitter, Rufnummer, Rammschutz … aus dem Paket, als Datei oder als GTA-Objekt aufs Auto setzen, verschieben und drehen. „Fest einbauen“ baut sie als Extras ins Modell – mit „immer dran“ spawnt das Auto direkt damit.'));
     if (!place.parts.length) return box;
-    box.append(h('div#vs-place-list.list'));
     box.append(h('div.row.gap-s.wrap', { style: { marginTop: '8px' } },
       h('button.btn.primary', {
         disabled: S.blender[v.model] === 'open' || null,
@@ -1360,7 +1379,7 @@ const VehicleStudio = (() => {
             delete S.equip[v.model];
             delete S.equipForm[v.model];
           }
-          place.parts = [];
+          place.parts = []; place.undo = []; place.redo = [];
           place.sel = null;
           toast(`✓ Eingebaut als Extra ${r.attached.map((a) => a.extra).join(', ')}${always.length ? ` · immer dran: ${always.join(', ')}` : ''}`, 'ok', 9000);
           await reanalyze();
@@ -1368,7 +1387,7 @@ const VehicleStudio = (() => {
           render(true);
         },
       }, '🔧 Fest einbauen'),
-      h('button.btn', { onclick: () => { place.parts = []; place.sel = null; render(true); } }, 'Alle verwerfen'),
+      h('button.btn', { onclick: () => { placeStep(place); place.parts = []; place.sel = null; render(true); } }, 'Alle verwerfen'),
       h('span.muted.small', 'Tipp: Blaulicht-Punkte für einen neuen Lichtbalken setzt du danach unten unter „Blaulicht-Punkte & Extras im Modell ändern“.')));
     setTimeout(() => renderPlaceList(v, place), 0);
     return box;
@@ -1400,7 +1419,7 @@ const VehicleStudio = (() => {
     const spec = carSpec(v);
     spec.main = { ...spec.main, hide: [...new Set([...(spec.main.hide || []), ...[...hidden].map(extraBone)])].sort() };
     if (f.lights && mi.sirens.length) spec.markers = { model: v.model, colors: f.colors };
-    const place = S.place[v.model] || (S.place[v.model] = { parts: [], sel: null, mode: 'translate' });
+    const place = S.place[v.model] || (S.place[v.model] = { parts: [], sel: null });
     const pick = S.sirenPick[v.model] || (S.sirenPick[v.model] = { active: false, mirror: true, points: [] });
     const vp = place.parts.length ? placeViewer(v, spec, place) : viewerPanel(spec);
     if (!place.parts.length && vp) vp._afterLoad = (V) => sirenPickSync(V, pick, v);

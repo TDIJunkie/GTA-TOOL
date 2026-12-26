@@ -86,6 +86,8 @@ public static class Clothing
         var o = (origin ?? "").Replace('\\', '/').ToLowerInvariant();
         var parts = o.Split('/');
         string ped = null, coll = null;
+        // Tiere aus einem ausgepackten RPF: a_c_husky/head_000_r.ydd → a_c_husky^head_000_r.ydd (Schreibweise von FiveM)
+        if (parts.Length > 1 && Regex.IsMatch(parts[^2], @"^a_c_\w+$")) return parts[^2] + "^" + lower;
         for (int i = parts.Length - 2; i >= 0 && ped == null; i--)
         {
             var fm = Regex.Match(parts[i], @"^(mp_[mf]_freemode_01)(?:_(.+))?$");

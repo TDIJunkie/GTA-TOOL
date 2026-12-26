@@ -18,7 +18,7 @@ const TEXCONV = isPacked ? path.join(ROOT, 'tools', 'texconv.exe') : path.join(R
 const BRIDGE = path.join(ROOT, 'blender', 'gta_tool_bridge.py');
 const TEMP_ROOT = path.join(os.tmpdir(), 'GTATool');
 
-const startView = process.argv.includes('--vehicle-studio') ? 'vehicles' : process.argv.includes('--clothing-studio') ? 'clothing' : process.argv.includes('--mlo-studio') ? 'mlo' : process.argv.includes('--anim-studio') ? 'anim' : process.argv.includes('--prop-studio') ? 'prop' : process.argv.includes('--weapon-studio') ? 'weapon' : 'start';
+const startView = process.argv.includes('--vehicle-studio') ? 'vehicles' : process.argv.includes('--clothing-studio') ? 'clothing' : process.argv.includes('--mlo-studio') ? 'mlo' : process.argv.includes('--anim-studio') ? 'anim' : process.argv.includes('--prop-studio') ? 'prop' : process.argv.includes('--weapon-studio') ? 'weapon' : process.argv.includes('--animal-studio') ? 'animal' : process.argv.includes('--wheel-studio') ? 'wheel' : 'start';
 const startFiles = process.argv.slice(1).filter((a) => !a.startsWith('--') && /\.(rpf|yft|ytd|meta)$/i.test(a) && fs.existsSync(a));
 
 let win = null;
@@ -300,7 +300,7 @@ async function loadKeys() {
 // ------------------------------------------------------------------ Sitzung (kein Projekt!)
 
 // Jede Oberfläche (Fahrzeuge, Kleidung) hat ihre eigene Sitzung; „sessionDir“ zeigt auf die aktive.
-const sessions = { vehicles: null, clothing: null, mlo: null, anim: null, prop: null, weapon: null };
+const sessions = { vehicles: null, clothing: null, mlo: null, anim: null, prop: null, weapon: null, animal: null, wheel: null };
 let activeStudio = 'vehicles';
 Object.defineProperty(globalThis, 'sessionDir', {
   get: () => sessions[activeStudio],
@@ -460,6 +460,10 @@ function registerIpc() {
       propfiles: { title: 'Props öffnen', properties: ['openFile', 'multiSelections'], filters: [{ name: 'GTA-Props', extensions: ['ydr', 'yft', 'ytd', 'ytyp', 'ybn', 'rpf', 'zip', 'rar', '7z'] }, { name: 'Alle Dateien', extensions: ['*'] }] },
       weaponfiles: { title: 'Waffen öffnen', properties: ['openFile', 'multiSelections'], filters: [{ name: 'GTA-Waffen', extensions: ['ydr', 'ytd', 'meta', 'xml', 'rpf', 'zip', 'rar', '7z', 'gxt2'] }, { name: 'Alle Dateien', extensions: ['*'] }] },
       animfiles: { title: 'Animationen öffnen', properties: ['openFile', 'multiSelections'], filters: [{ name: 'GTA-Animationen', extensions: ['ycd', 'xml', 'rpf', 'zip', 'rar', '7z'] }, { name: 'Alle Dateien', extensions: ['*'] }] },
+      wheelfiles: { title: 'Felgen öffnen', properties: ['openFile', 'multiSelections'], filters: [{ name: 'GTA-Felgen', extensions: ['ydr', 'meta', 'xml', 'rpf', 'zip', 'rar', '7z'] }] },
+      wheel3d: { title: '3D-Modell der Felge wählen', properties: ['openFile'], filters: [{ name: '3D-Modell', extensions: ['glb', 'fbx', 'obj', 'stl'] }] },
+      animalfiles: { title: 'Tier öffnen', properties: ['openFile', 'multiSelections'], filters: [{ name: 'GTA-Tiere', extensions: ['yft', 'ydd', 'ytd', 'ymt', 'ycd', 'meta', 'xml', 'rpf', 'zip', 'rar', '7z'] }, { name: 'Alle Dateien', extensions: ['*'] }] },
+      model3d: { title: '3D-Modell wählen', properties: ['openFile'], filters: [{ name: '3D-Modelle (.glb, .gltf, .fbx, .obj, .stl, .blend)', extensions: ['glb', 'gltf', 'fbx', 'obj', 'stl', 'blend'] }] },
       images: { title: 'Bild wählen', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Bilder', extensions: ['png', 'jpg', 'jpeg', 'tga', 'bmp', 'dds', 'tif', 'tiff'] }] },
       image: { title: 'Bild wählen', properties: ['openFile'], filters: [{ name: 'Bilder', extensions: ['png', 'jpg', 'jpeg', 'tga', 'bmp', 'dds', 'tif', 'tiff'] }] },
       liveimages: { title: 'Bild oder Logo wählen', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Bilder', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'tga', 'bmp', 'dds', 'tif', 'tiff'] }] },
@@ -472,7 +476,7 @@ function registerIpc() {
       exe: { title: 'Programm wählen', properties: ['openFile'], filters: [{ name: 'Programm', extensions: ['exe'] }] },
       gta: { title: 'GTA-V-Ordner wählen (mit GTA5.exe)', properties: ['openDirectory'] },
     }[kind];
-    const importKinds = ['folder', 'archive', 'partfile', 'files', 'animfiles', 'propfiles', 'weaponfiles', 'images', 'image', 'liveimages', 'yft', 'ytd', 'wav', 'ydr'];
+    const importKinds = ['folder', 'archive', 'partfile', 'files', 'animfiles', 'propfiles', 'weaponfiles', 'animalfiles', 'wheelfiles', 'wheel3d', 'model3d', 'images', 'image', 'liveimages', 'yft', 'ytd', 'wav', 'ydr'];
     const isImport = importKinds.includes(kind);
     const start = isImport ? settings.lastImportDir : kind === 'outdir' ? (settings.lastResourceDir || settings.lastExportDir) : null;
     if (start && fs.existsSync(start)) opts.defaultPath = start;
@@ -517,10 +521,40 @@ function registerIpc() {
     fs.rm(out, { force: true }, () => {});
     return { ...info, glb };
   });
-  handle('mlo:setEntity', async (a) => call('mlo.setEntity', { sessionDir, key: a.key, id: a.id, pos: a.pos || null, rot: a.rot || null, scale: a.scale || null, backupDir: backupDir() }));
-  handle('mlo:addEntity', async (a) => call('mlo.addEntity', { sessionDir, key: a.key, name: a.name || '', pos: a.pos || null, rot: a.rot || null, room: a.room ?? -1, copyFrom: a.copyFrom || '', backupDir: backupDir() }));
-  handle('mlo:deleteEntity', async (a) => call('mlo.deleteEntity', { sessionDir, key: a.key, id: a.id, backupDir: backupDir() }));
-  handle('mlo:swapArchetype', async (a) => call('mlo.swapArchetype', { sessionDir, key: a.key, id: a.id || '', from: a.from || '', to: a.to, backupDir: backupDir() }));
+  // Rückgängig im MLO Studio: vor jeder Änderung am Interior wird die YTYP gemerkt. Hat etwas anderes die Datei inzwischen
+  // geändert (Blender, neu gebaut …), passen die Stände nicht mehr zusammen und werden verworfen.
+  const mloSteps = new Map();   // Datei -> { undo: [Buffer], redo: [Buffer], now: Buffer }
+  const mloFile = (key) => path.join(sessionDir, String(key).split('|')[0]);
+  const mloHist = (key) => {
+    const f = mloFile(key), cur = fs.existsSync(f) ? fs.readFileSync(f) : null;
+    let s = mloSteps.get(f);
+    if (!s || !cur || !s.now.equals(cur)) { s = { undo: [], redo: [], now: cur }; if (cur) mloSteps.set(f, s); }
+    return { f, s };
+  };
+  const mloEdit = (key, fn) => async () => {
+    const { f, s } = mloHist(key), before = s.now;
+    try { return await fn(); } finally {
+      const after = fs.existsSync(f) ? fs.readFileSync(f) : null;
+      if (after && before && !after.equals(before)) { s.undo.push(before); if (s.undo.length > 60) s.undo.shift(); s.redo = []; s.now = after; }
+    }
+  };
+  const byNumber = (l) => [...l].sort((p, q) => String(q).localeCompare(String(p), 'de', { numeric: true }));   // hinten zuerst, dann bleiben die Nummern gültig
+  handle('mlo:undoState', async ({ key }) => { const { s } = mloHist(key); return { undo: s.undo.length, redo: s.redo.length }; });
+  handle('mlo:undo', async ({ key, redo }) => {
+    const { f, s } = mloHist(key), from = redo ? s.redo : s.undo, to = redo ? s.undo : s.redo;
+    if (!from.length) return { done: false };
+    const next = from.pop();
+    to.push(s.now); fs.writeFileSync(f, next); s.now = next;
+    return { done: true };
+  });
+  const setOne = (a, i) => call('mlo.setEntity', { sessionDir, key: a.key, id: i.id, pos: i.pos || null, rot: i.rot || null, scale: i.scale || null, backupDir: backupDir() });
+  handle('mlo:setEntity', async (a) => mloEdit(a.key, async () => { let r; for (const i of a.items || [a]) r = await setOne(a, i); return r; })());
+  const addOne = (a, i) => call('mlo.addEntity', { sessionDir, key: a.key, name: i.name || '', pos: i.pos || null, rot: i.rot || null, room: i.room ?? -1, copyFrom: i.copyFrom || '', backupDir: backupDir() });
+  handle('mlo:addEntity', async (a) => mloEdit(a.key, async () => { if (!a.items) return addOne(a, a); const ids = []; for (const i of a.items) ids.push((await addOne(a, i)).id); return { ids }; })());
+  handle('mlo:deleteEntity', async (a) => mloEdit(a.key, async () => { let r; for (const id of byNumber(a.ids || [a.id])) r = await call('mlo.deleteEntity', { sessionDir, key: a.key, id, backupDir: backupDir() }); return r; })());
+  handle('mlo:furnishInfo', async (a) => call('mlo.furnishInfo', { sessionDir: sessionDir || '', key: (a && a.key) || '' }));
+  handle('mlo:furnish', async (a) => mloEdit(a.key, () => call('mlo.furnish', { sessionDir, key: a.key, room: a.room, preset: a.preset || '', level: a.level || 2, seed: a.seed || 1, propsCache: propsCache(), backupDir: backupDir() }))());
+  handle('mlo:swapArchetype', async (a) => mloEdit(a.key, () => call('mlo.swapArchetype', { sessionDir, key: a.key, id: a.id || '', from: a.from || '', to: a.to, backupDir: backupDir() }))());
   handle('mlo:ownCopy', async (a) => {
     const root = openSession();
     if (!fs.existsSync(path.join(root, 'stream'))) throw new Error('Es ist kein MLO geöffnet.');
@@ -967,6 +1001,149 @@ function registerIpc() {
     return call('weapon.export', { ...gameArgs(), sessionDir, outDir, resourceName, testCommand: testCommand ? 'true' : 'false', skinCommand: skinCommand === false ? 'false' : 'true' });
   });
 
+  // ------------------------------------------------ Felgen
+  const wheelCache = () => path.join(app.getPath('userData'), 'gta-felgen');
+  const wheelArgs = () => ({ gtaPath: settings.gtaPath || '', cacheFile: path.join(wheelCache(), 'katalog.json'), cacheDir: wheelCache(), backupDir: sessionDir ? backupDir() : '' });
+  const wheelAnalyze = () => call('wheel.analyze', { ...wheelArgs(), sessionDir });
+  handle('wheel:open', async ({ paths, add }) => {
+    rememberImport(paths);
+    if (!add || !sessionDir) newSessionDir();
+    const r = await call('session.open', { paths, sessionDir });
+    const m = await wheelAnalyze();
+    return { ...m, warnings: [...(r.warnings || []).filter((w) => !/keine verwendbaren/.test(w)), ...m.warnings] };
+  });
+  handle('wheel:analyze', async () => { if (!sessionDir) newSessionDir(); return wheelAnalyze(); });
+  handle('wheel:catalog', async ({ build }) => call('wheel.catalog', { ...wheelArgs(), build: build ? 'true' : 'false' }));
+  handle('wheel:free', async ({ name }) => { if (!sessionDir) newSessionDir(); return call('wheel.free', { sessionDir, name }); });
+  // Felge zerlegen (GTA-Felge oder Datei aus dem Paket); Bilder kommen als PNG-Daten mit
+  handle('wheel:read', async ({ gta, file }) => {
+    const f = await call('wheel.fetch', { ...wheelArgs(), name: gta || '' });
+    const src = gta ? f.file : abs(file);
+    const outDir = path.join(TEMP_ROOT, 'gta-vorschau', 'felgen', `${Date.now()}`);
+    try {
+      const r = await call('wheel.read', { file: src, ytds: f.share ? [f.share] : [], outDir });
+      const images = {};
+      for (const [n, p] of Object.entries(r.images)) { try { images[n] = fs.readFileSync(p); } catch { /* ohne Vorschau */ } }
+      return { ...r, images };
+    } finally { fs.rm(outDir, { recursive: true, force: true }, () => {}); }
+  });
+  // Vorlage, Bild oder 3D-Modell zur Felge legen (gta = Name einer GTA-Felge)
+  handle('wheel:keep', async ({ name, gta, file, asName }) => {
+    if (!sessionDir) newSessionDir();
+    const src = gta ? (await call('wheel.fetch', { ...wheelArgs(), name: gta })).file : abs(file);
+    return call('wheel.keep', { sessionDir, name, file: src, asName: asName || '' });
+  });
+  handle('wheel:bytes', async ({ file }) => fs.readFileSync(abs(file)));
+  handle('wheel:build', async ({ name, spec, images, label, cat, radius, replace, recipe }) => {
+    // gebaut wird kurz verzögert – inzwischen kann ein anderes Studio offen sein, deshalb fest die Felgen-Sitzung
+    const sd = sessions.wheel, backup = path.join(sd || '', 'backup');
+    if (!sd) throw new Error('Es ist keine Felge geöffnet.');
+    const work = path.join(sd, 'felgen-bau', `${name}-${Date.now()}`);
+    fs.mkdirSync(work, { recursive: true });
+    try {
+      for (const [n, data] of Object.entries(images || {})) fs.writeFileSync(path.join(work, `${n}.png`), Buffer.from(data));
+      for (const t of spec.textures) { if (t.from) t.from = path.isAbsolute(t.from) ? t.from : path.join(sd, t.from); else t.png = path.join(work, `${t.name}.png`); }
+      const file = path.join(work, 'felge.json');
+      fs.writeFileSync(file, JSON.stringify(spec));
+      const r = await call('wheel.build', { sessionDir: sd, name, spec: file, backupDir: backup });
+      await call('wheel.save', { sessionDir: sd, name, label, cat, radius, replace: replace ? 'true' : 'false', recipe: JSON.stringify(recipe), backupDir: backup });
+      return r;
+    } finally { fs.rm(work, { recursive: true, force: true }, () => {}); }
+  });
+  handle('wheel:save', async ({ name, label, cat, radius, replace, recipe }) => call('wheel.save', { sessionDir: openSession(), name, label, cat, radius, replace: replace ? 'true' : 'false', recipe: recipe ? JSON.stringify(recipe) : '', backupDir: backupDir() }));
+  handle('wheel:rename', async ({ name, newName }) => call('wheel.rename', { sessionDir: openSession(), name, newName, backupDir: backupDir() }));
+  handle('wheel:delete', async ({ name }) => call('wheel.delete', { sessionDir: openSession(), name, backupDir: backupDir() }));
+  handle('wheel:export', async ({ outDir, resourceName, testCommand }) => {
+    rememberExportDir(outDir);
+    return call('wheel.export', { ...gameArgs(), sessionDir: openSession(), outDir, resourceName, testCommand: testCommand ? 'true' : 'false' });
+  });
+
+  // ------------------------------------------------ Tiere
+  const animalDir = () => path.join(app.getPath('userData'), 'gta-tiere');
+  const animalArgs = () => ({ sessionDir, gtaPath: settings.gtaPath || '', cacheDir: animalDir(), backupDir: backupDir() });
+  handle('animal:templates', async () => call('animal.templates'));
+  handle('animal:open', async ({ paths, add }) => {
+    rememberImport(paths);
+    if (!add || !sessionDir) newSessionDir();
+    const r = await call('session.open', { paths, sessionDir });
+    const model = await call('animal.analyze', animalArgs());
+    return { ...model, warnings: [...(r.warnings || []).filter((w) => !/keine verwendbaren/.test(w)), ...model.warnings] };
+  });
+  handle('animal:analyze', async () => call('animal.analyze', { ...animalArgs(), sessionDir: sessions.animal }));
+  const animalOp = (name) => async (a) => { if (!sessionDir) newSessionDir(); return call(`animal.${name}`, { ...a, ...animalArgs() }); };
+  for (const op of ['new', 'original', 'complete', 'ownAnims', 'fillAnims', 'sameCoat', 'scale', 'rename', 'delete', 'behaviour']) handle(`animal:${op}`, animalOp(op));
+  handle('animal:rig', async ({ name }) => {
+    const outFile = path.join(sessionDir, 'vorschau', `${String(name).replace(/[^\w-]/g, '_')}-${Date.now()}.glb`);
+    const info = await call('animal.rig', { sessionDir, name, outFile });
+    const glb = fs.readFileSync(outFile);
+    fs.rm(outFile, { force: true }, () => {});
+    return { ...info, glb };
+  });
+  // Vorschau eines GTA-Tieres beim Auswählen der Vorlage
+  handle('animal:preview', async ({ id }) => {
+    const t = await call('animal.fetch', { gtaPath: settings.gtaPath || '', cacheDir: animalDir(), id });
+    const out = path.join(TEMP_ROOT, 'gta-vorschau', 'tiere', `${t.id}.glb`);
+    if (!fs.existsSync(out)) await call('anim.rig', { skeleton: t.yft, models: [t.ydd], ytds: [t.ytd], outFile: out });
+    return { ...t, glb: fs.readFileSync(out) };
+  });
+  handle('animal:export', async ({ outDir, resourceName, testCommand }) => {
+    rememberExportDir(outDir);
+    return call('animal.export', { ...gameArgs(), ...animalArgs(), outDir, resourceName, testCommand: testCommand ? 'true' : 'false' });
+  });
+  /** Blender starten und jedes „Speichern & zurück“ übernehmen. Nacheinander, damit „geschlossen“ erst nach dem letzten Übernehmen kommt. */
+  function runAnimalBlender(key, work, args, apply) {
+    const exportDir = path.join(work, 'out');
+    const statusFile = path.join(work, 'status.json');
+    try { fs.rmSync(statusFile, { force: true }); } catch { /* egal */ }
+    const proc = spawn(settings.blenderPath, ['--python', BRIDGE, '--', '--animal', '1', ...args, '--export', exportDir, '--status', statusFile], { detached: false, stdio: 'ignore' });
+    const entry = { proc, lastExport: 0 };
+    blenderSessions.set(key, entry);
+    const tell = (o) => send('blender', { model: key, studio: 'animal', ...o });
+    let lastErr = null;
+    const look = async () => {
+      let st;
+      try { st = JSON.parse(fs.readFileSync(statusFile, 'utf8')); } catch { return; }
+      if (st.event === 'error' && st.error && st.error !== lastErr) { lastErr = st.error; tell({ state: 'error', error: st.error }); }
+      if (st.last && st.last > entry.lastExport) {
+        entry.lastExport = st.last;
+        lastErr = null;
+        try { tell({ state: 'applied', ...(await apply(exportDir, st)) }); } catch (e) { tell({ state: 'error', error: e.message }); }
+      }
+    };
+    let queue = Promise.resolve();
+    const check = () => (queue = queue.then(look, look));
+    const poll = setInterval(check, 1000);
+    proc.on('exit', async () => { clearInterval(poll); await check().catch(() => {}); blenderSessions.delete(key); tell({ state: 'closed' }); });
+    proc.on('error', (e) => { clearInterval(poll); blenderSessions.delete(key); tell({ state: 'error', error: e.message }); });
+    return { ok: true, key };
+  }
+  handle('animal:blender', async ({ name, ownModel }) => {
+    requireBlender();
+    const key = `tier:${name}`;
+    if (blenderSessions.has(key)) throw new Error('Dieses Tier ist bereits in Blender geöffnet.');
+    const sd = sessionDir;
+    const work = path.join(sd, 'blender', `tier_${name}`);
+    const prep = await call('animal.prepareBlender', { sessionDir: sd, name, workDir: path.join(work, 'in') });
+    return runAnimalBlender(key, work, ['--ydd', prep.ydd, '--skeleton', prep.yft, ...(ownModel ? ['--own-model', ownModel] : [])], async (exportDir, st) => {
+      const res = await call('animal.applyBlender', { sessionDir: sd, name, exportDir, own: st.own ? 'true' : 'false', backupDir: path.join(sd, 'backup') });
+      return { files: res.applied, textures: res.textures, changed: res.changed, warnings: res.warnings, name };
+    });
+  });
+  handle('animal:animBlender', async ({ name, clip, clipName }) => {
+    requireBlender();
+    const key = `tieranim:${name}|${clip}`;
+    if (blenderSessions.has(key)) throw new Error('Diese Animation ist bereits in Blender geöffnet.');
+    const sd = sessionDir;
+    const { file } = await call('animal.ownAnims', { ...animalArgs(), name });
+    const work = path.join(sd, 'blender', `tieranim_${name}_${clip}`);
+    const prep = await call('anim.prepareBlender', { sessionDir: sd, file, workDir: path.join(work, 'in') });
+    const body = await call('animal.prepareBlender', { sessionDir: sd, name, workDir: path.join(work, 'tier') });
+    return runAnimalBlender(key, work, ['--ycd', prep.xml, '--clip', clipName || '', '--skeleton', body.yft, '--body', body.ydd], async (exportDir) => {
+      const res = await call('anim.applyBlender', { sessionDir: sd, file, exportDir, clip, backupDir: path.join(sd, 'backup') });
+      return { files: res.applied, name, clip: clipName };
+    });
+  });
+
   // ------------------------------------------------ Animationen
   handle('anim:open', async ({ paths, add }) => {
     rememberImport(paths);
@@ -977,6 +1154,7 @@ function registerIpc() {
   });
   handle('anim:analyze', async () => call('anim.analyze', { sessionDir: sessions.anim }));
   handle('anim:sample', async ({ file, clip }) => call('anim.sample', { file: abs(file), clip, fps: 30 }));
+  handle('anim:clipByName', async ({ file, names }) => call('anim.sampleByName', { file: abs(file), names, fps: 30 }));
   handle('anim:rig', async ({ ped }) => {
     const p = ped === 'f' ? 'mp_f_freemode_01' : 'mp_m_freemode_01';
     const out = path.join(freemodeDir(), `rig2-${p}.glb`);
