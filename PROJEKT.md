@@ -335,20 +335,20 @@ Backend `PropPack.cs`, Oberfläche `props.js`.
       Vorlage (Boden, 4 Wände mit Türöffnung, Decke) in Sammlungen „Gebäude“, „Räume“ (Draht-Boxen), „Portale“ (Rahmen),
       „Türen“ (Platzhalter in Originalgröße, Drehpunkt = Scharnier, Unterkante auf Boden; Liste aus dem Objektkatalog `mlo.doorList`).
       Panel-Knöpfe: Raum / Portal hinzufügen, Tür einfügen. Export: Hülle → `<name>_shell.ydr` (+ Texturen), Kollision →
-      `<name>_col.ybn` **in Weltkoordinaten** (Platzierung + Drehung eingebacken), `mlo.json` (Räume = Welt-BBox, Portale = 4 Ecken in
+      `<name>.ybn` **in lokalen Koordinaten des Interiors** (bis 26.12.2026: `<name>_col.ybn` in Weltkoordinaten), `mlo.json` (Räume = Welt-BBox, Portale = 4 Ecken in
       GTA-Reihenfolge, Raum-Zuordnung über Normale ±0,3 m, Türen an nächstes Portal). Blend wird unter
       `%APPDATA%\GTA Tool\blender-quellen\<name>.blend` gespeichert → „In Blender weiterbearbeiten“ (öffnet die .blend).
 - [x] **Backend `MloCreate.ApplyNew`**: YTYP (Hülle-Archetyp + MLO mit limbo + Räumen, Portalen, Türen, Timecycles wie
       funktionierendes Custom-MLO) und YMAP (CMloInstanceDef) per CodeWalker-XML → binär; Drehung + Extents über `Mlo.SetPlacement`.
       Vom Tool erzeugte Objekte haben GUIDs `0x6A7A0000+i`; alle anderen (im MLO Studio eingefügten) bleiben beim erneuten Zurückschicken erhalten.
-- Getestet headless: Vorlage + Anbau (2 Räume, 2 Portale, 1 Tür), Kollision liegt am Flughafen in Weltkoordinaten,
+- Getestet headless: Vorlage + Anbau (2 Räume, 2 Portale, 1 Tür), Kollision passt zum Interior,
   MLO Studio liest es ein (3D, Räume, Platzierung), eingefügter Stuhl bleibt beim Neuaufbau erhalten; Karte/Klick/Höhe/Einfügen über die Oberfläche.
-  **Blender-Fenster selbst (Panel, Knöpfe) und das Interior im Spiel sind ungetestet.** Wird die Platzierung im MLO Studio geändert,
-  muss die Kollision über „In Blender weiterbearbeiten“ neu erzeugt werden.
+  **Blender-Fenster selbst (Panel, Knöpfe) und das Interior im Spiel sind ungetestet.** Die Kollision wandert beim Ändern der Platzierung
+  von selbst mit (sie ist lokal).
 
 ### Stand 20.11.2026 (6) – 3D-Platzieren in der echten GTA-Welt (Version 0.3.0)
 
-- [x] **Welt-Index** (`World.cs`, `world.build` → `%APPDATA%\GTA Tool\gta-welt.json`): alle YMAPs mit HD-/ORPHANHD-Objekten
+- [x] **Welt-Index** (`World.cs`, `world.build` → `%APPDATA%\GTA Tool\gta-welt2.json`, enthält seit 25.12.2026 auch Kollisionsdateien, Fundstellen und Plätze der GTA-Interiors; `Houses` = Stand der Häuserliste, bei neuer Liste wird neu eingelesen): alle YMAPs mit HD-/ORPHANHD-Objekten
       (x64*.rpf, dlcpacks, update.rpf – spätere ersetzen gleichnamige), Bereich je YMAP. 6 222 YMAPs, ~15 s einmalig.
 - [x] **Umgebung** (`world.area`): HD-Objekte im Umkreis (60–300 m, max. 1 500, nächste zuerst), tatsächliche Ausrichtung über
       CodeWalker (`YmapEntityDef.Orientation`), Duplikate (gleiche Stelle aus mehreren YMAPs) gefiltert. Modelle über den Objektkatalog
@@ -388,7 +388,7 @@ Im versteckten Fenster (`GTA_TOOL_HIDDEN=1`) zeichnet requestAnimationFrame kaum
 - [x] **Umgebung auch beim Bearbeiten bestehender Interiors** (Modell oder Kollision → „In Blender bearbeiten“):
       Renderer `surroundingsFor` sucht das Interior mit YMAP-Platzierung und die Entity des Modells → `place`
       ({inst, ent} = Welt-Matrix des Modells; Kollision: {world, inst}). Bridge rechnet die Umgebung mit inverse(Welt)
-      in die Datei-Koordinaten. Interior-Kollisionen liegen teils relativ zum Interior statt in Weltkoordinaten →
+      in die Datei-Koordinaten. Interior-Kollisionen liegen relativ zum Interior, bei alten Exporten und manchen fremden MLOs in Weltkoordinaten →
       automatische Erkennung (Bridge `_file_is_local`, Backend `CollisionGlb`: näher an 0/0/0 als an der Interior-Position).
       Getestet mit Paleto Sheriff: Modell und Kollision treffen dieselbe GTA-Oberfläche.
 - [x] **Restliches Interior als Referenz** beim Bearbeiten von Modell/Kollision: alle übrigen Entities (eigene Modelle per
@@ -586,7 +586,7 @@ danach 3D-Editor im Tool, GLB/FBX-Import/Export (Sollumz-Ersatz), neues Prop/MLO
 - [x] **Kollision im Live-Editor** (Wunsch Nutzer; Props und MLO): Umschalter „🎨 Gestalten | 🧱 Kollision“, Knopf „🧱 Kollision einfügen“.
       Kasten, Wand, Boden, Rampe, Zylinder, Kugel, Kapsel, genaue Form; ziehen, skalieren, drehen, Material wählen, Rückgängig.
   - `livecoll.js` = Oberfläche, Backend `Collision.cs` (`collision.read/related/applyModel/applyInterior`).
-  - Interior als Ganzes: Teile landen in `<mlo>_col_extra.ybn` (wandert beim Verschieben des Interiors mit).
+  - Interior als Ganzes: Teile landen in `<mlo>_tool_extra.ybn` (lokal, bis 26.12.2026 `_col_extra`) und beim Export in `<mlo>.ybn`, siehe Stand 26.12.2026 (3).
   - **Fehler behoben**: Eingebettete Kollision wirkt im Spiel nur, wenn der Archetyp `physicsDictionary` = Modellname hat. Das hat das Tool bisher
     nie gesetzt; `EnsureArchetypes` holt es beim Export nach.
 - [x] **Texturen aus Blender übernehmen** (Wunsch Nutzer; Fahrzeug, Kleidung, MLO, Prop, Waffe): bemalt (auch ungespeichert), Datei in einem anderen
@@ -602,3 +602,99 @@ danach 3D-Editor im Tool, GLB/FBX-Import/Export (Sollumz-Ersatz), neues Prop/MLO
   Poliigon-Add-on bringt Blender beim Beenden im Hintergrund zum Absturz (unabhängig vom Tool). **Im Spiel noch ungetestet.**
 - Korrekturen an CodeWalker (Submodul des Originals) stehen in `scripts/patch-codewalker.js` und werden bei jedem Backend-Build eingespielt, damit sie auch im
   Release auf GitHub enthalten sind. Eigene Änderungen direkt in `vendor/CodeWalker` gehen dort verloren.
+
+### Stand 25.12.2026 (2) – Gebäude begehbar machen (MLO Studio, noch ohne Versionsnummer)
+- [x] **„🚪 Gebäude begehbar machen“** (hieß zuerst „Wohnwagen begehbar machen“, Häuser siehe Stand 26.12.2026) (Wunsch Nutzer: Wohnwagen auf der Karte wählen, das Tool macht ihn begehbar, ohne Möbel):
+      Karte mit Punkten (Wohnwagen 38, Hütten & Baucontainer 180, Container 2 767) → 3D-Umgebung mit Türvorschlag → „Begehbar machen“.
+      Andere Stelle: im 3D-Bild auf die Wand klicken. Leere Kartenstelle anklicken = dort umsehen und selbst etwas auswählen.
+  - Ergebnis: Türöffnung im Original-Modell, Tür (Original ausgeschnitten / GTA-Tür / offen), Raum mit Boden, Wänden, Decke, Portal, Kollision, Licht,
+    bei Bedarf Stufen, auf Wunsch durchsichtige Fenster. Anpassen (Möbel bleiben am Platz), Wieder zumachen, mehrere je Paket.
+  - Oberfläche: `walkin.js` (Dialog), `mlo.js` (`walkDialog`, `walkRemove`), `viewer3d.js` (`mapPins`, `worldPick`, `worldMark`, `worldView`).
+    `S.viewerBusy`: solange ein Dialog das 3D-Fenster benutzt, zeichnet das Studio nicht hinein.
+  - Backend `walkin.spots/look/fit/build/remove/list`: `WalkIn.cs` (Fundstellen, Türen/Fenster an der Textur erkennen, Raum per Strahlen einmessen;
+    `KnownDoors` = modellierte Türen ohne eigene Textur, z. B. `prop_portacabin01`), `WalkInCut.cs` (Modell und Kollision exakt aufschneiden),
+    `WalkInBuild.cs` (Ablauf, YMAP/Kollision der Karte anpassen), `WalkInShell.cs` (Innenraum, Tür, Stufen).
+  - **Dateien im Paket**: `<name>.ytyp` (Interior + Archetypen von `_a1…`, `_door`, `_stufen`), `_shell.ydr`, `<name>.ybn`, `_milo_.ymap`, `_manifest.ymf`, `_aussen.ymap` (aufgeschnittene
+    Außenteile) und die geöffnete Karten-Kollision (.ybn). Original-Karten (.ymap) werden seit dem Umbau vom 26.12.2026 nicht mehr geschrieben, siehe unten.
+  - Pläne liegen in `<Sitzung>/begehbar`, unveränderte Karten-Dateien in `begehbar/basis`. Alle Pläne eines Pakets werden immer zusammen neu gebaut.
+    Nach dem Schließen lässt sich ein exportiertes Paket normal weiterbearbeiten, Tür und Raum aber nicht mehr verschieben.
+  - Grenzen: große Kartenstücke (Gelände, Straßen, Häuserblöcke) lassen sich nicht aufschneiden; Raum ist immer ein Quader mit waagerechtem Boden.
+- [x] **Portale nach draußen** zeigen jetzt wie bei GTA aus dem Raum hinaus (1 530 von 1 656 Original-Portalen), gilt auch für „Neues Interior“.
+- [x] **Export**: selbst erstellte Interiors bekommen `data_file 'DLC_ITYP_REQUEST' 'stream/<name>.ytyp'` im fxmanifest.
+- [x] Vorschau im MLO Studio zeigt auch Texturen, die nur in GTA liegen (`mlo.gtaYtds`, nur zum Ansehen).
+- Getestet: 11 verschiedene Wohnwagen, Container und Hütten gebaut und gerendert (Blender), Kollision fern der Tür höchstens 4 mm neben dem Original (Rundung),
+  YMAP am Beispiel bis auf das eine Objekt gleich, zweimal bauen = gleiche Dateien, zwei Wagen in einem Paket, zumachen = Ausgangszustand, eigene Karten-Datei im
+  Paket bleibt erhalten, kompletter Ablauf über die App. **Im Spiel noch ungetestet.**
+
+### Stand 26.12.2026 – Häuser automatisch begehbar machen
+- [x] Menüpunkt heißt „🚪 Gebäude begehbar machen“ (Wunsch Nutzer), Karte zeigt jetzt auch **Häuser** (rote Punkte, 493 Stück). Namen: `haus_1`, `wohnwagen_1`, `huette_1`, `container_1`.
+- [x] **Häuserliste** `backend/GtaBackend/gebaeude.json` (in die Exe eingebettet): 438 geprüfte Häuser mit bis zu 3 Türen im Modellraum
+      `[x, y, z, dirx, diry, Breite, Höhe, Art]` (0 = Tür-Textur, 1 = türgroße Glas-/Sammelfläche, 2 = freie Wand → GTA-Tür). Entstanden aus einer Durchsuchung
+      von 2 346 Gebäuden der Karte, alle Treffer als Bild angesehen. Häuser ohne Eintrag gehen auch: im 3D-Bild anklicken, dann sucht `DoorSpots` live.
+  - `WalkInHouse.cs`: `DoorSpots` (Türstellen suchen und bewerten), `Standing` (kann man davor stehen; `Footing`: abgestellte Dinge zählen nicht als Boden),
+    `Largest` (größtes Rechteck im Grundriss – Dachüberstände, Veranden, L-Formen), `WallSpots`, `Share` (Wände gehören zum gewählten Haus), `Existing`.
+  - Raum höchstens 28 × 16 m und 2,7 m hoch, ein leerer Raum auf der Türebene; Lampen je nach Größe in mehreren Reihen.
+  - Hat GTA dort schon ein eigenes Interior (Läden, Sheriff, Trevors Wohnwagen …), kommt eine Warnung; solche Türen stehen nicht in der Liste.
+  - Lose oder fehlende Tür (`noLeaf` aus `walkin.fit`): Oberfläche nimmt von selbst eine GTA-Tür.
+- [x] **Kollision vor der Tür** (`InFront`, `Cut.Upright`): GTA-Kollision steht bei Häusern oft 25 cm vor der sichtbaren Wand. Dort werden bis 60 cm vor der Tür nur
+      senkrechte Flächen entfernt, Boden und Stufen bleiben.
+- [x] **Doppeltüren** (Wunsch Nutzer): Haken „Doppeltür (zwei Flügel)“ im Dialog, bei erkannten Doppeltüren von selbst gesetzt.
+  - `Opening.Double`; `WalkInHouse.Doubles` erkennt ein breites Türbild oder zwei Flügel nebeneinander und nimmt die ganze Öffnung, wenn der Raum dahinter breit genug ist.
+  - Originaltür: `MakeDoor` teilt die Türfläche in der Mitte → `<name>_door.ydr` und `<name>_door2.ydr`, Scharniere außen, beide am selben Portal.
+  - GTA-Tür: `GtaLeaves` nimmt das Gegenstück (`PartnerOf`: `…_l` ↔ `…_r`), sonst zweimal dasselbe Modell, eins umgedreht. Das Scharnier richtet sich nach dem
+    Modell – damit stimmt „links/rechts“ jetzt auch bei einzelnen GTA-Türen, deren Scharnier rechts sitzt.
+  - `OneLeaf`: breite Türbilder mit nur einem Flügel (teils mit Seitenfenstern) bleiben eine einzelne Tür. Überlappende Vorschläge an langen Glasfronten fallen weg.
+  - „Neues Interior“: Haken „Doppeltür am Eingang“ (`--double 1`), in Blender Knopf „Doppeltür einfügen“ (auf Wunsch gleich mit passendem Portal).
+- [x] Schneller: Raster `Tris` für alle Messstrahlen (etwa 12-mal), Archiv-Verzeichnis und Karten-Dateien im Zwischenspeicher.
+- Getestet: über 60 Häuser und Wohnwagen gebaut und die Kollision mit Strahlen geprüft (Tür frei, Boden, Wände, Decke), Wohnwagen und Container
+  gegen die alten Messwerte verglichen, Klick auf die Wand (auch oben), zwei Gebäude in einem Paket, Export und Zumachen in der fertig gebauten Version.
+  Doppeltüren: alle 164 erkannten als Bild angesehen, 58 Häuser gebaut und Durchgang geprüft, 78 Wohnwagen/Hütten/Container unverändert. **Im Spiel noch ungetestet.**
+
+### Stand 26.12.2026 (2) – Keine umgeschriebenen Original-Karten mehr
+- **Anlass**: Resource „Weaponcontainer“ (Container am Flughafen) enthielt `ap1_01_a_strm_18.ymap` und `hei_ap1_01_a_strm_18.ymap` als umgeschriebene Originale. Spieler stürzten beim
+  Laden des Flughafens ab (GTA5_b3889.exe+93AFD7). **Die umgeschriebenen Karten waren NICHT die Ursache**, sondern die fehlende `_manifest.ymf` – siehe Stand 26.12.2026 (3).
+  Der Umbau bleibt trotzdem: Umgeschriebene Originale vertragen sich nicht mit anderen Resources und GTA-Updates. **Regel: Original-YMAPs werden nur gelesen.**
+- [x] `OwnMap.cs`: eigene Karte `<name>_aussen.ymap` (parent 0, flags 0, contentFlags 1; Objekte ORPHANHD, parentIndex -1, flags 1572864, Lage/Drehung roh vom Original,
+      auch Tönung und Erweiterungen). `lodDist` 250, bei Originalen mit größerer Sichtweite deren Wert – sonst Lücke in der Ferne.
+- [x] **Ausblenden per Skript**: `CreateModelHide`/`RemoveModelHide` in `client.lua`; hat die Resource schon eine, dann `gta_tool_ausblenden.lua` (vorhandene Einträge bleiben).
+      Umkreis 2 m, kleiner (`r = …`), wenn ein gleiches Modell danebensteht, das bleiben soll. Liste in der Sitzung: `ausblenden.json`. `ExportMerge` lässt das Skript durch.
+- [x] **Bereiche** rechnet `OwnMap.SetExtents` statt `YmapFile.CalcExtents` (kennt die Modelle nicht): Objekte ± Modellgröße (unbekannt ± 10 m), Laden ± (lodDist + 20 m). Auch `Mlo.SetPlacement`.
+- [x] Fehler nebenbei gefunden: `_milo.ymap` hatte bisher den **Kartennamen 0** (CodeWalker nimmt `Name`, das war leer) und einen Objektbereich ohne Ausdehnung.
+- [x] `MapCheck.cs` – **Prüfung vor jedem Export** (alle Studios, sobald eine .ymap dabei ist): erst Zwischenordner, dann prüfen, dann ans Ziel. Abbruch bei: Name wie eine Original-Karte
+      (mit/ohne `hei_`, Liste aller 7 576 Namen in `gta-karten.json`, neu nach GTA-Update), parentIndex ohne parent, lodLevel HD ohne parentIndex, eigener Archetyp ohne .ytyp
+      oder ohne DLC_ITYP_REQUEST. Karten aus einer geöffneten fremden Resource gehen unverändert durch (Hash beim Öffnen in `index.json`), nur Warnung.
+      `SetPlacement` weigert sich, eine Karte mit Original-Namen zu ändern.
+- [x] **Alte Exporte umwandeln** (`mlo.oldMaps`/`mlo.convertMaps`): beim Öffnen und vor dem Export mit Rückfrage. Erkennung am Fingerabdruck (nur `<name>_aN` an gleicher Stelle,
+      Objekte genau 150 m tiefer) oder `author 'GTA Tool'`. Nur gedrehte Objekte, LOD-Modelle und Interiors in Original-Karten lassen sich nicht umwandeln.
+- Objekte, die es nur in der Einzelspieler-Fassung einer Karte gibt (nicht in der `hei_`-Fassung, die FiveM lädt), kommen nicht in die eigene Karte.
+- Weiter im Paket: geöffnete **Kollisions-Dateien (.ybn)** der Karte unter Original-Namen – ohne sie läuft man gegen die alte Wand.
+- Getestet: „Weaponcontainer“ mit dem alten Stand nachgebaut, umgewandelt und neu gebaut (gleiches Ergebnis, zurückgelesen), 19 Häuser alt gegen neu Objekt für Objekt verglichen,
+  zweites und drittes Gebäude in einer schon exportierten Resource, fremde Resource, alle Abbruch-Prüfungen, Ablauf in der App. **Im Spiel noch ungetestet.**
+
+### Stand 26.12.2026 (3) – `_manifest.ymf` und lokale Interior-Kollision (Ursache des Absturzes)
+- **Ursache von GTA5_b3889.exe+93AFD7**: Im Export fehlte `stream/_manifest.ymf`. Ohne sie wird die Innenraum-ymap nicht als Innenraum angemeldet, GTA findet beim Laden keinen
+  CInteriorProxy und stürzt ab. Mit der Datei läuft der Weaponcontainer (vom Nutzer im Spiel getestet, mit einer von Hand ergänzten Datei).
+- [x] `PackManifest.cs`: ein gemeinsames Manifest je Paket. `imapDependencies_2` (Innenraum-ymap mit INTERIOR_DATA, `_aussen` mit leeren Flags, nur wenn die Datei da ist),
+      `itypDependencies_2` (dazu die ytyps benutzter GTA-Objekte), `Interiors` → Bounds. Vorhandene Manifeste (PSO, RBF, XML-Text) werden ergänzt, nie gelöscht oder verdoppelt.
+      Für den Weaponcontainer Byte für Byte gleich der Vorlage. Archetyp → ytyp steht in `gta-ytyps.json` neben dem Welt-Index (baut sich selbst).
+      CodeWalkers `YmfFile` liest `manifestFlags` an falscher Stelle (immer 0) → Flags über die XML-Ansicht lesen. `XmlPso` unterscheidet Groß/Klein → Namen klein schreiben.
+- [x] **Namen**: Innenraum-ymap `<name>_milo_.ymap`, CMapData.name = Dateiname. Kollision `<name>.ybn` in **lokalen Koordinaten**, `physicsDictionary` = `<name>`.
+      So ist es in den Originalen (394 Interiors in den Manifesten: alle haben ein gleichnamiges Bound; 60 geprüfte Kollisionen sind alle lokal; alle 524 MLO-Archetypen haben physicsDictionary).
+- [x] `MloPack.cs`: `Upgrade` stellt beim Öffnen alte Tool-Pakete um (`_milo` → `_milo_`, `_col.ybn` → lokale `<name>.ybn`, `_col_extra` → `_tool_extra`) und sagt es dem Nutzer.
+      `Finish` baut beim Export die Teile aus dem Live-Editor in `<name>.ybn` ein; die einzeln bearbeitbare Fassung liegt in `<resource>/gta_tool/` (wird nicht gestreamt).
+      Unveränderte Teile → die fertige Datei wird genau so weitergegeben, sonst rundet CodeWalker die Punkte bei jedem Export neu.
+      Fremde Interiors ohne lokale `<name>.ybn` bekommen weiter eine eigene `<name>_col_extra.ybn` in Weltkoordinaten.
+- [x] `MapCheck.CheckInteriors` – Abbruch, wenn: Innenraum-ymap nicht mit INTERIOR_DATA im Manifest, CMapData.name ≠ Dateiname, .ybn aus Bounds fehlt oder nicht lokal,
+      geschriebenes Manifest zurückgelesen (`YmfFile`) abweicht. Unveränderte fremde Karten: nur Warnung.
+- [x] Nach dem Hochladen per SFTP warnt der Ergebnis-Dialog, wenn auf dem Server noch alte .ymap/.ytyp/.ybn liegen, die nicht zum Export gehören (sonst steht das Interior doppelt).
+- Bekannt: Interiors aus Blender haben in der Kollision noch keine Raumnummern (die Originale schon). „Gebäude begehbar machen“ setzt sie.
+- Getestet: neu gebaut, alter Export umgestellt (gleiches Ergebnis), mehrere MLOs/Resources, fremde Manifeste, alle Abbruch-Prüfungen, Tür versetzt (Möbel und Kollision bleiben stehen),
+  Interior aus Blender (headless), Häuser alt gegen neu, Ablauf in der App. **Vom Tool selbst exportierte Pakete sind im Spiel noch ungetestet.**
+
+### Stand 26.12.2026 (4) – Hochhäuser und große Gebäude mit Treppe (Version 0.9.0)
+- [x] `WalkInFloors.cs`: bis zu 10 Etagen. Jede Etage ist ein eigener Raum und ein eigenes Modell (`_e2` …), dazwischen liegen waagerechte Portale. Treppenhaus mit zwei Läufen in einer Ecke.
+      `walkin.fit` bekommt `floors` (0 = Vorschlag, höchstens 3), den von Hand geänderten Raum und die Fenster; liefert `levels`, `stairs`, `maxFloors` (auch Etagen, die nur mit niedrigeren Räumen passen).
+- [x] Oberfläche: Auswahl „Etagen“, alle Etagen (lila) und das Treppenhaus (gelb) im 3D-Bild. Kartengruppe „Hochhäuser & große Gebäude“ = ab drei Etagen (9. Wert der ersten Tür in `gebaeude.json`).
+- [x] Große Kartenstücke ab 25 m Höhe dürfen bis 130 m breit sein (`Ent.Big`). Fenster, die mehr als 1,5 m vor der Raumwand liegen, bleiben zu (sonst entsteht ein langer Schacht).
+- Häuserliste erweitert: alle Gebäude ab 8 m Höhe vermessen (vorher nur bis 22 m Höhe und 40 m Breite).
+- Getestet: Treppen in der Kollision von unten bis oben „abgelaufen“ (Stufenhöhe, Kopffreiheit, Löcher im Boden), Bilder aus Blender, Ablauf in der App. **Im Spiel noch ungetestet.**

@@ -18,6 +18,8 @@ const MloStudio = (() => {
     version: {},        // Archetyp/Datei → Version (für 3D-Cache)
     texCache: {},
     blender: {},
+    viewerBusy: false,  // ein Dialog (Karte/3D-Welt) benutzt gerade das 3D-Fenster
+    walk: [],           // begehbar gemachte Häuser, Wohnwagen … (Pläne dieser Sitzung)
   };
   const $ = (id) => document.getElementById(id);
   const glbCache = new Map();
@@ -32,12 +34,14 @@ const MloStudio = (() => {
         h('p.muted', 'Alles kommt zum bereits Geöffneten dazu: z. B. der zweite Ordner eines aufgeteilten Interiors, ein weiteres MLO oder eigene Props.'),
         h('p.muted.small', 'Beim Export landet alles zusammen in einer Resource.')),
       buttons: [{ label: '✨ Neues Interior', onClick: () => newMloDialog() },
+        { label: '🚪 Gebäude begehbar', onClick: () => walkDialog() },
         { label: '🌐 Vom Server (SFTP/FTP)', onClick: () => Sftp.importTo(MloStudio, true) },
         { label: '🗜 ZIP / RAR', onClick: () => pickAndOpen('archive', true) },
         { label: '📄 Dateien öffnen', onClick: () => pickAndOpen('files', true) },
         { label: '📁 Ordner hinzufügen', primary: true, onClick: () => pickAndOpen('folder', true) }],
     }));
     $('ms-new').addEventListener('click', () => newMloDialog());
+    $('ms-walk').addEventListener('click', () => walkDialog());
     $('ms-close').addEventListener('click', closeAll);
     $('ms-export').addEventListener('click', exportDialog);
     const view = $('view-mlo');
@@ -138,6 +142,8 @@ const MloStudio = (() => {
     if (!add) { S.dirty = false; S.version = {}; glbCache.clear(); S.texCache = {}; S.scene = null; S.entityId = null; S.sources = []; }
     else { glbCache.clear(); S.texCache = {}; S.scene = null; S.entityId = null; } // neue Dateien können fehlende Modelle/Texturen liefern
     S.sources = [...(S.sources || []), ...paths];
+    for (const n of m.notes || []) toast(n, 'info', 15000);
+    if (m.notes && m.notes.length) S.dirty = true;
     const dup = m.warnings.filter((w) => w.includes('doppelt'));
     if (dup.length) toast(dup.length === 1 ? dup[0] : `${dup.length} Dateien kommen in mehreren Ordnern vor – jeweils die zuletzt geladene wird verwendet (Details in der Übersicht).`, 'warn', 10000);
     if (!m.mlos.length) toast('Kein Interior (MLO) gefunden – Modelle, Texturen und Kollisionen lassen sich trotzdem bearbeiten.', 'warn', 8000);
@@ -154,7 +160,34 @@ const MloStudio = (() => {
     S.knownMlos = m.mlos.map((x) => x.key);
     S.sel = S.mloKey ? { type: 'mlo' } : { type: 'overview' };
     await ensureCatalog();
+    await loadWalk();
     renderAll();
+    if (m.ymaps.length) await convertOld(false);
+  }
+
+  /**
+   * Frühere Fassungen haben beim Begehbarmachen Original-Karten von GTA umgeschrieben. Die ersetzen im Spiel die ganze Karte dort.
+   * Steckt so etwas in der geöffneten Resource, nach Rückfrage umwandeln. false = es bleibt etwas zum Umwandeln übrig.
+   */
+  async function convertOld(exporting) {
+    const o = await call('mlo:oldMaps', null, { busyText: 'Karten-Dateien werden geprüft …' });
+    if (!o || !o.files.length) return true;
+    const n = (k, one, many) => (k === 1 ? `1 ${one}` : `${k} ${many}`);
+    const ok = await UI.confirm('Alte Karten-Dateien umwandeln?',
+      h('div',
+        h('p', `In dieser Resource ${o.files.length === 1 ? 'steckt eine Original-Karte' : `stecken ${o.files.length} Original-Karten`} von GTA, die eine ältere Fassung dieses Tools umgeschrieben hat. ${o.files.length === 1 ? 'Sie ersetzt' : 'Sie ersetzen'} im Spiel die echte Karte dieser Gegend und ${o.files.length === 1 ? 'verträgt' : 'vertragen'} sich nicht mit anderen Resources und GTA-Updates.`),
+        h('p.small', h('code', o.files.slice(0, 8).join(', ') + (o.files.length > 8 ? ' …' : ''))),
+        h('p', `Beim Umwandeln ${o.objects.length === 1 ? 'kommt' : 'kommen'} ${n(o.objects.length, 'eigenes Objekt', 'eigene Objekte')} in eine eigene Karte, ${n(o.hidden.length, 'Original-Objekt blendet', 'Original-Objekte blendet')} ein kleines Skript aus. Die Original-Karten fallen aus dem Paket.`),
+        exporting ? h('p', 'Ohne Umwandeln lässt sich die Resource nicht exportieren.') : null),
+      'Umwandeln');
+    if (!ok) { if (!exporting) toast('Nicht umgewandelt. Vor dem Export fragt das Tool noch einmal nach.', 'warn', 8000); return false; }
+    const r = await call('mlo:convertMaps', null, { busyText: 'Karten-Dateien werden umgewandelt …' });
+    if (!r) return false;
+    S.dirty = true;
+    await reanalyze();
+    renderAll();
+    toast(`✓ Umgewandelt: ${r.removed.length === 1 ? '1 Original-Karte ist' : `${r.removed.length} Original-Karten sind`} aus dem Paket raus. Bitte die Resource neu exportieren.`, 'ok', 12000);
+    return true;
   }
 
   async function ensureCatalog() {
@@ -167,12 +200,14 @@ const MloStudio = (() => {
     if (r) toast(`${r.archetypes.toLocaleString('de-DE')} GTA-Objekte eingelesen.`);
   }
 
-  async function reanalyze() { const m = await call('mlo:analyze'); if (m) S.model = m; }
+  async function reanalyze() { const m = await call('mlo:analyze'); if (m) S.model = m; await loadWalk(); }
+
+  async function loadWalk() { const r = await call('walkin:list', null, { quiet: true }); S.walk = r ? r.plans : []; }
 
   async function closeAll() {
     if (S.dirty && !await UI.confirm('Schließen?', 'Nicht exportierte Änderungen gehen verloren. Wirklich schließen?', 'Schließen', { danger: true })) return;
     await call('session:close');
-    Object.assign(S, { model: null, sel: { type: 'overview' }, mloKey: null, scene: null, entityId: null, dirty: false, sources: [], knownMlos: null });
+    Object.assign(S, { model: null, sel: { type: 'overview' }, mloKey: null, scene: null, entityId: null, dirty: false, sources: [], knownMlos: null, walk: [] });
     if (window.Viewer3D) window.Viewer3D.sceneClear();
     renderAll();
   }
@@ -267,10 +302,14 @@ const MloStudio = (() => {
         card('Kollisionen', m.collisions.length), card('YMAPs', m.ymaps.length), card('YTYPs', m.ytyps.length)),
       (S.sources || []).length ? h('div.section', h('div.section-head', h('h3', `Geladen (${S.sources.length})`)),
         h('div.list', S.sources.map((p) => h('div.list-row', h('span', /\.[a-z0-9]{2,5}$/i.test(p) ? '📄' : '📁'), h('div.grow', h('div.name', base(p)), h('div.muted.small', p)))))) : null,
+      S.walk.length ? h('div.section', h('div.section-head', h('h3', `Begehbar gemacht (${S.walk.length})`)),
+        h('p.muted.small', 'Tür und Raum lassen sich anpassen, solange dieses Paket geöffnet ist.'),
+        h('div.list', S.walk.map((p) => h('div.list-row', h('span', '🚪'), h('div.grow', h('div.name', p.name), h('div.muted.small', p.arch)), walkButtons(p))))) : null,
       h('div.actions',
         action('📁', 'Weiteren Ordner dazuladen', 'Zweiter Teil eines aufgeteilten Interiors oder ein weiteres MLO', () => pickAndOpen('folder', true)),
         action('📁📁', 'Mehrere Ordner dazuladen', 'Mehrere Ordner auswählen und zusammen laden', () => multiFolderDialog(true)),
         action('✨', 'Neues Interior erstellen', 'Auf der Karte platzieren und in Blender bauen', () => newMloDialog()),
+        action('🚪', 'Gebäude begehbar machen', 'Haus, Wohnwagen, Hütte oder Container auf der Karte wählen – Tür, Raum, Portal und Kollision baut das Tool', () => walkDialog()),
         action('📦', 'Als FiveM-Resource exportieren', 'Fertige Map-Resource (this_is_a_map) – alle geladenen Ordner zusammen', exportDialog)));
   }
   const card = (k, v) => h('div.card', h('div.k', k), h('div.v', String(v)));
@@ -286,7 +325,7 @@ const MloStudio = (() => {
     // und die Sitzung im Hintergrund gehören dann schon dem anderen.
     const my = ++sceneSeq;
     S.sceneReady = false;
-    const gone = () => my !== sceneSeq || App.view !== 'mlo';
+    const gone = () => my !== sceneSeq || App.view !== 'mlo' || S.viewerBusy;
     if (!keepCamera && window.Viewer3D) { window.Viewer3D.clear(); window.Viewer3D.sceneClear(); }
     const sc = await call('mlo:scene', { key: S.mloKey });
     if (gone()) return;
@@ -378,6 +417,8 @@ const MloStudio = (() => {
       h('div.content-head', h('div.title-block', h('h1', m.name), h('div.subtitle#ms-sub',
         `${m.entities} Objekte · ${(m.rooms || []).length} Räume · ${m.portals} Portale · ${base(m.ytyp)}${m.instance ? ` · platziert in ${base(m.instance.ymap)}` : ' · ⚠ keine YMAP-Platzierung'}`))));
 
+    const walk = walkOf(m);
+    if (walk) wrap.append(h('div.notice.info', h('div', `🚪 Begehbar gemacht aus „${walk.arch}“. Möbel und andere Objekte kannst du unten wie gewohnt einfügen – sie bleiben beim Anpassen an ihrem Platz.`), h('div.row.gap-s', { style: { marginTop: '6px' } }, walkButtons(walk))));
     const blendKey = `newmlo:${m.name}`;
     const src = await call('mlo:blendSource', { name: m.name }, { quiet: true });
     if (S.blender[blendKey] === 'open') {
@@ -411,6 +452,7 @@ const MloStudio = (() => {
       h('div#ms-list.list.entity-list')));
 
     setTimeout(async () => {
+      if (S.viewerBusy) return;
       V.mount(viewer);
       V.sceneOn((id) => { S.entityId = id; renderEntity(); highlightList(); }, onMoved);
       const keep = S.scene && S.lastMloShown === S.mloKey;
@@ -547,12 +589,13 @@ const MloStudio = (() => {
     if (!m.instance) {
       return h('div.notice.warn', 'Für dieses Interior gibt es keine YMAP mit Platzierung. Ohne sie erscheint es nicht im Spiel – bitte die passende .ymap mit „+ Hinzufügen“ dazuladen.');
     }
+    if (walkOf(m)) return h('p.muted.small', '🗺 Dieses Interior sitzt fest in seinem Gebäude. Tür und Raum verschiebst du oben mit „Tür & Raum anpassen“.');
     const num = (v) => h('input.num', { type: 'number', step: '0.01', value: Number(v).toFixed(3) });
     const px = num(m.instance.position[0]), py = num(m.instance.position[1]), pz = num(m.instance.position[2]);
     const heading = num(toEuler(m.instance.rotation)[2]);
     return h('details.mount-panel', { open: S.placeOpen || null, ontoggle: (e) => { S.placeOpen = e.target.open; } },
       h('summary', `🗺 Platzierung in der Welt (${base(m.instance.ymap)})`),
-      h('p.muted.small', 'Wo das Interior in der GTA-Welt liegt. Achtung: Kollisionen (.ybn) liegen in Weltkoordinaten und werden nicht mitbewegt.'),
+      h('p.muted.small', 'Wo das Interior in der GTA-Welt liegt. Räume, Möbel und die Kollision des Interiors wandern beim Verschieben mit.'),
       h('div.entity-grid', h('label', 'X', px), h('label', 'Y', py), h('label', 'Z', pz), h('label', 'Drehung Z°', heading)),
       h('button.btn.primary', {
         onclick: async () => {
@@ -569,10 +612,7 @@ const MloStudio = (() => {
           const res = await call('mlo:setPlacement', { ymap: m.instance.ymap, index: m.instance.index, pos: r.pos, rot: [0, 0, Math.sin(hd / 2), Math.cos(hd / 2)] }, { busyText: 'YMAP wird gespeichert …' });
           if (res) {
             S.dirty = true; await reanalyze();
-            const src = await call('mlo:blendSource', { name: m.name }, { quiet: true });
-            toast(src && src.exists
-              ? '✓ Neue Position gespeichert. Damit die Kollision mitwandert: „In Blender weiterbearbeiten“ → „Speichern & zurück“.'
-              : `✓ Neue Position gespeichert. ${res.note}`, 'ok', 12000);
+            toast(`✓ Neue Position gespeichert. ${res.note}`, 'ok', 12000);
           }
           render(true);
         },
@@ -767,17 +807,16 @@ const MloStudio = (() => {
     });
   }
 
-  /** Kollision im ganzen Interior einfügen (eigene Datei <interior>_col_extra.ybn neben der des Erstellers). */
+  /** Kollision im ganzen Interior einfügen. In der Sitzung eine eigene Datei, der Export baut sie in <interior>.ybn ein. */
   function liveCollision() {
     const m = curMlo();
     if (!m || !S.scene || !S.sceneReady) { toast('Das Interior lädt noch – bitte gleich nochmal.', 'info'); return; }
-    if (!m.instance) { toast('Dieses Interior ist noch nicht in der Welt platziert. Kollision liegt an festen Welt-Koordinaten – bitte das Interior zuerst platzieren.', 'warn', 10000); return; }
-    const own = `stream/${m.name}_col_extra.ybn`, V = window.Viewer3D;
+    const own = `stream/${m.name}_tool_extra.ybn`, V = window.Viewer3D;
     V.sceneFilter(() => true);
     window.LiveEdit.open({
       title: `Kollision · ${m.name}`,
       scene: {
-        file: own, pos: m.instance.position, rot: m.instance.rotation,
+        file: own,
         rooms: (S.scene.rooms || []).map((r) => ({ index: r.index, min: r.bbMin, max: r.bbMax })),
         refs: () => collisionGlbs((c) => c.toLowerCase() !== own.toLowerCase()),
       },
@@ -835,8 +874,11 @@ const MloStudio = (() => {
     for (const y of ytds) wrap.append(await textureSection(y, `Texturen aus ${base(y)}`));
     setTimeout(async () => {
       const V = window.Viewer3D;
+      if (S.viewerBusy) return;
       V.mount(viewer); V.setGround('main'); V.setMainOffset(0, 0, 0, 1);
-      const r = await window.api.invoke('model:preview', { file, ytds });
+      const gta = await call('mlo:gtaYtds', { file }, { quiet: true });   // Original-Texturen aus GTA nur für die Vorschau
+      const r = await window.api.invoke('model:preview', { file, ytds: [...ytds, ...(gta ? gta.ytds : [])] });
+      if (S.viewerBusy || !viewer.isConnected) return;
       if (!r.ok) { viewer.querySelector('.viewer-status').textContent = r.error; return; }
       await V.load(r.data.glb, {});
       await V.setExtras([]);
@@ -924,8 +966,10 @@ const MloStudio = (() => {
       h('div.notice.info', 'Tipp: Im Interior lässt sich die Kollision über „Kollision anzeigen“ zusammen mit den Objekten einblenden.'));
     setTimeout(async () => {
       const V = window.Viewer3D;
+      if (S.viewerBusy) return;
       V.mount(viewer); V.setGround('main'); V.setMainOffset(0, 0, 0, 1);
       const r = await window.api.invoke('mlo:collision', { ybn: file, pos: m && m.instance ? m.instance.position : null, rot: m && m.instance ? m.instance.rotation : null });
+      if (S.viewerBusy || !viewer.isConnected) return;
       if (!r.ok) { viewer.querySelector('.viewer-status').textContent = r.error; return; }
       await V.load(r.data.glb, {});
       await V.setExtras([]);
@@ -956,6 +1000,7 @@ const MloStudio = (() => {
     const headIn = h('input', { type: 'range', min: 0, max: 359, step: 1, value: 0, oninput: (e) => { st.heading = Number(e.target.value); headOut.textContent = `${st.heading}°`; marker(); } });
     const heightInfo = h('div.hint', 'Klicke auf die Karte, um die Position zu wählen.');
     const envCb = h('input', { type: 'checkbox', checked: true });
+    const doubleCb = h('input', { type: 'checkbox' });
     const paste = h('input', { type: 'text', placeholder: 'Koordinaten einfügen, z. B. vector3(-1336.5, -3044.2, 13.9) oder -1336.5, -3044.2, 13.9' });
     const mapEl = h('div.viewer', { style: { height: '430px' } }, h('div.viewer-status', 'Karte wird geladen …'),
       h('div.viewer-bar', h('span.viewer-hint', 'Klick: Position wählen · Ziehen: Karte verschieben · Mausrad: zoomen')));
@@ -980,10 +1025,11 @@ const MloStudio = (() => {
       else toast('Keine Koordinaten erkannt.', 'warn');
     });
     const field = (label, ...els) => h('label.pos-row', h('span', label), ...els);
+    S.viewerBusy = true;
     modal({
       title: '✨ Neues Interior erstellen',
       wide: true,
-      onClose: () => { V && V.mapHide(); if (S.model && App.view === 'mlo') setTimeout(() => render(true), 0); },
+      onClose: () => { S.viewerBusy = false; V && V.mapHide(); if (S.model && App.view === 'mlo') setTimeout(() => render(true), 0); },
       body: h('div',
         h('p.muted', 'Wähle, wo dein Interior auf der Karte liegen soll. Danach öffnet sich Blender mit einer fertigen Vorlage (Boden, Wände mit Türöffnung, Decke, ein Raum, ein Portal und eine Tür), die du frei umbauen kannst.'),
         h('div.field', h('label', 'Name des Interiors'), nameIn, h('div.hint', 'Nur Kleinbuchstaben, Zahlen, _ und - (keine Leerzeichen).')),
@@ -994,6 +1040,7 @@ const MloStudio = (() => {
           field('Drehung', headIn, headOut),
           field('Breite (m)', wIn), field('Tiefe (m)', dIn), field('Raumhöhe (m)', hIn)),
         heightInfo,
+        h('label.check', { style: { marginTop: '8px' } }, doubleCb, h('span', 'Doppeltür am Eingang (zwei Flügel, die Öffnung in der Wand wird passend breit)')),
         h('label.check', { style: { marginTop: '8px' } }, envCb,
           h('span', 'Umliegende GTA-Gebäude in Blender mitladen (nur als Vorlage, um das Interior an das Original-Gebäude anzupassen – wird nicht exportiert)')),
         h('div.row.gap-s', { style: { marginTop: '8px' } },
@@ -1026,7 +1073,7 @@ const MloStudio = (() => {
             let reopen = false;
             const src = await call('mlo:blendSource', { name }, { quiet: true });
             if (src && src.exists) reopen = await UI.confirm('Gespeicherte Blender-Datei', `Für „${name}“ gibt es schon eine Blender-Datei von früher. Weiterbearbeiten? („Abbrechen“ = neu mit Vorlage beginnen)`, 'Weiterbearbeiten');
-            const r = await call('mlo:newInBlender', { name, pos: [st.x, st.y, st.z], heading: st.heading, size: [st.w, st.d, st.h], reopen, surroundings: envCb.checked }, { busyText: envCb.checked ? 'Umliegende Gebäude werden vorbereitet …' : 'Blender wird gestartet …' });
+            const r = await call('mlo:newInBlender', { name, pos: [st.x, st.y, st.z], heading: st.heading, size: [st.w, st.d, st.h], reopen, surroundings: envCb.checked, doubleDoor: doubleCb.checked }, { busyText: envCb.checked ? 'Umliegende Gebäude werden vorbereitet …' : 'Blender wird gestartet …' });
             if (!r) return true;
             if (r.surroundings && r.surroundings.error) toast(`Umliegende Gebäude konnten nicht geladen werden: ${r.surroundings.error}`, 'warn', 9000);
             S.blender[r.key] = 'open';
@@ -1048,6 +1095,56 @@ const MloStudio = (() => {
     }, 30);
   }
 
+  // ---------------------------------------------------------------- Gebäude begehbar machen
+
+  const walkOf = (m) => S.walk.find((p) => p.name === m.name);
+  const walkButtons = (p) => [
+    h('button.btn.small', { onclick: () => walkDialog(p) }, '🚪 Tür & Raum anpassen'),
+    h('button.btn.small.ghost', { onclick: () => walkRemove(p) }, '🗑 Wieder zumachen')];
+
+  const FAR_HINT = 'Ausgeblendet wird nur das nahe Modell. Aus der Ferne kann das alte Objekt als grobes LOD-Modell noch zu sehen sein.';
+
+  function walkDialog(plan) {
+    WalkIn.open({
+      plan: plan || null,
+      onOpen: () => { S.viewerBusy = true; },
+      names: [...(S.model ? S.model.mlos.map((m) => m.name) : []), ...S.walk.map((p) => p.name)],
+      onClose: () => { S.viewerBusy = false; S.lastMloShown = null; if (S.model && App.view === 'mlo') setTimeout(() => render(true), 0); },
+      onDone: async (r) => {
+        S.dirty = true; glbCache.clear(); S.texCache = {}; S.scene = null; S.entityId = null;
+        await reanalyze();
+        const m = S.model && S.model.mlos.find((x) => x.name === r.name);
+        if (S.model) S.knownMlos = S.model.mlos.map((x) => x.key);
+        if (m) { S.mloKey = m.key; S.sel = { type: 'mlo' }; }
+        renderAll();
+        modal({
+          title: `✓ „${r.name}“ ist begehbar`,
+          body: h('div',
+            h('p', plan ? 'Tür und Raum wurden neu gebaut. Eingefügte Möbel sind noch an ihrem Platz.' : 'Das Gebäude ist aufgeschnitten und hat jetzt Tür, Raum, Portal, Kollision und Licht. Es ist leer – Möbel kannst du hier im MLO Studio einfügen.'),
+            r.warnings.length ? h('div.notice.warn', h('ul', r.warnings.map((w) => h('li', w)))) : null,
+            r.hidden ? h('p.muted.small', 'Kleinteile, die in der Tür oder im Raum standen, wurden ausgeblendet.') : null,
+            h('div.notice.info', 'Zum Testen: „Als FiveM-Resource exportieren“ und auf dem Server starten. Das alte Gebäude blendet dort ein kleines Skript aus, die Karten von GTA bleiben unverändert.'),
+            h('p.muted.small', FAR_HINT)),
+          buttons: [{ label: '🚪 Noch eins', onClick: () => walkDialog() }, { label: 'Ansehen', primary: true }],
+        });
+      },
+    });
+  }
+
+  async function walkRemove(p) {
+    if (!await UI.confirm('Wieder zumachen?', `„${p.name}“ wird entfernt: Innenraum, Tür und eingefügte Möbel. Das Gebäude steht danach wieder wie im Original da.`, 'Entfernen', { danger: true })) return;
+    const r = await call('walkin:remove', { name: p.name }, { busyText: 'Wird wieder zugemacht …' });
+    if (!r) return;
+    S.dirty = true; S.scene = null; S.entityId = null; glbCache.clear();
+    await reanalyze();
+    S.mloKey = S.model && S.model.mlos.length ? S.model.mlos[0].key : null;
+    if (S.model) { S.knownMlos = S.model.mlos.map((x) => x.key); if (!S.model.mlos.length && !S.model.models.length && !S.model.ymaps.length && !S.model.collisions.length) S.dirty = false; }
+    S.sel = { type: 'overview' };
+    renderAll();
+    toast(`„${p.name}“ ist wieder zu.`);
+    for (const w of r.warnings || []) toast(w, 'warn', 9000);
+  }
+
   /** Für mit dem Tool erstellte Interiors: gespeicherte Blender-Datei wieder öffnen. */
   async function reopenInBlender(m) {
     const pos = m.instance ? m.instance.position : [0, 0, 0];
@@ -1061,6 +1158,7 @@ const MloStudio = (() => {
 
   async function exportDialog() {
     if (!S.model) return;
+    if (S.model.ymaps.length && !await convertOld(true)) return;
     const settings = await call('settings:get');
     const m = S.model.mlos[0];
     const orig = S.model.original || await Sftp.originalName();
@@ -1090,6 +1188,8 @@ const MloStudio = (() => {
             modal({
               title: '✓ Export fertig',
               body: h('div', Sftp.resultPath(r), h('p', `${r.files} Dateien`),
+                r.hidden ? h('div.notice.info', `${r.hidden === 1 ? '1 Original-Objekt der Karte wird' : `${r.hidden} Original-Objekte der Karte werden`} im Spiel per Skript (`, h('code', r.script), `) ausgeblendet. ${FAR_HINT}`) : null,
+                r.manifest ? h('div.notice.info', h('code', '_manifest.ymf'), r.manifest === 'neu' ? ' angelegt: Sie meldet das Interior beim Spiel an. Ohne sie stürzt GTA beim Laden ab, also bitte immer mit hochladen.' : ' ergänzt: Die vorhandenen Einträge sind geblieben, das Interior ist jetzt angemeldet.') : null,
                 r.warnings.length ? h('div.notice.warn', h('ul', r.warnings.map((w) => h('li', w)))) : null,
                 h('div.notice.info', r.remote ? 'server.cfg: ' : 'Ordner nach „resources“ kopieren → server.cfg: ', h('code', `ensure ${base(r.folder)}`))),
               buttons: Sftp.resultButtons(r),

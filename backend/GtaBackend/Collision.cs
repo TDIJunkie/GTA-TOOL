@@ -8,15 +8,13 @@ namespace GtaBackend;
 /// Kollisionen lesen, anzeigen und einbauen (Live-Editor „Kollision“):
 /// – Modelle (.ydr): Kisten, Zylinder, Kugeln, Kapseln und Netze als BoundComposite direkt im Modell. Damit das Spiel sie
 ///   benutzt, muss der Archetyp in „physicsDictionary“ auf das Modell zeigen – so ist es bei allen Original-Objekten.
-/// – Interiors: eigene Datei „&lt;interior&gt;_col_extra.ybn“ in Weltkoordinaten, wie bei GTA nur aus GeometryBVH-Teilen und mit
-///   Raum-Nummer je Fläche.
+/// – Interiors: im Raum des Interiors (ohne Position und Drehung), wie bei GTA nur aus GeometryBVH-Teilen und mit Raum-Nummer
+///   je Fläche. Im Live-Editor eingefügte Teile liegen in der Sitzung als „&lt;interior&gt;_tool_extra.ybn“ daneben (siehe MloPack).
 /// Alle Teile sind in GTA-Achsen beschrieben (z = oben). Zylinder und Kapsel stehen bei Drehung 0 aufrecht (Achse z);
 /// in der Datei liegt ihre Achse dagegen auf y.
 /// </summary>
 public static class Collision
 {
-    public const string ExtraSuffix = "_col_extra";
-
     const EBoundCompositeFlags Is = EBoundCompositeFlags.MAP_WEAPON | EBoundCompositeFlags.MAP_DYNAMIC | EBoundCompositeFlags.MAP_ANIMAL
         | EBoundCompositeFlags.MAP_COVER | EBoundCompositeFlags.MAP_VEHICLE;
     const EBoundCompositeFlags Hits = EBoundCompositeFlags.VEHICLE_NOT_BVH | EBoundCompositeFlags.VEHICLE_BVH | EBoundCompositeFlags.PED
@@ -40,6 +38,7 @@ public static class Collision
         public int? Material { get; set; }      // leer = wie bisher
         public bool? Shoot { get; set; }        // Kugeln fliegen hindurch
         public bool? Stairs { get; set; }
+        public int? Room { get; set; }          // Interior: feste Raum-Nummer (leer = aus der Lage)
         public int Src { get; set; } = -1;      // vorhandenes Teil Nr. … unverändert behalten
         public string Raw { get; set; }         // Netz: Punkte (float32 x, y, z), danach Dreiecke (uint32)
         public int Points { get; set; }
@@ -88,6 +87,8 @@ public static class Collision
             default: Cuboid((b.BoxMin + b.BoxMax) * 0.5f, Vector3.UnitX * (b.BoxMax.X - b.BoxMin.X), Vector3.UnitY * (b.BoxMax.Y - b.BoxMin.Y), Vector3.UnitZ * (b.BoxMax.Z - b.BoxMin.Z), m, tri); break;
         }
     }
+
+    internal static void TessellatePolygon(BoundGeometry g, BoundPolygon p, Action<Vector3, Vector3, Vector3> tri) => Polygon(g, p, Matrix.Identity, tri);
 
     static void Polygon(BoundGeometry g, BoundPolygon p, Matrix m, Action<Vector3, Vector3, Vector3> tri)
     {
@@ -163,9 +164,9 @@ public static class Collision
 
     /// <summary>
     /// Kollision eines Modells (oder der Zusatz-Datei eines Interiors) als einzelne Teile. Netze stehen als Dreiecke
-    /// (float32, 9 Zahlen je Dreieck) hintereinander in outFile. pos/rot: Lage des Interiors – Ergebnis liegt dann im Raum des Interiors.
+    /// (float32, 9 Zahlen je Dreieck) hintereinander in outFile. interior: Zusatz-Datei eines Interiors, jede Form darin wird ein eigenes Teil.
     /// </summary>
-    public static object Read(string file, string outFile, float[] pos, float[] rot)
+    public static object Read(string file, string outFile, bool interior)
     {
         var parts = new List<object>();
         var soup = new List<float>();
@@ -173,8 +174,6 @@ public static class Collision
         void Add(string type, Vector3 c, float[] q, Vector3 size, int material, bool shoot, bool stairs, int src, int tri0 = 0, int tris = 0) =>
             parts.Add(new { type, center = A(c), rot = q, size = A(size), material, shoot, stairs, src, offset = tri0, triangles = tris });
 
-        bool world = pos != null;
-        var toLocal = world ? Matrix.Invert(Matrix.RotationQuaternion(new Quaternion(rot[0], rot[1], rot[2], rot[3])) * Matrix.Translation(V(pos))) : Matrix.Identity;
         Bounds root = null;
         if (File.Exists(file))
         {
@@ -189,7 +188,7 @@ public static class Collision
             var b = kids[i];
             if (b == null) continue;
             bool shoot = ShootsThrough(b);
-            var m = (b.Parent != null ? Clean(b.Transform) : Matrix.Identity) * toLocal;
+            var m = b.Parent != null ? Clean(b.Transform) : Matrix.Identity;
             var mid = Vector3.TransformCoordinate((b.BoxMin + b.BoxMax) * 0.5f, m);
             var size = b.BoxMax - b.BoxMin;
             bool stairs = (b.UnkFlags & 1) != 0;
@@ -210,12 +209,11 @@ public static class Collision
                 stairs = g.Polygons?.Length > 0 && g.Polygons.All(p => (p.Material.Flags & EBoundMaterialFlags.FLAG_STAIRS) != 0);
                 foreach (var p in g.Polygons ?? Array.Empty<BoundPolygon>())
                 {
-                    if (!world || p is BoundPolygonTriangle) { Polygon(g, p, toLocal, Tri); continue; }
+                    if (!interior || p is BoundPolygonTriangle) { Polygon(g, p, Matrix.Identity, Tri); continue; }
                     // Zusatz-Datei eines Interiors: jede Form einzeln – so bleibt sie bearbeitbar
                     var mat = p.Material; bool st = (mat.Flags & EBoundMaterialFlags.FLAG_STAIRS) != 0;
                     void Rod(string type, Vector3 a, Vector3 z, float r, bool caps)
                     {
-                        a = Vector3.TransformCoordinate(a, toLocal); z = Vector3.TransformCoordinate(z, toLocal);
                         var d = z - a; float len = d.Length();
                         var up = len > 1e-6f ? d / len : Vector3.UnitZ;
                         var x = Math.Abs(up.Z) > 0.9999f ? Vector3.UnitX : Vector3.Normalize(Vector3.Cross(Vector3.UnitZ, up));
@@ -226,20 +224,19 @@ public static class Collision
                         case BoundPolygonBox bx:
                         {
                             var (c, x, y, z) = BoxAxes(bx);
-                            (x, y, z) = (Vector3.TransformNormal(x, toLocal), Vector3.TransformNormal(y, toLocal), Vector3.TransformNormal(z, toLocal));
                             if (Vector3.Dot(Vector3.Cross(x, y), z) < 0) z = -z;
-                            Add("box", Vector3.TransformCoordinate(c, toLocal), Quat(Rotation(Vector3.Normalize(x), Vector3.Normalize(y), Vector3.Normalize(z))), new Vector3(x.Length(), y.Length(), z.Length()), mat.Type.Index, shoot, st, -1);
+                            Add("box", c, Quat(Rotation(Vector3.Normalize(x), Vector3.Normalize(y), Vector3.Normalize(z))), new Vector3(x.Length(), y.Length(), z.Length()), mat.Type.Index, shoot, st, -1);
                             break;
                         }
-                        case BoundPolygonSphere s: Add("sphere", Vector3.TransformCoordinate(g.GetVertexPos(s.sphereIndex), toLocal), new[] { 0f, 0, 0, 1 }, new Vector3(2 * s.sphereRadius), mat.Type.Index, shoot, st, -1); break;
+                        case BoundPolygonSphere s: Add("sphere", g.GetVertexPos(s.sphereIndex), new[] { 0f, 0, 0, 1 }, new Vector3(2 * s.sphereRadius), mat.Type.Index, shoot, st, -1); break;
                         case BoundPolygonCapsule s: Rod("capsule", s.Vertex1, s.Vertex2, s.capsuleRadius, true); break;
                         case BoundPolygonCylinder s: Rod("cylinder", s.Vertex1, s.Vertex2, s.cylinderRadius, false); break;
                     }
                 }
             }
-            else Tessellate(b, toLocal, Tri);
+            else Tessellate(b, Matrix.Identity, Tri);
             int n = soup.Count / 9 - from;
-            if (n > 0) Add("mesh", Vector3.Zero, new[] { 0f, 0, 0, 1 }, Vector3.One, material, shoot, stairs, world ? -1 : i, from, n);
+            if (n > 0) Add("mesh", Vector3.Zero, new[] { 0f, 0, 0, 1 }, Vector3.One, material, shoot, stairs, interior ? -1 : i, from, n);
         }
         Directory.CreateDirectory(Path.GetDirectoryName(outFile)!);
         var bytes = new byte[soup.Count * 4];
@@ -260,7 +257,7 @@ public static class Collision
     }
 
     /// <summary>Kiste, Zylinder, Kapsel oder Kugel als eigenes Teil. Rand, Volumen und Trägheit wie in den Original-Dateien.</summary>
-    static Bounds Primitive(Part p)
+    internal static Bounds Primitive(Part p)
     {
         var s = Vector3.Max(V(p.Size), new Vector3(0.002f));
         var m = Place(p);
@@ -315,7 +312,7 @@ public static class Collision
     }
 
     /// <summary>Sammelt Flächen für ein GeometryBVH-Teil.</summary>
-    class Mesh
+    internal class Mesh
     {
         readonly List<Vector3> verts = new();
         readonly List<(BoundPolygon p, BoundMaterial_s m)> polys = new();
@@ -327,10 +324,10 @@ public static class Collision
 
         public int Point(Vector3 v) { Grow(v); return Vert(v); }
         public void Triangle(int a, int b, int c, BoundMaterial_s m) => polys.Add((new BoundPolygonTriangle { vertIndex1 = a, vertIndex2 = b, vertIndex3 = c }, m));
-        public void Shape(Part p, Matrix tf, BoundMaterial_s m)
+        public void Shape(Part p, BoundMaterial_s m)
         {
             var s = Vector3.Max(V(p.Size), new Vector3(0.002f));
-            var place = Place(p) * tf;
+            var place = Place(p);
             Vector3 At(float x, float y, float z) => Vector3.TransformCoordinate(new Vector3(x, y, z), place);
             float r = s.X / 2;
             switch (p.Type)
@@ -383,7 +380,7 @@ public static class Collision
     }
 
     /// <summary>Netz eines Teils. roomOf: Raum-Nummer eines Punktes im Raum des Interiors.</summary>
-    static IEnumerable<BoundBVH> MeshBounds(Part p, Matrix tf, Func<Vector3, int> roomOf)
+    static IEnumerable<BoundBVH> MeshBounds(Part p, Func<Vector3, int> roomOf)
     {
         var raw = File.ReadAllBytes(p.Raw);
         if (raw.Length < p.Points * 12 + p.Triangles * 12) throw new UserError("Das Kollisionsnetz ist unvollständig angekommen.");
@@ -397,14 +394,14 @@ public static class Collision
             Vector3 a = pts[idx[i]], b = pts[idx[i + 1]], c = pts[idx[i + 2]];
             if (Vector3.Cross(b - a, c - a).Length() < 1e-9f) continue;   // Strich statt Fläche
             if (!mesh.Fits(3)) { yield return mesh.Build(p.Shoot == true); mesh = new Mesh(); map.Clear(); }
-            int At(uint k) { if (!map.TryGetValue(k, out var v)) map[k] = v = mesh.Point(Vector3.TransformCoordinate(pts[k], tf)); return v; }
+            int At(uint k) { if (!map.TryGetValue(k, out var v)) map[k] = v = mesh.Point(pts[k]); return v; }
             mesh.Triangle(At(idx[i]), At(idx[i + 1]), At(idx[i + 2]), Material(p, roomOf == null ? 0 : roomOf((a + b + c) / 3)));
         }
         if (!mesh.Empty) yield return mesh.Build(p.Shoot == true);
     }
 
     /// <summary>Teile zu einem BoundComposite zusammenfassen.</summary>
-    static BoundComposite Combine(List<Bounds> kids, object owner)
+    internal static BoundComposite Combine(List<Bounds> kids, object owner)
     {
         var root = new BoundComposite { Type = BoundsType.Composite, FileVFT = 1080212136, FileUnknown = 1, Unknown_3Ch = 1, Owner = owner };
         Vector3 mn = new(float.MaxValue), mx = new(float.MinValue), inertia = Vector3.Zero, mass = Vector3.Zero;
@@ -483,7 +480,7 @@ public static class Collision
         foreach (var p in parts ?? new())
         {
             if (p.Src >= 0) { if (p.Src < old.Length && old[p.Src] != null) kids.Add(Keep(old[p.Src], p)); }
-            else if (p.Type == "mesh") kids.AddRange(MeshBounds(p, Matrix.Identity, null));
+            else if (p.Type == "mesh") kids.AddRange(MeshBounds(p, null));
             else kids.Add(Primitive(p));
         }
         d.Bound = kids.Count > 0 ? Combine(kids, d) : null;
@@ -495,8 +492,8 @@ public static class Collision
         return new { files, parts = kids.Count, linked };
     }
 
-    /// <summary>Zusatz-Kollision eines Interiors schreiben. Keine Teile = Datei löschen.</summary>
-    public static object ApplyInterior(string file, List<Part> parts, float[] pos, float[] rot, List<Room> rooms, string backupDir)
+    /// <summary>Kollision (oder Zusatz-Kollision) eines Interiors in dessen eigenem Raum schreiben. Keine Teile = Datei löschen.</summary>
+    public static object ApplyInterior(string file, List<Part> parts, List<Room> rooms, string backupDir)
     {
         if (parts == null || parts.Count == 0)
         {
@@ -504,7 +501,6 @@ public static class Collision
             return new { files = new List<string> { file }, parts = 0, linked = true };
         }
         Program.Progress("Kollision wird geschrieben …");
-        var world = Matrix.RotationQuaternion(Quaternion.Normalize(new Quaternion(rot[0], rot[1], rot[2], rot[3]))) * Matrix.Translation(V(pos));
         var inside = (rooms ?? new()).Where(r => r.Index > 0).OrderBy(r => r.Size).ToList();
         int RoomOf(Vector3 p) => (inside.FirstOrDefault(r => r.Has(p, 0.05f)) ?? inside.OrderBy(r => r.Distance(p)).FirstOrDefault(r => r.Distance(p) < 1f))?.Index ?? 0;
         var kids = new List<Bounds>();
@@ -514,17 +510,17 @@ public static class Collision
             foreach (var p in parts.Where(p => p.Type != "mesh" && (p.Shoot == true) == shoot))
             {
                 if (!shapes.Fits(4)) { kids.Add(shapes.Build(shoot)); shapes = new Mesh(); }
-                shapes.Shape(p, world, Material(p, RoomOf(V(p.Center))));
+                shapes.Shape(p, Material(p, p.Room ?? RoomOf(V(p.Center))));
             }
             if (!shapes.Empty) kids.Add(shapes.Build(shoot));
         }
-        foreach (var p in parts.Where(p => p.Type == "mesh")) kids.AddRange(MeshBounds(p, world, RoomOf));
+        foreach (var p in parts.Where(p => p.Type == "mesh")) kids.AddRange(MeshBounds(p, RoomOf));
         if (kids.Count == 0) throw new UserError("Die Kollision enthält keine Flächen.");
         Save(file, Combine(kids, null), backupDir);
         return new { files = new List<string> { file }, parts = kids.Count, linked = true };
     }
 
-    static void Save(string file, Bounds root, string backupDir)
+    internal static void Save(string file, Bounds root, string backupDir)
     {
         var y = new YbnFile { Bounds = root };
         root.OwnerYbn = y;
@@ -533,19 +529,35 @@ public static class Collision
         File.WriteAllBytes(file, bytes);
     }
 
-    /// <summary>Das Interior wurde in der Welt verschoben: Zusatz-Kollision mitnehmen. Liefert falsch, wenn es keine gibt.</summary>
-    public static bool Move(string file, Matrix change, string backupDir)
+    // ================================================================== Lage der ganzen Datei
+
+    internal static Bounds Load(string file) { var y = new YbnFile(); y.Load(File.ReadAllBytes(file)); return y.Bounds; }
+
+    static float Distance(Vector3 p, Vector3 mn, Vector3 mx) => (p - Vector3.Clamp(p, mn, mx)).Length();
+
+    /// <summary>
+    /// Liegt die Kollision im Raum des Interiors (so braucht GTA sie) oder in der Welt? Entscheidend ist, in welcher Lesart ihre Mitte
+    /// näher an den Räumen (mn/mx, im Raum des Interiors) liegt. world: Platzierung des Interiors.
+    /// </summary>
+    internal static bool IsLocal(Bounds b, Matrix world, Vector3 mn, Vector3 mx)
     {
-        if (!File.Exists(file)) return false;
-        var y = new YbnFile(); y.Load(File.ReadAllBytes(file));
-        if (y.Bounds is not BoundComposite c || c.Children?.data_items == null) return false;
-        var kids = new List<Bounds>();
-        foreach (var k in c.Children.data_items)
+        var c = (b.BoxMin + b.BoxMax) * 0.5f;
+        return Distance(c, mn, mx) <= Distance(Vector3.TransformCoordinate(c, Matrix.Invert(world)), mn, mx) + 0.01f;
+    }
+
+    /// <summary>Alles in dieser Kollision mit derselben Lageänderung umrechnen (z. B. Welt → Raum des Interiors).</summary>
+    internal static Bounds Moved(Bounds root, Matrix change)
+    {
+        Bounds One(Bounds k)
         {
-            if (k is not BoundBVH g || g.Vertices == null) throw new UserError($"{Path.GetFileName(file)} wurde nicht mit diesem Tool erstellt und kann nicht mitbewegt werden.");
+            if (k is not BoundBVH g || g.Vertices == null)
+            {
+                k.Transform = Clean(k.Transform) * change; k.TransformInv = Matrix.Invert(k.Transform);
+                return k;
+            }
             var pts = Enumerable.Range(0, g.Vertices.Length).Select(i => Vector3.TransformCoordinate(g.GetVertexPos(i), change)).ToArray();
             float reach = (g.BoxMax - g.BoxMin).Length() / 2;
-            var center = Vector3.TransformCoordinate(Vector3.TransformCoordinate(g.BoxCenter, Clean(g.Transform)), change);
+            var center = Vector3.TransformCoordinate(Vector3.TransformCoordinate(g.BoxCenter, g.Parent != null ? Clean(g.Transform) : Matrix.Identity), change);
             g.Transform = g.TransformInv = Matrix.Identity;
             g.CenterGeom = center;
             g.Vertices = pts.Select(v => v - center).ToArray();
@@ -553,10 +565,43 @@ public static class Collision
             g.BuildMaterials(); g.BuildBVH(false);   // genaue Maße aus den Flächen
             var mid = g.BoxCenter;
             g.Vertices = pts.Select(v => v - mid).ToArray(); g.CenterGeom = mid;
-            kids.Add(g);
+            return g;
         }
-        Save(file, Combine(kids, null), backupDir);
+        return Combine(Kids(root).Select(One).ToList(), null);
+    }
+
+    /// <summary>Einzelteile einer Datei. Eine Form ganz allein bekommt die üblichen Angaben, damit sie in eine Sammlung passt.</summary>
+    static List<Bounds> Kids(Bounds root)
+    {
+        if (root is BoundComposite c) return (c.Children?.data_items ?? Array.Empty<Bounds>()).Where(k => k != null).ToList();
+        if (root == null) return new();
+        if (root.CompositeFlags1.Flags1 == EBoundCompositeFlags.NONE) SetFlags(root, false);
+        return new() { root };
+    }
+
+    /// <summary>Datei an Ort und Stelle umrechnen. Liefert falsch, wenn es sie nicht gibt.</summary>
+    public static bool Move(string file, Matrix change, string backupDir)
+    {
+        if (!File.Exists(file)) return false;
+        Save(file, Moved(Load(file), change), backupDir);
         return true;
+    }
+
+    /// <summary>Zusatz-Teile hinten an die Kollision anhängen.</summary>
+    internal static Bounds Merge(Bounds root, Bounds extra) => Combine(Kids(root).Concat(Kids(extra)).ToList(), null);
+
+    /// <summary>Gegenstück zu Merge: Stehen die Zusatz-Teile hinten in der Kollision, dann die Kollision ohne sie, sonst null.</summary>
+    internal static Bounds Without(Bounds root, Bounds extra)
+    {
+        List<Bounds> all = Kids(root), more = Kids(extra);
+        if (more.Count == 0 || more.Count >= all.Count) return null;
+        for (int i = 0; i < more.Count; i++)
+        {
+            Bounds a = all[all.Count - more.Count + i], b = more[i];
+            if (a.Type != b.Type || (a.BoxMin - b.BoxMin).Length() + (a.BoxMax - b.BoxMax).Length() > 0.01f) return null;
+            if (a is BoundGeometry g && b is BoundGeometry h && (g.Vertices?.Length != h.Vertices?.Length || g.Polygons?.Length != h.Polygons?.Length)) return null;
+        }
+        return Combine(all.Take(all.Count - more.Count).ToList(), null);
     }
 
     // ================================================================== Archetyp

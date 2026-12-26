@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="shader_templates.json" LogicalName="GtaBackend.shader_templates.json" Condition="Exists('shader_templates.json')" />
+    <EmbeddedResource Include="gebaeude.json" LogicalName="GtaBackend.gebaeude.json" Condition="Exists('gebaeude.json')" />
   </ItemGroup>
 
 </Project>

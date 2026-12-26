@@ -710,6 +710,7 @@ function animFit() { if (animWrap) { fit(animWrap); } }
 // ================================================================ Kartenmodus
 // Radar-Karte von GTA (echte Weltkoordinaten, flach bei y = 0). Draufsicht, Norden oben, Klick wählt eine Position.
 
+let mapPinObj = null, mapPinList = [], mapPinPick = null, mapPinHover = null;
 let mapRoot = null, mapActive = false, mapMarker = null, mapOnPick = null, mapSaved = null, mapHooked = false;
 
 async function mapShow(buffer, { center = [0, 0], height = 9000 } = {}) {
@@ -751,6 +752,7 @@ function mapHide() {
   mapActive = false;
   if (mapRoot && mapRoot.parent) scene.remove(mapRoot);
   if (mapMarker) { scene.remove(mapMarker); mapMarker = null; }
+  mapPins(null);
   if (mapSaved) {
     scene.background = mapSaved.bg; camera.near = mapSaved.near; camera.far = mapSaved.far; camera.updateProjectionMatrix();
     controls.enableRotate = mapSaved.rot; controls.mouseButtons.LEFT = mapSaved.left; controls.screenSpacePanning = mapSaved.ssp;
@@ -768,9 +770,17 @@ function hookMapPick() {
   const el = renderer.domElement;
   let down = null;
   el.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; });
+  el.addEventListener('pointermove', (e) => {
+    if (!mapActive || !mapPinObj || e.buttons) return;
+    const p = mapPinAt(e);
+    el.style.cursor = p ? 'pointer' : '';
+    if (mapPinHover) mapPinHover(p);
+  });
   el.addEventListener('pointerup', (e) => {
     if (!mapActive || !down) return;
     if (Math.abs(e.clientX - down.x) + Math.abs(e.clientY - down.y) > 4) return;
+    const pin = mapPinObj && mapPinAt(e);
+    if (pin) { if (mapPinPick) mapPinPick(pin); return; }
     const r = el.getBoundingClientRect();
     const ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
@@ -813,6 +823,38 @@ function mapTick() {
   if (!mapMarker) return;
   const pin = mapMarker.children.find((c) => c.userData.pin);
   if (pin) { const s = Math.max(4, camera.position.y / 45); if (Math.abs(pin.scale.x - s) > 0.01) { pin.scale.setScalar(s); needsRender = true; } }
+}
+
+/** Nadeln auf der Karte: [{ pos: [x, y], color, … }]. Klick liefert den Eintrag, onHover den Eintrag unter der Maus (oder null). */
+function mapPins(list, { onPick, onHover } = {}) {
+  if (mapPinObj) { scene.remove(mapPinObj); mapPinObj.geometry.dispose(); mapPinObj.material.map.dispose(); mapPinObj.material.dispose(); mapPinObj = null; }
+  mapPinList = list || []; mapPinPick = onPick || null; mapPinHover = onHover || null;
+  if (renderer) renderer.domElement.style.cursor = '';
+  needsRender = true;
+  if (!mapPinList.length) return;
+  const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+  const g = cv.getContext('2d');
+  g.beginPath(); g.arc(32, 32, 26, 0, 7); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 8; g.strokeStyle = '#10131a'; g.stroke();
+  const pos = [], col = [];
+  for (const p of mapPinList) { pos.push(p.pos[0], 3, -p.pos[1]); const c = new THREE.Color(p.color || '#ffb02e'); col.push(c.r, c.g, c.b); }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  mapPinObj = new THREE.Points(geo, new THREE.PointsMaterial({ size: 14 * renderer.getPixelRatio(), sizeAttenuation: false, map: new THREE.CanvasTexture(cv), vertexColors: true, transparent: true, alphaTest: 0.3, depthTest: false }));
+  mapPinObj.renderOrder = 9; mapPinObj.frustumCulled = false;
+  scene.add(mapPinObj);
+}
+
+function mapPinAt(e) {
+  const r = renderer.domElement.getBoundingClientRect();
+  const v = new THREE.Vector3();
+  let best = null, bd = 12;
+  for (const p of mapPinList) {
+    v.set(p.pos[0], 3, -p.pos[1]).project(camera);
+    const d = Math.hypot(r.left + ((v.x + 1) / 2) * r.width - e.clientX, r.top + ((1 - v.y) / 2) * r.height - e.clientY);
+    if (d < bd) { bd = d; best = p; }
+  }
+  return best;
 }
 
 function mapOn(fn) { mapOnPick = fn; }
@@ -882,6 +924,7 @@ async function worldAdd(name, buffer, entities) {
     o.quaternion.copy(toThreeQuat(e.rotation));
     const sxy = (e.scale && e.scale[0]) || 1, sz = (e.scale && e.scale[1]) || 1;
     o.scale.set(sxy, sz, sxy);
+    o.userData.ent = e;
     worldRoot.add(o);
   }
   needsRender = true;
@@ -978,6 +1021,7 @@ function worldHide() {
   if (worldRoot) { scene.remove(worldRoot); worldRoot = null; }
   worldCaptured = null;
   worldOnChange = null;
+  worldMark(null); worldPick(null);
   if (worldSaved) {
     sceneRoot = worldSaved.sceneRoot; onMoved = worldSaved.onMoved;
     if (sceneRoot) scene.add(sceneRoot);
@@ -992,6 +1036,81 @@ function worldHide() {
 
 function worldOn(fn) { worldOnChange = fn; }
 function worldHas(name) { return worldTemplates.has(name); }
+
+/** Klick auf die Umgebung: cb({ name, ent, pos, dir }) – Punkt und Flächenrichtung (zur Kamera hin) in GTA-Weltkoordinaten. */
+let worldPickCb = null, worldPickHooked = false;
+function worldPick(cb) {
+  worldPickCb = cb || null;
+  if (!renderer) return;
+  const el = renderer.domElement;
+  el.style.cursor = cb ? 'crosshair' : '';
+  if (worldPickHooked || !cb) return;
+  worldPickHooked = true;
+  let down = null;
+  el.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, b: e.button }; });
+  el.addEventListener('pointerup', (e) => {
+    if (!worldActive || !worldPickCb || !worldRoot || !down || down.b !== 0) return;
+    if (Math.abs(e.clientX - down.x) + Math.abs(e.clientY - down.y) > 4) return;
+    const r = el.getBoundingClientRect();
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+    worldRoot.updateMatrixWorld(true);
+    const hit = ray.intersectObject(worldRoot, true).find((x) => x.object.isMesh && x.object.visible && x.face);
+    if (!hit) return;
+    let o = hit.object;
+    while (o && !o.userData.ent) o = o.parent;
+    if (!o) return;
+    const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+    if (n.dot(ray.ray.direction) > 0) n.negate();
+    const p = toGtaPos(hit.point), d = toGtaPos(n);
+    worldPickCb({ name: o.userData.ent.name, ent: o.userData.ent, pos: p.map((v, i) => v + worldOrigin[i]), dir: d });
+  });
+}
+
+/** Türen (Rahmen) und Raum (Kasten) einzeichnen. Tür: { pos, dir, w, h, active }, dir zeigt nach draußen. */
+let worldMarks = null;
+function worldMark(m) {
+  if (worldMarks) { scene.remove(worldMarks); worldMarks.traverse((c) => { if (c.geometry) c.geometry.dispose(); if (c.material) c.material.dispose(); }); worldMarks = null; }
+  needsRender = true;
+  if (!m || !worldActive) return;
+  worldMarks = new THREE.Group();
+  // Tür-Raum: x entlang der Wand, y nach innen, z oben
+  const place = (g, d) => {
+    g.position.copy(toThreePos(d.pos.map((v, i) => v - worldOrigin[i])));
+    g.rotation.y = Math.atan2(d.dir[0], -d.dir[1]);
+    worldMarks.add(g);
+  };
+  const box = (x0, x1, y0, y1, z0, z1, color, fill, through) => {
+    const geo = new THREE.BoxGeometry(x1 - x0, z1 - z0, y1 - y0);
+    geo.translate((x0 + x1) / 2, (z0 + z1) / 2, -(y0 + y1) / 2);
+    const g = new THREE.Group();
+    const line = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color, depthTest: !through, transparent: true }));
+    const face = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: fill, depthWrite: false, depthTest: !through }));
+    line.renderOrder = 12; face.renderOrder = 11;
+    g.add(face, line);
+    return g;
+  };
+  for (const w of m.windows || []) place(box(-w.w / 2, w.w / 2, -0.04, 0.04, 0, w.h, 0x59b7ff, 0.3, false), w);
+  for (const d of m.doors || []) place(box(-d.w / 2, d.w / 2, -0.06, 0.06, 0, d.h, d.active ? 0x34e07a : 0xffb02e, d.active ? 0.35 : 0.25, !!d.active), d);
+  for (const d of m.doors || []) if (d.double) place(box(-0.012, 0.012, -0.07, 0.07, 0, d.h, d.active ? 0x34e07a : 0xffb02e, 0.8, !!d.active), d);   // Mittellinie der Doppeltür
+  if (m.room && m.door) {
+    // Erdgeschoss, darüber die weiteren Etagen (0,30 m Decke dazwischen) und das Treppenhaus
+    const pitch = m.room.height + 0.3, all = [m.room, ...(m.levels || [])];
+    all.forEach((r, k) => place(box(-r.left, r.right, r.front, r.back, k * pitch, k * pitch + m.room.height, 0xc026ff, all.length > 1 ? 0.08 : 0.13, true), m.door));
+    if (m.stairs && all.length > 1) { const [x0, x1, y0, y1] = m.stairs.rect; place(box(x0, x1, y0, y1, 0, (all.length - 1) * pitch + 1, 0xffd23f, 0.22, true), m.door); }
+  }
+  scene.add(worldMarks);
+}
+
+/** Kamera vor eine Wand stellen (dir zeigt nach draußen). */
+function worldView(pos, dir, dist = 8) {
+  const p = pos.map((v, i) => v - worldOrigin[i]);
+  controls.target.copy(toThreePos([p[0], p[1], p[2] + 1.1]));
+  const side = [-dir[1], dir[0]];
+  camera.position.copy(toThreePos([p[0] + dir[0] * dist + side[0] * dist * 0.35, p[1] + dir[1] * dist + side[1] * dist * 0.35, p[2] + 2.2 + dist * 0.12]));
+  controls.update();
+  needsRender = true;
+}
 
 // ---- Punkt auf dem Modell wählen (z. B. Blaulicht-Punkt) – Ergebnis in GTA-Koordinaten (Modellraum)
 let pointPick = null, pointHooked = false, pointMarkers = null;
@@ -1034,7 +1153,7 @@ function setPointMarkers(points, color = '#ffcc00') {
   needsRender = true;
 }
 
-const api = { worldShow, worldAdd, worldSetObject, worldModeSet, worldSnap, worldSetValues, worldFocusObject, worldHide, worldOn, worldHas, mapShow, mapHide, mapFocus, mapSetMarker, mapOn, mapIsActive, animLoadRig, animSetClip, animPlay, animSeek, animSpeed, animSetLoop, animSetFollow, animOn, animState, animHasRig, animFit, animDispose, renderNow: () => { controls.update(); if (live && live.before) live.before(); renderer.render(scene, camera); if (live && live.after) live.after(); },
+const api = { worldShow, worldAdd, worldSetObject, worldModeSet, worldSnap, worldSetValues, worldFocusObject, worldHide, worldOn, worldHas, worldPick, worldMark, worldView, mapPins, mapShow, mapHide, mapFocus, mapSetMarker, mapOn, mapIsActive, animLoadRig, animSetClip, animPlay, animSeek, animSpeed, animSetLoop, animSetFollow, animOn, animState, animHasRig, animFit, animDispose, renderNow: () => { controls.update(); if (live && live.before) live.before(); renderer.render(scene, camera); if (live && live.after) live.after(); },
   sceneLoad, sceneSelect, sceneFocus, sceneMode, sceneUpdate, sceneFilter, sceneSetCollision, sceneOn, sceneClear, fitObject: () => fitScene(),
    setMainOffset, setMainUv, setGround, fitAll, mount, pickPoint, setPointMarkers, load, loadOverlay, clearOverlay, clear, setExtras, setPaint, resetView, view, debugInfo };
 const always = new Set(['renderNow', 'resetView', 'view', 'debugInfo']);

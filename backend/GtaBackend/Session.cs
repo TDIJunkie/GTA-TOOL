@@ -27,6 +27,7 @@ public static class Session
         public string File { get; set; }     // relativ zum Sitzungsordner
         public string Origin { get; set; }   // Herkunft (z. B. mycar/dlc.rpf/x64/vehicles.rpf/mycar.yft)
         public string Source { get; set; }   // Quellenname
+        public string Hash { get; set; }     // nur Karten und Definitionen (.ymap, .ytyp): Inhalt beim Öffnen, um spätere Änderungen zu erkennen
     }
 
     // ------------------------------------------------------------------ Öffnen
@@ -36,6 +37,7 @@ public static class Session
         if (paths.Count == 0) throw new UserError("Keine Datei ausgewählt.");
         Directory.CreateDirectory(sessionDir);
         var index = LoadIndex(sessionDir);
+        var before = index.ToHashSet();
         var warnings = new List<string>();
         int added = 0;
 
@@ -50,10 +52,11 @@ public static class Session
             foreach (var t in temps) try { Directory.Delete(t, true); } catch { /* Temp-Ordner, egal */ }
         }
 
+        var notes = MloPack.Upgrade(sessionDir, index, index.Where(e => !before.Contains(e)).ToHashSet());
         SaveIndex(sessionDir, index);
         if (added == 0) warnings.Add("Es wurden keine verwendbaren GTA-Dateien gefunden.");
         var model = Analyze(sessionDir);
-        return new { added, warnings, model };
+        return new { added, warnings, notes, model };
     }
 
     // ------------------------------------------------------------------ Archive (.zip / .rar / .7z)
@@ -385,6 +388,7 @@ public static class Session
         var ext = Path.GetExtension(name).ToLowerInvariant();
         var lower = name.ToLowerInvariant();
         if (IgnoreNames.Contains(lower)) return 0;
+        if (ext == ".ymf") { if (read() is { Length: > 0 } ymf) PackManifest.Keep(sessionDir, origin, ymf); return 0; }   // kommt beim Export wieder dazu
         string relTarget;
         if (StreamExt.Contains(ext))
         {
@@ -441,7 +445,7 @@ public static class Session
             index.Remove(existing);
         }
         File.WriteAllBytes(full, data);
-        index.Add(new IndexEntry { File = relNorm, Origin = origin, Source = src });
+        index.Add(new IndexEntry { File = relNorm, Origin = origin, Source = src, Hash = ext is ".ymap" or ".ytyp" ? System.Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(data)) : null });
         return 1;
     }
 

@@ -44,6 +44,20 @@ public static class Props
         foreach (var c in f.Children ?? new List<RpfFile>()) foreach (var x in Walk(c)) yield return x;
     }
 
+    static readonly Dictionary<string, Dictionary<string, (RpfFile owner, RpfFileEntry fe)>> Paths = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Datei in einem Spiel-Archiv über ihren Pfad finden (das Verzeichnis je Archiv wird nur einmal aufgebaut).</summary>
+    internal static (RpfFile owner, RpfFileEntry fe) Find(string archive, string path)
+    {
+        if (!Paths.TryGetValue(archive, out var d))
+        {
+            d = new(StringComparer.OrdinalIgnoreCase);
+            foreach (var x in Walk(Archive(archive))) d.TryAdd(x.fe.Path.Replace('\\', '/'), x);
+            Paths[archive] = d;
+        }
+        return d.TryGetValue(path, out var hit) ? hit : (null, null);
+    }
+
     public static Catalog Load(string cacheFile)
     {
         if (catalog != null) return catalog;
@@ -60,6 +74,12 @@ public static class Props
     }
 
     static Dictionary<uint, string> byHash;
+
+    internal static bool HasCatalog => catalog != null;
+
+    /// <summary>Größe eines GTA-Objekts laut Katalog.</summary>
+    internal static (SharpDX.Vector3 min, SharpDX.Vector3 max)? BoxOf(uint hash) =>
+        NameOf(hash) is { } n && catalog.Archetypes.TryGetValue(n, out var a) && a.BbMin != null && a.BbMax != null ? (new SharpDX.Vector3(a.BbMin), new SharpDX.Vector3(a.BbMax)) : null;
 
     /// <summary>Name eines Objekts aus seinem Hash (über den Katalog), sonst null.</summary>
     public static string NameOf(uint hash)
@@ -204,7 +224,37 @@ public static class Props
         return target;
     }
 
-    public static (string model, List<string> ytds) Extract(string gtaPath, string cacheFile, string name, string cacheDir)
+    /// <summary>Eine Datei aus den GTA-Archiven in den Zwischenspeicher holen (null = gibt es nicht).</summary>
+    static string Fetch(string gtaPath, Catalog c, string fileName, string cacheDir)
+    {
+        var target = Path.Combine(cacheDir, fileName);
+        if (File.Exists(target)) return target;
+        if (!c.Files.TryGetValue(fileName, out var fr)) return null;
+        var hit = Find(Path.Combine(gtaPath, fr.A), fr.P);
+        var data = hit.fe == null ? null : hit.owner.ExtractFile(hit.fe);
+        if (data == null) return null;
+        if (hit.fe is RpfResourceFileEntry rr) data = ResourceBuilder.AddResourceHeader(rr, ResourceBuilder.Compress(data));
+        // Erst vollständig schreiben, dann umbenennen: So bleibt nie eine halbe Datei im Zwischenspeicher liegen
+        var part = $"{target}.{Environment.ProcessId}.tmp";
+        File.WriteAllBytes(part, data);
+        File.Move(part, target, true);
+        return target;
+    }
+
+    /// <summary>Original-Texturdatei aus GTA, auf die ein Modell im Paket verweist (nur zum Anzeigen).</summary>
+    public static string GtaYtd(string gtaPath, string cacheFile, string txd, string cacheDir)
+    {
+        var c = string.IsNullOrEmpty(txd) ? null : Load(cacheFile);
+        if (c == null) return null;
+        // Steht im Archetyp nur der Hash, den Namen über die Dateiliste suchen
+        if ((txd.StartsWith("0x") || txd.StartsWith("hash_")) && uint.TryParse(txd[(txd.StartsWith("0x") ? 2 : 5)..], System.Globalization.NumberStyles.HexNumber, null, out var h))
+            txd = c.Files.Keys.Where(k => k.EndsWith(".ytd")).Select(Path.GetFileNameWithoutExtension).FirstOrDefault(k => JenkHash.GenHash(k) == h) ?? txd;
+        if (!c.Files.ContainsKey(txd.ToLowerInvariant() + ".ytd")) return null;
+        Directory.CreateDirectory(cacheDir);
+        return Fetch(gtaPath, c, txd.ToLowerInvariant() + ".ytd", cacheDir);
+    }
+
+    public static (string model, List<string> ytds) Extract(string gtaPath, string cacheFile, string name, string cacheDir, bool textures = true)
     {
         var c = Load(cacheFile);
         if (c == null) return (null, new List<string>());
@@ -217,25 +267,13 @@ public static class Props
         if (modelName == null && arch?.Dd != null && c.Files.ContainsKey(arch.Dd.ToLowerInvariant() + ".ydd")) modelName = arch.Dd.ToLowerInvariant() + ".ydd";
         if (modelName == null) return (null, new List<string>());
         wanted.Add(modelName);
-        if (arch?.Txd != null && c.Files.ContainsKey(arch.Txd.ToLowerInvariant() + ".ytd")) wanted.Add(arch.Txd.ToLowerInvariant() + ".ytd");
+        if (textures && arch?.Txd != null && c.Files.ContainsKey(arch.Txd.ToLowerInvariant() + ".ytd")) wanted.Add(arch.Txd.ToLowerInvariant() + ".ytd");
 
         Directory.CreateDirectory(cacheDir);
         var outFiles = new List<string>();
         foreach (var w in wanted)
         {
-            var target = Path.Combine(cacheDir, w);
-            if (!File.Exists(target))
-            {
-                var fr = c.Files[w];
-                var rpf = Archive(Path.Combine(gtaPath, fr.A));
-                var hit = Walk(rpf).FirstOrDefault(x => x.fe.Path.Replace('\\', '/').Equals(fr.P, StringComparison.OrdinalIgnoreCase));
-                if (hit.fe == null) continue;
-                var data = hit.owner.ExtractFile(hit.fe);
-                if (data == null) continue;
-                if (hit.fe is RpfResourceFileEntry rr) data = ResourceBuilder.AddResourceHeader(rr, ResourceBuilder.Compress(data));
-                File.WriteAllBytes(target, data);
-            }
-            outFiles.Add(target);
+            if (Fetch(gtaPath, c, w, cacheDir) is { } target) outFiles.Add(target);
         }
         var model = outFiles.FirstOrDefault(f => f.EndsWith(modelName, StringComparison.OrdinalIgnoreCase));
         return (model, outFiles.Where(f => f.EndsWith(".ytd", StringComparison.OrdinalIgnoreCase)).ToList());

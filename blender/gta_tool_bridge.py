@@ -1062,7 +1062,8 @@ if ARGS.get("doors"):
     except Exception:  # noqa: BLE001
         DOORS = []
 if not DOORS:
-    DOORS = [{"name": "v_ilev_ra_door1_l", "bbMin": [-0.06, -0.06, -0.01], "bbMax": [1.0, 0.06, 2.12]}]
+    DOORS = [{"name": "v_ilev_ra_door1_l", "bbMin": [0.0, -0.13, -1.15], "bbMax": [1.1, 0.13, 1.15],
+              "pair": {"name": "v_ilev_ra_door1_r", "bbMin": [-1.1, -0.13, -1.15], "bbMax": [0.0, 0.13, 1.15]}}]
 COLL_SHELL, COLL_ROOMS, COLL_PORTALS, COLL_DOORS = "Gebäude", "Räume", "Portale", "Türen"
 
 
@@ -1135,8 +1136,31 @@ def mlo_add_door(door, loc, rot_z=0.0):
     return o
 
 
+def mlo_double_size(door):
+    """Breite und Höhe einer Doppeltür aus dieser Tür und ihrem Gegenstück."""
+    pair = [door, door.get("pair") or door]
+    return (sum(d["bbMax"][0] - d["bbMin"][0] for d in pair) + 0.01, max(d["bbMax"][2] - d["bbMin"][2] for d in pair))
+
+
+def mlo_add_double_door(door, loc):
+    """Zwei Flügel, die in der Mitte (loc) zusammenstoßen; Scharniere außen. Ohne Gegenstück: zweimal dieselbe Tür, eine umgedreht."""
+    from math import pi
+    def hinge(d):   # Scharnierseite des Modells: -1 = links, 1 = rechts
+        return 1 if (d["bbMin"][0] + d["bbMax"][0]) / 2 < -0.15 else -1
+    left, right = door, door.get("pair") or door
+    if hinge(left) == 1 and hinge(right) == -1:
+        left, right = right, left
+    res = []
+    for d, side in ((left, -1), (right, 1)):
+        turn = hinge(d) != side
+        x0, x1 = (-d["bbMax"][0], -d["bbMin"][0]) if turn else (d["bbMin"][0], d["bbMax"][0])
+        x = -0.005 - x1 if side < 0 else 0.005 - x0
+        res.append(mlo_add_door(d, (loc[0] + x, loc[1], loc[2]), pi if turn else 0.0))
+    return res
+
+
 def new_mlo_setup():
-    """Vorlage: Boden, vier Wände mit Türöffnung vorne, Decke, ein Raum, ein Portal, eine Tür.
+    """Vorlage: Boden, vier Wände mit Türöffnung vorne, Decke, ein Raum, ein Portal, eine Tür (oder Doppeltür).
     Ursprung (0/0/0) = Mitte des Bodens = Position auf der Karte."""
     W, D, H = MLO_SIZE
     t = 0.2
@@ -1150,8 +1174,9 @@ def new_mlo_setup():
     floor = _mat("Boden", (0.35, 0.30, 0.26))
     ceil = _mat("Decke", (0.85, 0.85, 0.85))
     door = DOORS[0]
-    dw = max(0.8, door["bbMax"][0] - door["bbMin"][0]) + 0.1
-    dh = max(2.0, door["bbMax"][2] - door["bbMin"][2]) + 0.05
+    double = ARGS.get("double") == "1"
+    w, h = mlo_double_size(door) if double else (door["bbMax"][0] - door["bbMin"][0], door["bbMax"][2] - door["bbMin"][2])
+    dw, dh = max(0.8, w) + 0.1, max(2.0, h) + 0.05
     part("Boden", (-W / 2, -D / 2, -t), (W / 2, D / 2, 0), floor)
     part("Decke", (-W / 2, -D / 2, H), (W / 2, D / 2, H + t), ceil)
     part("Wand hinten", (-W / 2, D / 2 - t, 0), (W / 2, D / 2, H), wall)
@@ -1162,7 +1187,10 @@ def new_mlo_setup():
     part("Wand vorne oben", (-dw / 2, -D / 2, dh), (dw / 2, -D / 2 + t, H), wall)
     mlo_add_room("Hauptraum", (-W / 2 + t, -D / 2 + t, 0), (W / 2 - t, D / 2 - t, H))
     mlo_add_portal("Eingang", (0, -D / 2 + t / 2, 0), dw, dh)
-    mlo_add_door(door, (-(door["bbMax"][0] - door["bbMin"][0]) / 2 - door["bbMin"][0], -D / 2 + t / 2, 0))
+    if double:
+        mlo_add_double_door(door, (0, -D / 2 + t / 2, 0))
+    else:
+        mlo_add_door(door, (-(door["bbMax"][0] - door["bbMin"][0]) / 2 - door["bbMin"][0], -D / 2 + t / 2, 0))
     scene = bpy.context.scene
     scene.unit_settings.system = "METRIC"
 
@@ -1367,16 +1395,13 @@ def mlo_collect():
 
 
 def export_collision(meshes, name):
-    """Kollision der Gebäudehülle als .ybn in WELTKOORDINATEN (an der Kartenposition, mit Drehung)."""
-    from mathutils import Matrix
-    import math
+    """Kollision der Gebäudehülle als .ybn im Raum des Interiors (ohne Kartenposition und Drehung, wie bei GTA)."""
     scene = bpy.context.scene
     dg = bpy.context.evaluated_depsgraph_get()
-    place = Matrix.Translation(MLO_POS) @ Matrix.Rotation(math.radians(MLO_HEADING), 4, "Z")
     dups = []
     for i, o in enumerate(meshes):
         mesh = bpy.data.meshes.new_from_object(o.evaluated_get(dg), depsgraph=dg)
-        mesh.transform(place @ o.matrix_world)
+        mesh.transform(o.matrix_world)
         mesh.materials.clear()
         d = bpy.data.objects.new(f"{name}_teil{i}", mesh)
         scene.collection.objects.link(d)
@@ -1428,7 +1453,7 @@ def do_export_new_mlo():
         raise RuntimeError("Die Sammlung „Gebäude“ ist leer – dort gehört die Hülle (Wände, Boden, Decke) hinein.")
     data = mlo_collect()
     export_drawable(shell_meshes, f"{MODEL}_shell", embed_col=False)
-    export_collision(shell_meshes, f"{MODEL}_col")
+    export_collision(shell_meshes, MODEL)
     (EXPORT_DIR / "mlo.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
     if ARGS.get("blend-save"):
         try:
@@ -1490,6 +1515,31 @@ class GTATOOL_OT_mlo_add_door(bpy.types.Operator):
         bpy.ops.object.select_all(action="DESELECT")
         o.select_set(True)
         context.view_layer.objects.active = o
+        return {"FINISHED"}
+
+
+class GTATOOL_OT_mlo_add_double_door(bpy.types.Operator):
+    bl_idname = "gtatool.mlo_add_double_door"
+    bl_label = "Doppeltür einfügen"
+    bl_description = "Zwei GTA-Türen als Flügel am 3D-Cursor einfügen – sie stoßen in der Mitte zusammen und gehen beide auf"
+    door: bpy.props.EnumProperty(name="Tür", items=_door_items)
+    portal: bpy.props.BoolProperty(name="Passendes Portal (Durchgang) mit anlegen", default=True)
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=360)
+
+    def execute(self, context):
+        d = DOORS[int(self.door)]
+        c = tuple(context.scene.cursor.location)
+        new = mlo_add_double_door(d, c)
+        if self.portal:
+            w, h = mlo_double_size(d)
+            n = len(_coll(COLL_PORTALS).all_objects) + 1
+            new.append(mlo_add_portal(f"Durchgang {n}", c, w + 0.1, h + 0.05))
+        bpy.ops.object.select_all(action="DESELECT")
+        for o in new:
+            o.select_set(True)
+        context.view_layer.objects.active = new[0]
         return {"FINISHED"}
 
 
@@ -2076,6 +2126,7 @@ class GTATOOL_PT_panel(bpy.types.Panel):
             col.operator(GTATOOL_OT_mlo_add_room.bl_idname, icon="MESH_CUBE")
             col.operator(GTATOOL_OT_mlo_add_portal.bl_idname, icon="MOD_WIREFRAME")
             col.operator_menu_enum(GTATOOL_OT_mlo_add_door.bl_idname, "door", text="Tür einfügen", icon="OUTLINER_OB_EMPTY")
+            col.operator_menu_enum(GTATOOL_OT_mlo_add_double_door.bl_idname, "door", text="Doppeltür einfügen", icon="OUTLINER_OB_EMPTY")
         elif IS_NEW:
             col.label(text=f"Neues Prop: {MODEL}", icon="MESH_CUBE")
         elif IS_ANIM:
@@ -2184,7 +2235,7 @@ def main():
     if not ensure_sollumz():
         raise RuntimeError("Das Blender-Add-on Sollumz ist nicht installiert oder nicht aktiviert.")
     if IS_MLO:
-        for cls in (GTATOOL_OT_mlo_add_room, GTATOOL_OT_mlo_add_portal, GTATOOL_OT_mlo_add_door):
+        for cls in (GTATOOL_OT_mlo_add_room, GTATOOL_OT_mlo_add_portal, GTATOOL_OT_mlo_add_door, GTATOOL_OT_mlo_add_double_door):
             try:
                 bpy.utils.register_class(cls)
             except ValueError:

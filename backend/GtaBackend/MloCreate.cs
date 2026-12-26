@@ -10,9 +10,10 @@ namespace GtaBackend;
 /// <summary>
 /// Neues Interior (MLO) aus Blender:
 ///   &lt;name&gt;_shell.ydr (+ _shell.ytd)  Gebäudehülle
-///   &lt;name&gt;_col.ybn                     Kollision (bereits in Weltkoordinaten)
+///   &lt;name&gt;.ybn                         Kollision im Raum des Interiors (ohne Position und Drehung)
 ///   &lt;name&gt;.ytyp                        Hülle-Archetyp + MLO-Archetyp (Räume, Portale, Türen)
-///   &lt;name&gt;_milo.ymap                   Platzierung (Position + Drehung)
+///   &lt;name&gt;_milo_.ymap                  Platzierung (Position + Drehung)
+/// Die _manifest.ymf, die alles beim Spiel anmeldet, schreibt der Export (PackManifest).
 /// Danach lässt sich alles im MLO Studio weiterbearbeiten.
 /// </summary>
 public static class MloCreate
@@ -24,7 +25,7 @@ public static class MloCreate
 
     // Vom Tool erzeugte Objekte (Hülle, Türen) tragen diese GUIDs – alles andere bleibt beim Neuaufbau erhalten
     const uint GuidBase = 0x6A7A0000;
-    static bool IsToolGuid(uint g) => (g & 0xFFFF0000) == GuidBase;
+    internal static bool IsToolGuid(uint g) => (g & 0xFFFF0000) == GuidBase;
 
     class Kept { public string Arch; public float[] Pos; public float[] Rot; public float Sxy, Sz, Lod; public uint Flags, Guid; }
 
@@ -80,15 +81,24 @@ public static class MloCreate
             })
             .OrderBy(x => Array.IndexOf(Preferred, x.name) is var i && i >= 0 ? i : 100 + (x.name.StartsWith("v_ilev_") ? 0 : x.name.StartsWith("prop_") ? 1 : 2)).ThenBy(x => x.name)
             .Take(80);
-        foreach (var (name, a) in list) res.Add(new { name, bbMin = a.BbMin, bbMax = a.BbMax });
+        foreach (var (name, a) in list)
+        {
+            // Gegenstück für Doppeltüren
+            var other = WalkIn.PartnerOf(c, name); var b = other == null ? null : c.Archetypes[other];
+            res.Add(new { name, bbMin = a.BbMin, bbMax = a.BbMax, pair = b == null ? null : new { name = other, bbMin = b.BbMin, bbMax = b.BbMax } });
+        }
         return res;
     }
 
     class Room { public string name { get; set; } public float[] min { get; set; } public float[] max { get; set; } }
     class Portal { public string name { get; set; } public float[][] corners { get; set; } public int from { get; set; } public int to { get; set; } }
     class Door { public string archetype { get; set; } public float[] position { get; set; } public float[] rotation { get; set; } public int room { get; set; } public int portal { get; set; } }
+    /// <summary>Weiteres eigenes Objekt (z. B. Stufen vor der Tür). Raum 0 = draußen.</summary>
+    class Extra { public string archetype { get; set; } public float[] position { get; set; } public int room { get; set; } }
     class MloData
     {
+        public List<Extra> objects { get; set; } = new();
+        public float lodDist { get; set; }       // Sichtweite von Hülle, Türen und Platzierung (0 = Standard)
         public List<Room> rooms { get; set; } = new();
         public List<Portal> portals { get; set; } = new();
         public List<Door> doors { get; set; } = new();
@@ -97,7 +107,7 @@ public static class MloCreate
         public float heading { get; set; }
     }
 
-    public static object ApplyNew(string sessionDir, string exportDir, string name, string backupDir)
+    public static object ApplyNew(string sessionDir, string exportDir, string name, string backupDir, Matrix? move = null)
     {
         name = Session.SafeName(name);
         var s = Path.Combine(sessionDir, "stream");
@@ -106,7 +116,6 @@ public static class MloCreate
         if (!File.Exists(jsonFile)) throw new UserError("Blender hat keine Interior-Daten (mlo.json) geliefert.");
         var data = JsonSerializer.Deserialize<MloData>(File.ReadAllText(jsonFile));
         var shellName = name + "_shell";
-        var colName = name + "_col";
 
         // Hülle + Texturen + Kollision
         var ydrSrc = Path.Combine(exportDir, shellName + ".ydr");
@@ -132,8 +141,8 @@ public static class MloCreate
             File.WriteAllBytes(ytdFile, ytd.Save());
             txd = shellName;
         }
-        var ybnSrc = Path.Combine(exportDir, colName + ".ybn");
-        if (File.Exists(ybnSrc)) { var t = Path.Combine(s, colName + ".ybn"); Session.Backup(t, backupDir); File.Copy(ybnSrc, t, true); }
+        string ybnSrc = Path.Combine(exportDir, name + ".ybn"), ybn = Path.Combine(s, name + ".ybn");
+        if (File.Exists(ybnSrc)) { Session.Backup(ybn, backupDir); File.Copy(ybnSrc, ybn, true); }
 
         // Hülle: Größe
         var yd = new YdrFile(); yd.Load(File.ReadAllBytes(ydr));
@@ -141,6 +150,15 @@ public static class MloCreate
 
         // Bisher im MLO Studio eingefügte Objekte behalten
         var kept = KeptEntities(Path.Combine(s, name + ".ytyp"), name);
+        if (move is { } mv && !mv.IsIdentity)   // der Ursprung des Interiors ist gewandert: Möbel bleiben in der Welt stehen
+            foreach (var k in kept)
+            {
+                var p = Vector3.TransformCoordinate(new Vector3(k.Pos), mv);
+                var q = Quaternion.Invert(Quaternion.RotationMatrix(Matrix.RotationQuaternion(Quaternion.Invert(new Quaternion(k.Rot[0], k.Rot[1], k.Rot[2], k.Rot[3]))) * Matrix.RotationQuaternion(Quaternion.RotationMatrix(mv))));
+                k.Pos = new[] { p.X, p.Y, p.Z }; k.Rot = new[] { q.X, q.Y, q.Z, q.W };
+            }
+        if (move is { } mc && !mc.IsIdentity) Collision.Move(Path.Combine(s, name + MloPack.ExtraSuffix + ".ybn"), mc, backupDir);   // im Live-Editor eingefügte Teile ebenso
+        float lodShell = Math.Max(200, data.lodDist), lodDoor = Math.Max(100, data.lodDist);
 
         // ---------------- YTYP
         var x = new StringBuilder();
@@ -182,12 +200,12 @@ public static class MloCreate
         x.AppendLine("   <textureDictionary />");
         x.AppendLine("   <clipDictionary />");
         x.AppendLine("   <drawableDictionary />");
-        x.AppendLine("   <physicsDictionary />");
+        x.AppendLine(File.Exists(ybn) ? $"   <physicsDictionary>{name}</physicsDictionary>" : "   <physicsDictionary />");
         x.AppendLine("   <assetType>ASSET_TYPE_ASSETLESS</assetType>");
         x.AppendLine($"   <assetName>{name}</assetName>");
         x.AppendLine("   <extensions />");
         x.AppendLine("   <mloFlags value=\"0\" />");
-        // Objekte: 0 = Hülle, danach Türen
+        // Objekte: 0 = Hülle, danach Türen, eigene Zusatz-Objekte und zuletzt alles, was im MLO Studio eingefügt wurde
         x.AppendLine("   <entities>");
         void Entity(string arch, float[] pos, float[] rotStored, float lod, uint guid = 0, float sxy = 1, float sz = 1, uint flags = 0)
         {
@@ -211,13 +229,15 @@ public static class MloCreate
             x.AppendLine("     <tintValue value=\"0\" />");
             x.AppendLine("    </Item>");
         }
-        Entity(shellName, new[] { 0f, 0f, 0f }, new[] { 0f, 0f, 0f, 1f }, 200, GuidBase);
+        Entity(shellName, new[] { 0f, 0f, 0f }, new[] { 0f, 0f, 0f, 1f }, lodShell, GuidBase);
         // MLO-Objekte speichern die Drehung invertiert
         for (int i = 0; i < data.doors.Count; i++)
         {
             var d = data.doors[i];
-            Entity(d.archetype, d.position, new[] { -d.rotation[0], -d.rotation[1], -d.rotation[2], d.rotation[3] }, 100, GuidBase + 1 + (uint)i);
+            Entity(d.archetype, d.position, new[] { -d.rotation[0], -d.rotation[1], -d.rotation[2], d.rotation[3] }, lodDoor, GuidBase + 1 + (uint)i);
         }
+        for (int i = 0; i < data.objects.Count; i++) Entity(data.objects[i].archetype, data.objects[i].position, new[] { 0f, 0f, 0f, 1f }, lodDoor, GuidBase + 0x8000 + (uint)i);
+        int own = 1 + data.doors.Count;   // Nummer des ersten Zusatz-Objekts
         foreach (var k in kept) Entity(k.Arch, k.Pos, k.Rot, k.Lod <= 0 ? 100 : k.Lod, k.Guid, k.Sxy, k.Sz, k.Flags);
         x.AppendLine("   </entities>");
 
@@ -230,6 +250,7 @@ public static class MloCreate
             int r = Math.Clamp(data.doors[i].room, 0, nRooms - 1);
             attached[r == 0 ? 1 : r].Add(i + 1);
         }
+        for (int i = 0; i < data.objects.Count; i++) attached[Math.Clamp(data.objects[i].room, 0, nRooms - 1)].Add(own + i);
         for (int i = 0; i < kept.Count; i++)
         {
             var p = kept[i].Pos;
@@ -241,7 +262,7 @@ public static class MloCreate
                 for (int k = 0; k < 3; k++) inside &= p[k] >= rm.min[k] - 0.05f && p[k] <= rm.max[k] + 0.05f;
                 if (inside) { r = ri + 1; break; }
             }
-            attached[Math.Min(r, nRooms - 1)].Add(1 + data.doors.Count + i);
+            attached[Math.Min(r, nRooms - 1)].Add(own + data.objects.Count + i);
         }
         var portalCount = new int[nRooms];
         foreach (var p in data.portals)
@@ -274,6 +295,21 @@ public static class MloCreate
         }
         x.AppendLine("   </rooms>");
 
+        // Portale nach draußen zeigen bei GTA aus dem Raum hinaus (über 90 % der Original-Interiors).
+        // Zwischen zwei Räumen gibt es keine feste Richtung – die Ecken bleiben dort, wie sie sind.
+        foreach (var p in data.portals.Where(p => p.corners?.Length >= 4 && p.to == 0 && p.from >= 1 && p.from <= data.rooms.Count))
+        {
+            Vector3 K(int i) => new(p.corners[i]);
+            var n = Vector3.Cross(K(1) - K(0), K(2) - K(0));
+            if (n.Length() < 1e-6f) continue;
+            n.Normalize();
+            var mid = (K(0) + K(1) + K(2) + K(3)) / 4;
+            var room = data.rooms[p.from - 1];
+            bool In(Vector3 v) { for (int k = 0; k < 3; k++) if (v[k] < room.min[k] || v[k] > room.max[k]) return false; return true; }
+            bool ahead = In(mid + n * 0.3f), behind = In(mid - n * 0.3f);
+            bool inwards = ahead != behind ? ahead : Vector3.Dot((new Vector3(room.min) + new Vector3(room.max)) / 2 - mid, n) > 0.05f;
+            if (inwards) p.corners = p.corners.Reverse().ToArray();
+        }
         // Portale mit angehängten Türen
         x.AppendLine("   <portals itemType=\"CMloPortalDef\">");
         for (int pi = 0; pi < data.portals.Count; pi++)
@@ -306,7 +342,7 @@ public static class MloCreate
 
         // ---------------- YMAP (Platzierung)
         var pos = data.position ?? new[] { 0f, 0f, 0f };
-        var ymapName = name + "_milo";
+        var ymapName = name + MloPack.MapSuffix;
         var m = new StringBuilder();
         m.AppendLine("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
         m.AppendLine("<CMapData>");
@@ -328,7 +364,7 @@ public static class MloCreate
         m.AppendLine("   <scaleXY value=\"1\" />");
         m.AppendLine("   <scaleZ value=\"1\" />");
         m.AppendLine("   <parentIndex value=\"-1\" />");
-        m.AppendLine("   <lodDist value=\"200\" />");
+        m.AppendLine($"   <lodDist value=\"{F(lodShell)}\" />");
         m.AppendLine("   <childLodDist value=\"0\" />");
         m.AppendLine("   <lodLevel>LODTYPES_DEPTH_ORPHANHD</lodLevel>");
         m.AppendLine("   <numChildren value=\"0\" />");
@@ -386,7 +422,7 @@ public static class MloCreate
         float h = data.heading * MathF.PI / 180f;
         Mlo.SetPlacement(sessionDir, ymapRel, 0, pos, new[] { 0f, 0f, MathF.Sin(h / 2), MathF.Cos(h / 2) }, null);
 
-        foreach (var n in new[] { name, shellName, colName, ymapName }) JenkIndex.Ensure(n);
+        foreach (var n in new[] { name, shellName, ymapName }) JenkIndex.Ensure(n);
         foreach (var d in data.doors) JenkIndex.Ensure(d.archetype);
         return new
         {

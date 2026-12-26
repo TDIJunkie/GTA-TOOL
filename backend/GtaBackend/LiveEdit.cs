@@ -349,7 +349,7 @@ public static class LiveEdit
         finally { Textures.TryDelete(tmp); }
     }
 
-    static void Embed(XElement drawable, Texture t, string dir)
+    internal static void Embed(XElement drawable, Texture t, string dir)
     {
         var sg = drawable.Element("ShaderGroup") ?? throw new UserError("Das Modell hat keine Materialien.");
         var td = sg.Element("TextureDictionary");
@@ -359,9 +359,10 @@ public static class LiveEdit
         td.Add(XElement.Parse("<Item>" + sb + "</Item>"));
     }
 
-    static XElement NewShader(string texture, bool vehicle)
+    static XElement NewShader(string texture, bool vehicle) => NewShader(texture, vehicle, vehicle ? "vehicle_decal" : "decal");
+
+    internal static XElement NewShader(string texture, bool vehicle, string name)
     {
-        var name = vehicle ? "vehicle_decal" : "decal";
         var t = ShaderUpgrade.Templates().FirstOrDefault(x => x.Name == name) ?? throw new UserError("Shader-Vorlagen fehlen.");
         var ps = new XElement("Parameters");
         foreach (var p in t.Params)

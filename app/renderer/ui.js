@@ -57,7 +57,7 @@ const UI = (() => {
     try {
       const r = await window.api.invoke(channel, args);
       if (!r.ok) {
-        if (!quiet) toast(r.error, 'error');
+        if (!quiet) { if (String(r.error).includes('\n')) problem(r.error); else toast(r.error, 'error'); }
         return null;
       }
       return r.data;
@@ -90,6 +90,17 @@ const UI = (() => {
     root.append(back);
     document.addEventListener('keydown', onKey);
     return { close, box };
+  }
+
+  /** Fehler mit mehreren Punkten („Überschrift\n• …\n• …“) in Ruhe lesbar anzeigen. */
+  function problem(text) {
+    const [head, ...rest] = String(text).split('\n').filter(Boolean);
+    const [title, more] = head.split(' – ');
+    modal({
+      title: `⚠ ${title}`,
+      body: h('div', more ? h('p', more[0].toUpperCase() + more.slice(1)) : null, h('div.notice.warn', h('ul', rest.map((x) => h('li', x.replace(/^• /, '')))))),
+      buttons: [{ label: 'Schließen', primary: true }],
+    });
   }
 
   function confirm(title, text, okLabel = 'OK', { danger = false } = {}) {

@@ -483,6 +483,8 @@ function registerIpc() {
     return r.filePaths;
   });
 
+  /** Wird bei jedem Export mitgegeben: damit prüft das Backend, dass keine Original-Karte von GTA im Paket landet. */
+  const gameArgs = () => ({ gtaPath: settings.gtaPath || '', worldCache: path.join(app.getPath('userData'), 'gta-welt2.json'), propsCache: path.join(app.getPath('userData'), 'gta-objekte.json') });
   handle('studio:set', async ({ studio }) => { if (sessions[studio] !== undefined) activeStudio = studio; return activeStudio; });
 
   // ------------------------------------------------ MLO
@@ -495,11 +497,12 @@ function registerIpc() {
     const m = await call('mlo.analyze', { sessionDir });
     // z. B. „kommt doppelt vor“, wenn zwei Ordner gleichnamige Dateien haben
     const extra = ((opened && opened.warnings) || []).filter((w) => !m.warnings.includes(w));
-    return { ...m, warnings: [...extra, ...m.warnings] };
+    return { ...m, warnings: [...extra, ...m.warnings], notes: (opened && opened.notes) || [] };
   });
   // „…:analyze“ immer mit der eigenen Sitzung: Blender meldet sich auch zurück, wenn gerade ein anderes Studio offen ist
   handle('mlo:analyze', async () => call('mlo.analyze', { sessionDir: sessions.mlo }));
   handle('mlo:scene', async ({ key }) => call('mlo.scene', { sessionDir, key, propsCache: propsCache() }));
+  handle('mlo:gtaYtds', async ({ file }) => call('mlo.gtaYtds', { sessionDir, file, gtaPath: settings.gtaPath || '', propsCache: propsCache(), propsDir: propsDir() }));
   handle('mlo:archGlb', async ({ name, version }) => {
     const out = path.join(sessionDir, 'vorschau', 'mlo', `${name.replace(/[^\w.-]/g, '_')}-${version || 0}.glb`);
     if (!fs.existsSync(out)) {
@@ -523,7 +526,7 @@ function registerIpc() {
     if (!fs.existsSync(path.join(root, 'stream'))) throw new Error('Es ist kein MLO geöffnet.');
     return call('mlo.ownCopy', { sessionDir, key: a.key, id: a.id || '', all: a.all ? 'true' : 'false', from: a.from, name: a.name, gtaPath: settings.gtaPath || '', propsCache: propsCache(), propsDir: propsDir(), backupDir: backupDir() });
   });
-  handle('mlo:setPlacement', async (a) => call('mlo.setPlacement', { sessionDir, ymap: a.ymap, index: a.index || 0, pos: a.pos, rot: a.rot, backupDir: backupDir() }));
+  handle('mlo:setPlacement', async (a) => call('mlo.setPlacement', { ...gameArgs(), sessionDir, ymap: a.ymap, index: a.index || 0, pos: a.pos, rot: a.rot, backupDir: backupDir() }));
   handle('mlo:importModel', async ({ key }) => {
     const r = await dialog.showOpenDialog(win, { title: 'Eigenes Modell wählen (.ydr)', properties: ['openFile'], defaultPath: settings.lastImportDir, filters: [{ name: 'GTA-Modell', extensions: ['ydr'] }] });
     if (r.canceled) return null;
@@ -538,9 +541,17 @@ function registerIpc() {
     return call('mlo.importModel', { sessionDir, key, ydr, ytd: ytd || '', backupDir: backupDir() });
   });
   // GTA-Welt für die 3D-Platzierung
-  const worldCache = () => path.join(app.getPath('userData'), 'gta-welt.json');
+  const worldCache = () => path.join(app.getPath('userData'), 'gta-welt2.json');
+  const buildWorld = async () => {
+    // Der Objekt-Katalog wird für die Fundstellen (Häuser, Wohnwagen …) gebraucht
+    const st = await call('props.status', { cacheFile: propsCache() }).catch(() => null);
+    if (!st || !st.built) await call('props.build', { gtaPath: settings.gtaPath || '', cacheFile: propsCache() });
+    const r = await call('world.build', { gtaPath: settings.gtaPath || '', cacheFile: worldCache(), propsCache: propsCache() });
+    try { fs.rmSync(path.join(app.getPath('userData'), 'gta-welt.json'), { force: true }); } catch { /* alter Zwischenspeicher, stört nicht */ }
+    return r;
+  };
   handle('world:status', async () => call('world.status', { cacheFile: worldCache() }));
-  handle('world:build', async () => call('world.build', { gtaPath: settings.gtaPath || '', cacheFile: worldCache() }));
+  handle('world:build', buildWorld);
   handle('world:area', async ({ x, y, radius }) => call('world.area', { gtaPath: settings.gtaPath || '', cacheFile: worldCache(), propsCache: propsCache(), x, y, radius: radius || 120, max: 1500 }));
   const archGlbFile = async (name) => {
     const out = path.join(app.getPath('userData'), 'gta-objekte-glb', `${String(name).replace(/[^\w.-]/g, '_')}.glb`);
@@ -557,7 +568,7 @@ function registerIpc() {
       return { file, count: 0, failed: 0, mlo: mlo.length };
     }
     const st = await call('world.status', { cacheFile: worldCache() }).catch(() => null);
-    if (!st || !st.built) await call('world.build', { gtaPath: settings.gtaPath || '', cacheFile: worldCache() });
+    if (!st || !st.built) await buildWorld();
     const radius = Math.max(40, Math.hypot(size[0], size[1]) / 2 + 30);
     const area = await call('world.area', { gtaPath: settings.gtaPath || '', cacheFile: worldCache(), propsCache: propsCache(), x: pos[0], y: pos[1], radius, max: 600 });
     const byName = new Map();
@@ -613,7 +624,7 @@ function registerIpc() {
   handle('map:height', async ({ x, y }) => call('map.height', { gtaPath: settings.gtaPath || '', x, y, flipY: 'false' }));
   const blendSource = (n) => path.join(app.getPath('userData'), 'blender-quellen', `${n}.blend`);
   handle('mlo:blendSource', async ({ name }) => ({ exists: fs.existsSync(blendSource(String(name || '').toLowerCase())) }));
-  handle('mlo:newInBlender', async ({ name, pos, heading, size, reopen, surroundings }) => {
+  handle('mlo:newInBlender', async ({ name, pos, heading, size, reopen, surroundings, doubleDoor }) => {
     requireBlender();
     const n = String(name || '').trim().toLowerCase();
     if (!/^[a-z0-9_-]{1,50}$/.test(n)) throw new Error('Bitte einen gültigen Namen eingeben (a–z, 0–9, _ und -).');
@@ -636,7 +647,7 @@ function registerIpc() {
     const s3 = (size || [10, 8, 3.5]).map(Number);
     const args = [];
     if (reopen && fs.existsSync(blend)) args.push(blend);
-    args.push('--python', BRIDGE, '--', '--new-mlo', n, '--pos', p.join(','), '--heading', String(Number(heading) || 0), '--size', s3.join(','),
+    args.push('--python', BRIDGE, '--', '--new-mlo', n, '--pos', p.join(','), '--heading', String(Number(heading) || 0), '--size', s3.join(','), ...(doubleDoor ? ['--double', '1'] : []),
       '--doors', doorsFile, '--blend-save', blend, '--export', exportDir, '--status', statusFile);
     let envInfo = null;
     if (surroundings !== false) {
@@ -668,10 +679,27 @@ function registerIpc() {
     proc.on('error', (e) => { clearInterval(poll); blenderSessions.delete(key); send('blender', { model: key, state: 'error', error: e.message, studio: 'mlo' }); });
     return { ok: true, key, reopened: !!(reopen && fs.existsSync(blend)), surroundings: envInfo };
   });
+  // Häuser, Wohnwagen, Container, Hütten … aus der GTA-Karte begehbar machen
+  const walkArgs = () => ({ gtaPath: settings.gtaPath || '', worldCache: worldCache(), propsCache: propsCache(), propsDir: propsDir() });
+  handle('walkin:spots', async () => call('walkin.spots', { worldCache: worldCache() }));
+  handle('walkin:doors', async () => call('mlo.doorList', { propsCache: propsCache() }));
+  handle('walkin:look', async ({ name, pos, dir, doors }) => call('walkin.look', { ...walkArgs(), name, pos, dir: dir || null, doors: doors || null }));
+  handle('walkin:fit', async ({ door, doorType, arch, floors, room, windows }) => call('walkin.fit', { ...walkArgs(), door, doorType: doorType || 'original', arch: arch || null, floors: Number(floors) || 0, room: room || null, windows: windows || null }));
+  handle('walkin:list', async () => (sessions.mlo ? call('walkin.list', { sessionDir: sessions.mlo }) : { plans: [] }));
+  handle('walkin:build', async ({ plan }) => {
+    const n = String((plan && plan.name) || '').trim().toLowerCase();
+    if (!/^[a-z0-9_-]{1,40}$/.test(n)) throw new Error('Bitte einen gültigen Namen eingeben (a–z, 0–9, _ und -).');
+    if (!sessionDir) newSessionDir();
+    return call('walkin.build', { ...walkArgs(), sessionDir, plan: { ...plan, name: n }, backupDir: backupDir() });
+  });
+  handle('walkin:remove', async ({ name }) => call('walkin.remove', { ...walkArgs(), sessionDir: openSession(), name, backupDir: backupDir() }));
   handle('mlo:export', async ({ outDir, resourceName }) => {
     rememberExportDir(outDir);
-    return call('mlo.export', { sessionDir, outDir, resourceName });
+    return call('mlo.export', { ...gameArgs(), sessionDir, outDir, resourceName });
   });
+  // Frühere Exporte dieses Tools enthielten umgeschriebene Original-Karten: suchen und in eine eigene Karte umwandeln
+  handle('mlo:oldMaps', async () => (sessions.mlo ? call('mlo.oldMaps', { ...gameArgs(), sessionDir: sessions.mlo }) : { files: [] }));
+  handle('mlo:convertMaps', async () => call('mlo.convertMaps', { ...gameArgs(), sessionDir: sessions.mlo, backupDir: path.join(sessions.mlo, 'backup') }));
   handle('props:status', async () => call('props.status', { cacheFile: propsCache() }));
   handle('props:build', async () => call('props.build', { gtaPath: settings.gtaPath || '', cacheFile: propsCache() }));
   handle('props:search', async ({ term }) => call('props.search', { cacheFile: propsCache(), term, max: 300 }));
@@ -768,7 +796,7 @@ function registerIpc() {
   });
   handle('clothing:export', async ({ outDir, resourceName }) => {
     rememberExportDir(outDir);
-    return call('clothing.export', { sessionDir, outDir, resourceName });
+    return call('clothing.export', { ...gameArgs(), sessionDir, outDir, resourceName });
   });
   handle('clothing:gender', async ({ id }) => {
     // Läuft komplett im Backend (C#, ohne Blender)
@@ -886,7 +914,7 @@ function registerIpc() {
   });
   handle('prop:export', async ({ outDir, resourceName, testCommand }) => {
     rememberExportDir(outDir);
-    return call('prop.export', { sessionDir, outDir, resourceName, testCommand: testCommand ? 'true' : 'false', backupDir: backupDir() });
+    return call('prop.export', { ...gameArgs(), sessionDir, outDir, resourceName, testCommand: testCommand ? 'true' : 'false', backupDir: backupDir() });
   });
 
   // ------------------------------------------------ Waffen
@@ -936,7 +964,7 @@ function registerIpc() {
   handle('weapon:skinDelete', async ({ component }) => call('weapon.skinDelete', { sessionDir, component, backupDir: backupDir() }));
   handle('weapon:export', async ({ outDir, resourceName, testCommand, skinCommand }) => {
     rememberExportDir(outDir);
-    return call('weapon.export', { sessionDir, outDir, resourceName, testCommand: testCommand ? 'true' : 'false', skinCommand: skinCommand === false ? 'false' : 'true' });
+    return call('weapon.export', { ...gameArgs(), sessionDir, outDir, resourceName, testCommand: testCommand ? 'true' : 'false', skinCommand: skinCommand === false ? 'false' : 'true' });
   });
 
   // ------------------------------------------------ Animationen
@@ -975,7 +1003,7 @@ function registerIpc() {
   });
   handle('anim:export', async ({ outDir, resourceName, testCommand }) => {
     rememberExportDir(outDir);
-    return call('anim.export', { sessionDir, outDir, resourceName, testCommand: testCommand ? 'true' : 'false' });
+    return call('anim.export', { ...gameArgs(), sessionDir, outDir, resourceName, testCommand: testCommand ? 'true' : 'false' });
   });
   handle('anim:blender', async ({ file, clip, clipName, ped }) => {
     requireBlender();
@@ -1143,18 +1171,18 @@ function registerIpc() {
     return { ...r, files: (r.files || []).map(inSession), undo: undoList().length };
   }
   const notBlocked = (keys) => { for (const k of keys || []) if (blenderSessions.has(k)) throw new Error('Das Modell ist gerade in Blender geöffnet – bitte dort zuerst „Speichern & zurück“ und Blender schließen.'); };
-  /** Kollision lesen: eingebettet im Modell (.ydr) oder eigene Datei eines Interiors (.ybn, mit Platzierung). */
-  handle('live:collision', async ({ file, pos, rot }) => {
+  /** Kollision lesen: eingebettet im Modell (.ydr) oder Zusatz-Datei eines Interiors (.ybn, im Raum des Interiors). */
+  handle('live:collision', async ({ file, interior }) => {
     const f = abs(file);
     if (!fs.existsSync(f)) return { parts: [], mesh: null };
     const dir = liveDir('live-tmp'), outFile = path.join(dir, 'netze.raw');
     fs.mkdirSync(dir, { recursive: true });
     try {
-      const r = await call('collision.read', { file: f, outFile, pos: pos || null, rot: rot || null });
+      const r = await call('collision.read', { file: f, outFile, interior: interior ? 'true' : 'false' });
       return { parts: r.parts, mesh: fs.existsSync(outFile) ? readAndDrop(outFile) : null };
     } finally { fs.rm(dir, { recursive: true, force: true }, () => {}); }
   });
-  /** collision: { file, parts, interior: { pos, rot, rooms } | null } – Netze als pos (Float32Array) und idx (Uint32Array). */
+  /** collision: { file, parts, interior: { rooms } | null } – Netze als pos (Float32Array) und idx (Uint32Array). */
   handle('live:apply', async ({ textures, stickers, models, ytd, vehicle, keys, label, collision }) => {
     notBlocked(keys);
     const dir = liveDir('live-tmp');
@@ -1352,7 +1380,7 @@ function registerIpc() {
   // FiveM-Export
   handle('fivem:export', async ({ outDir, resourceName }) => {
     rememberExportDir(outDir);
-    return call('fivem.export', { sessionDir, outDir, resourceName });
+    return call('fivem.export', { ...gameArgs(), sessionDir, outDir, resourceName });
   });
   handle('fivem:exists', async ({ outDir, resourceName }) => fs.existsSync(path.join(outDir, safeResourceName(resourceName))));
 

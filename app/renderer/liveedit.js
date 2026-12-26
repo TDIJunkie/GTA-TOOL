@@ -235,7 +235,7 @@ async function openEditor(spec) {
   const home = () => (spec.scene ? api.fitObject() : engine.lookAtModel(spec.view));
   async function loadCollision() {
     if (!coll) return;
-    const s = spec.scene, r = await call('live:collision', s ? { file: s.file, pos: s.pos, rot: s.rot } : { file: spec.main.file });
+    const s = spec.scene, r = await call('live:collision', s ? { file: s.file, interior: true } : { file: spec.main.file });
     if (!r && s) throw new Error('Die Datei ist nicht lesbar.');
     st.collBroken = !r;   // Bilder gehen trotzdem
     coll.setLoaded(r); saved = JSON.stringify(st.doc);
@@ -776,7 +776,7 @@ async function openEditor(spec) {
     const last = () => (st.undoCount ? [section(null, h('button.btn.small', { onclick: undoApply, title: `Stellt die Dateien vor dem letzten „Übernehmen“${skins ? ' (oder Anlegen einer Folie)' : ''} wieder her` }, '↩ Letzte Änderung zurücknehmen'))] : []);
     if (st.mode === 'coll') {
       const body = coll.sections(section, seg);
-      if (spec.scene) body.push(section(null, h('p.muted.small', { style: { margin: 0 } }, `Deine Teile kommen in eine eigene Datei (${UI.base(spec.scene.file)}). Die Kollision des Erstellers bleibt unverändert.`)));
+      if (spec.scene) body.push(section(null, h('p.muted.small', { style: { margin: 0 } }, 'Deine Teile bleiben hier immer einzeln bearbeitbar. Beim Export baut das Tool sie in die Kollision des Interiors ein.')));
       const listTop = (panel.querySelector('.live-layers') || {}).scrollTop || 0;
       panel.replaceChildren(...body, ...last());
       panel.scrollTop = keep;
@@ -957,7 +957,7 @@ async function openEditor(spec) {
       if (res.failed.length) toast(`Nicht lesbar: ${res.failed.join(', ')}`, 'warn', 9000);
       if (!res.textures.length && !res.stickers.length && !solid) { toast('Die Bilder treffen keine bearbeitbare Fläche.', 'warn'); return; }
       r = await call('live:apply', { textures: res.textures, stickers: res.stickers, ...(res.stickers.length ? spec.decals : {}), keys: spec.keys || [], label: spec.title || '',
-        collision: solid ? { file: spec.scene ? spec.scene.file : spec.main.file, parts: coll.output(), interior: spec.scene ? { pos: spec.scene.pos, rot: spec.scene.rot, rooms: spec.scene.rooms } : null } : null });
+        collision: solid ? { file: spec.scene ? spec.scene.file : spec.main.file, parts: coll.output(), interior: spec.scene ? { rooms: spec.scene.rooms } : null } : null });
     } catch (e) { toast(`Übernehmen fehlgeschlagen: ${e.message}`, 'error'); } finally { UI.done(); }
     if (!r) return;
     if (!r.files.length) { toast('Es hat sich nichts geändert – das Bild trifft keine sichtbare Stelle der Textur.', 'warn', 8000); return; }

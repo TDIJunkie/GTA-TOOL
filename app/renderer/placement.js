@@ -16,6 +16,29 @@ const WorldPlace = (() => {
     return !!r;
   }
 
+  /** Umgebung laden und in die 3D-Welt setzen. alive(): false = abbrechen · first: dieses Modell zuerst. */
+  async function loadArea({ V, pos, radius, status, alive, first }) {
+    status.textContent = 'Umgebung wird abgefragt …';
+    const area = await call('world:area', { x: pos[0], y: pos[1], radius }, { quiet: true });
+    if (!alive()) return;
+    if (!area) { status.textContent = 'Die Umgebung konnte nicht geladen werden (GTA-Ordner/Schlüssel prüfen).'; return; }
+    const byName = new Map();
+    for (const e of area.entities) { if (!byName.has(e.name)) byName.set(e.name, []); byName.get(e.name).push(e); }
+    const names = first ? [...area.archetypes].sort((a, b) => (b === first) - (a === first)) : area.archetypes;
+    let n = 0, failed = 0;
+    for (const name of names) {
+      if (!alive()) return;
+      n++;
+      status.textContent = `Umgebung wird geladen: ${n} / ${names.length} Modelle …`;
+      if (V.worldHas(name)) { await V.worldAdd(name, null, byName.get(name)); continue; }
+      const r = await window.api.invoke('world:archGlb', { name });
+      if (!alive()) return;
+      if (!r.ok) { failed++; continue; }
+      await V.worldAdd(name, r.data.glb, byName.get(name));
+    }
+    status.textContent = `${area.entities.length} Objekte in ${radius} m Umkreis${failed ? ` · ${failed} Modelle nicht darstellbar` : ''}`;
+  }
+
   /**
    * opts: { pos:[x,y,z], heading, box:[w,d,h] | fromScene:true, title }
    * Ergebnis: { pos, heading } oder null (abgebrochen).
@@ -71,28 +94,11 @@ const WorldPlace = (() => {
         V.worldShow(st.pos, { fromScene: !!opts.fromScene });
         V.worldSetObject(st.pos, st.heading, opts.box);
         V.worldOn((r) => { st.pos = r.pos; st.heading = r.heading; sync(); });
-        status.textContent = 'Umgebung wird abgefragt …';
-        const area = await call('world:area', { x: st.pos[0], y: st.pos[1], radius: st.radius }, { quiet: true });
-        if (tok !== busyToken) return;
-        if (!area) { status.textContent = 'Die Umgebung konnte nicht geladen werden (GTA-Ordner/Schlüssel prüfen).'; return; }
-        const byName = new Map();
-        for (const e of area.entities) { if (!byName.has(e.name)) byName.set(e.name, []); byName.get(e.name).push(e); }
-        let n = 0, failed = 0;
-        for (const name of area.archetypes) {
-          if (tok !== busyToken) return;
-          n++;
-          status.textContent = `Umgebung wird geladen: ${n} / ${area.archetypes.length} Modelle …`;
-          if (V.worldHas(name)) { await V.worldAdd(name, null, byName.get(name)); continue; }
-          const r = await window.api.invoke('world:archGlb', { name });
-          if (tok !== busyToken) return;
-          if (!r.ok) { failed++; continue; }
-          await V.worldAdd(name, r.data.glb, byName.get(name));
-        }
-        status.textContent = `${area.entities.length} Objekte in ${st.radius} m Umkreis${failed ? ` · ${failed} Modelle nicht darstellbar` : ''}`;
+        await loadArea({ V, pos: st.pos, radius: st.radius, status, alive: () => tok === busyToken });
       };
       setTimeout(() => { if (my !== busyToken) return; V.mount(viewEl); load(); }, 30);
     });
   }
 
-  return { open };
+  return { open, ensureIndex, loadArea };
 })();

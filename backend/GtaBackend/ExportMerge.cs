@@ -24,34 +24,51 @@ public static class ExportMerge
         return r.Length > 0 ? r : "resource";
     }
 
-    public static object Run(string sessionDir, string outDir, string requested, Func<string, string, object> export)
+    public static object Run(string sessionDir, string outDir, string requested, MapCheck.Game game, Func<string, string, object> export)
     {
         if (string.IsNullOrEmpty(outDir)) throw new UserError("Bitte einen Zielordner wählen.");
         var orig = Session.FindOriginal(sessionDir);
-        if (orig == null) return export(outDir, requested);
+        // Mit Karten oder Interiors wird erst in einen Zwischenordner exportiert und geprüft – vorher bleibt am Ziel alles, wie es ist
+        var stream = Path.Combine(sessionDir, "stream");
+        bool maps = Directory.Exists(stream) && Directory.EnumerateFiles(stream, "*.ymap").Any() || MloPack.HasMlo(sessionDir) || (orig == null && PackManifest.HasKept(sessionDir));
+        if (orig == null && !maps) return export(outDir, requested);
 
         var name = ResName(requested);
         var tmp = Path.Combine(Path.GetTempPath(), "GTATool", "export-" + Guid.NewGuid().ToString("N")[..10]);
+        var ready = tmp + "-fertig";
         Directory.CreateDirectory(tmp);
         try
         {
             var r = export(tmp, requested);
             var node = JsonSerializer.SerializeToNode(r, r.GetType(), Program.JsonOpts) as JsonObject ?? new JsonObject();
             var gen = node["folder"]?.GetValue<string>() ?? Path.Combine(tmp, name);
+            if (orig == null) name = Path.GetFileName(gen);
             var res = Path.Combine(outDir, name);
-            if (Directory.Exists(res) && Directory.EnumerateFileSystemEntries(res).Any())
-            {
-                if (!File.Exists(Path.Combine(res, "fxmanifest.lua")) && !File.Exists(Path.Combine(res, "__resource.lua")))
-                    throw new UserError($"Der Ordner {res} existiert schon und ist keine FiveM-Resource. Bitte einen anderen Namen wählen.");
-                Directory.Delete(res, true);
-            }
+            if (Directory.Exists(res) && Directory.EnumerateFileSystemEntries(res).Any()
+                && !File.Exists(Path.Combine(res, "fxmanifest.lua")) && !File.Exists(Path.Combine(res, "__resource.lua")))
+                throw new UserError($"Der Ordner {res} existiert schon und ist keine FiveM-Resource. Bitte einen anderen Namen wählen.");
+            void Clear() { if (Directory.Exists(res)) Directory.Delete(res, true); }
             var warnings = new List<string>();
-            var (files, added) = Merge(sessionDir, orig, gen, res, warnings);
+            var work = !maps ? res : orig == null ? gen : Path.Combine(ready, name);
+            if (!maps) Clear();
+            if (orig != null)
+            {
+                var (files, added) = Merge(sessionDir, orig, gen, work, warnings);
+                node["files"] = files;
+                node["preserved"] = true;
+                node["original"] = orig.Name;
+                node["manifestAdded"] = added;
+            }
+            if (maps)
+            {
+                var manifest = MloPack.Finish(work, sessionDir, game, warnings);
+                node["manifest"] = manifest;
+                if (manifest == "neu" && node["files"] is { } n) node["files"] = n.GetValue<int>() + 1;
+                MapCheck.Run(work, sessionDir, game, warnings);
+                Clear();
+                Place(work, res);
+            }
             node["folder"] = res;
-            node["files"] = files;
-            node["preserved"] = true;
-            node["original"] = orig.Name;
-            node["manifestAdded"] = added;
             var w = node["warnings"] as JsonArray ?? new JsonArray();
             foreach (var x in warnings) w.Add(x);
             node["warnings"] = w;
@@ -59,17 +76,30 @@ public static class ExportMerge
         }
         finally
         {
-            try { Directory.Delete(tmp, true); } catch { /* egal */ }
+            foreach (var d in new[] { tmp, ready }) try { if (Directory.Exists(d)) Directory.Delete(d, true); } catch { /* egal */ }
+        }
+    }
+
+    /// <summary>Fertigen Ordner an seinen Platz bringen (auch auf ein anderes Laufwerk).</summary>
+    static void Place(string from, string to)
+    {
+        Directory.CreateDirectory(to);
+        foreach (var f in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
+        {
+            var t = Path.Combine(to, Path.GetRelativePath(from, f));
+            Directory.CreateDirectory(Path.GetDirectoryName(t)!);
+            File.Move(f, t, true);
         }
     }
 
     static string Rel(string root, string f) => Path.GetRelativePath(root, f).Replace('\\', '/');
 
     /// <summary>Nur vom Studio erzeugte Hilfsdateien – bei einer erhaltenen Resource nicht übernehmen.</summary>
-    static bool GeneratedExtra(string rel)
+    static bool GeneratedExtra(string gen, string rel)
     {
         var n = Path.GetFileName(rel).ToLowerInvariant();
         if (n == WeaponSkins.LuaFile) return false; // Zusatz-Skins brauchen ihr Script (Skin-Liste, Namen)
+        if (OwnMap.IsScript(Path.Combine(gen, rel))) return false; // blendet ersetzte Original-Objekte aus
         return n is "fxmanifest.lua" or "__resource.lua" or "liesmich.txt" || n.EndsWith(".lua");
     }
 
@@ -102,7 +132,7 @@ public static class ExportMerge
         foreach (var g in Directory.EnumerateFiles(gen, "*", SearchOption.AllDirectories))
         {
             var grel = Rel(gen, g);
-            if (GeneratedExtra(grel)) continue;
+            if (GeneratedExtra(gen, grel)) continue;
             var gname = Path.GetFileName(grel);
             string target = null;
 
@@ -141,7 +171,10 @@ public static class ExportMerge
                 var sf = Path.Combine(sessionDir, e.File);
                 if (!File.Exists(sf)) continue; // im Tool gelöscht oder umbenannt
                 // im Tool geändert, aber vom Studio nicht exportiert → geänderte Fassung, sonst das Original
-                output[rel] = src != null && File.GetLastWriteTimeUtc(sf) <= importTime ? src : sf;
+                // beim Öffnen umbenannt (Paket aus einer älteren Fassung) → neuer Name am alten Platz
+                var name = Path.GetFileName(sf);
+                var at = name.Equals(Path.GetFileName(rel), StringComparison.OrdinalIgnoreCase) || !e.File.StartsWith("stream/") || src != null ? rel : rel[..(rel.LastIndexOf('/') + 1)] + name;
+                output[at] = src != null && File.GetLastWriteTimeUtc(sf) <= importTime ? src : sf;
             }
             else if (src != null) output[rel] = src; // Skripte, fxmanifest, .fxap, sonstige Dateien
         }
@@ -189,7 +222,7 @@ public static class ExportMerge
             }
             foreach (Match m in Regex.Matches(gtext, @"client_script\s+'([^']+)'"))
             {
-                if (GeneratedExtra(m.Groups[1].Value)) continue;
+                if (GeneratedExtra(gen, m.Groups[1].Value)) continue;
                 var p = MapPath(m.Groups[1].Value, pathMap);
                 if (!Mentions(text, p) && !IsOriginal(p)) addData.Add($"client_script '{p}'");
             }
@@ -206,7 +239,7 @@ public static class ExportMerge
                 foreach (var d in addData) sb.AppendLine(d);
                 File.WriteAllText(manPath, sb.ToString(), new UTF8Encoding(false));
                 added = addFiles.Count + addData.Count;
-                warnings.Add($"Im fxmanifest wurden {added} Einträge für neue Dateien ergänzt.");
+                warnings.Add(added == 1 ? "Im fxmanifest wurde 1 Eintrag für neue Dateien ergänzt." : $"Im fxmanifest wurden {added} Einträge für neue Dateien ergänzt.");
                 if (output.Keys.Any(k => k.EndsWith(".fxap", StringComparison.OrdinalIgnoreCase)))
                     warnings.Add("Achtung: Die Resource ist mit Escrow geschützt – ein geändertes fxmanifest kann dort Probleme machen.");
             }

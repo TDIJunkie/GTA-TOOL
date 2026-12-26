@@ -325,6 +325,7 @@ const Sftp = (() => {
   /** Ergebnis-Zeile für Export-Dialoge: lokaler Ordner oder Server-Pfad. */
   function resultPath(r) {
     if (!r.remote) return h('p', h('code', r.folder));
+    const maps = (r.untouched || []).filter((f) => /\.(ymap|ytyp|ybn)$/i.test(f));   // lädt FiveM weiter mit
     return h('div',
       h('p', '🌐 Server ', h('b', r.server || 'Server'), ': ', h('code', r.remote)),
       h('p', r.uploaded || r.deleted
@@ -332,6 +333,9 @@ const Sftp = (() => {
         : `✓ Auf dem Server war schon alles aktuell – nichts hochgeladen (${r.unchanged || 0} Dateien geprüft).`),
       r.untouched && r.untouched.length
         ? h('div.notice.warn', `${r.untouched.length} Datei(en) auf dem Server gehören nicht zu diesem Export und wurden nicht angetastet: `, h('code', r.untouched.slice(0, 6).join(', ') + (r.untouched.length > 6 ? ' …' : '')))
+        : null,
+      maps.length
+        ? h('div.notice.warn', h('b', 'Achtung, alte Karten-Dateien: '), 'Diese Dateien lädt FiveM weiterhin mit. Stammen sie aus einem älteren Export, lösche sie bitte auf dem Server, sonst steht das Interior dort doppelt: ', h('code', maps.slice(0, 8).join(', ') + (maps.length > 8 ? ' …' : '')))
         : null,
       r.backup ? h('p.muted', '💾 Die vorherige Server-Version wurde gesichert: ', h('code', r.backup)) : null);
   }

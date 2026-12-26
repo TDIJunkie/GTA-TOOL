@@ -119,10 +119,13 @@ public static class DebugInfo
     public static object Ymap(string file)
     {
         var y = new YmapFile(); y.Load(File.ReadAllBytes(file));
+        static float[] V(SharpDX.Vector3 v) => new[] { v.X, v.Y, v.Z };
         return new
         {
             mlo = y.CMloInstanceDefs?.Length ?? 0,
-            entities = (y.AllEntities ?? Array.Empty<YmapEntityDef>()).Select(e => new { name = e._CEntityDef.archetypeName.ToString(), hash = $"0x{e._CEntityDef.archetypeName.Hash:X8}", mlo = e.IsMlo, pos = new[] { e._CEntityDef.position.X, e._CEntityDef.position.Y, e._CEntityDef.position.Z }, flags = e._CEntityDef.flags, lod = e._CEntityDef.lodLevel.ToString(), parent = e._CEntityDef.parentIndex }).ToList(),
+            name = $"0x{y.CMapData.name.Hash:X8}", parentMap = $"0x{y.CMapData.parent.Hash:X8}", y.CMapData.flags, y.CMapData.contentFlags,
+            entitiesMin = V(y.CMapData.entitiesExtentsMin), entitiesMax = V(y.CMapData.entitiesExtentsMax), streamingMin = V(y.CMapData.streamingExtentsMin), streamingMax = V(y.CMapData.streamingExtentsMax),
+            entities = (y.AllEntities ?? Array.Empty<YmapEntityDef>()).Select(e => new { name = e._CEntityDef.archetypeName.ToString(), hash = $"0x{e._CEntityDef.archetypeName.Hash:X8}", mlo = e.IsMlo, pos = new[] { e._CEntityDef.position.X, e._CEntityDef.position.Y, e._CEntityDef.position.Z }, rot = new[] { e.Orientation.X, e.Orientation.Y, e.Orientation.Z, e.Orientation.W }, scale = new[] { e._CEntityDef.scaleXY, e._CEntityDef.scaleZ }, flags = e._CEntityDef.flags, lod = e._CEntityDef.lodLevel.ToString(), parent = e._CEntityDef.parentIndex, e._CEntityDef.lodDist, e._CEntityDef.childLodDist, e._CEntityDef.numChildren, raw = new[] { e._CEntityDef.rotation.X, e._CEntityDef.rotation.Y, e._CEntityDef.rotation.Z, e._CEntityDef.rotation.W }, tint = e._CEntityDef.tintValue, guid = e._CEntityDef.guid, ext = e.Extensions?.Length ?? 0 }).ToList(),
         };
     }
 

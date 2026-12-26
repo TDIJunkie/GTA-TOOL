@@ -460,3 +460,13 @@ pre.code {
 .live-nums { display: flex; gap: 6px; }
 .live-nums label { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); }
 .live-nums input.num { width: 100%; min-width: 0; }
+
+/* Wohnwagen begehbar machen */
+.modal.walk { width: min(1180px, 100%); }
+.walk-grid.split { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 14px; }
+.walk-panel { max-height: 500px; overflow: auto; padding-right: 6px; }
+.walk-panel:empty { display: none; }
+.walk-panel h4 { margin: 14px 0 6px; }
+.walk-panel .pos-row { margin-bottom: 7px; }
+.walk-panel select { min-width: 0; width: 100%; }
+.walk-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; }

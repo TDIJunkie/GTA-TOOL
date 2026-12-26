@@ -13,7 +13,7 @@ public static class Mlo
 {
     static string Stream(string sessionDir) => Path.Combine(sessionDir, "stream");
 
-    static YtypFile LoadYtyp(string file)
+    internal static YtypFile LoadYtyp(string file)
     {
         var data = File.ReadAllBytes(file);
         var y = new YtypFile();
@@ -26,10 +26,11 @@ public static class Mlo
         return y;
     }
 
-    static YmapFile LoadYmap(string file)
+    internal static YmapFile LoadYmap(string file)
     {
         var y = new YmapFile();
         y.Load(File.ReadAllBytes(file));
+        y.Name = Path.GetFileName(file);      // sonst schreibt CodeWalker beim Speichern den Kartennamen 0
         return y;
     }
 
@@ -238,6 +239,14 @@ public static class Mlo
     }
 
     /// <summary>GLB eines Objekts: aus dem Paket oder aus GTA (wird dazu einmalig in den Cache geholt).</summary>
+    /// <summary>Texturdateien aus GTA, auf die ein Modell im Paket verweist und die nicht im Paket liegen – nur für die Vorschau.</summary>
+    public static object GtaYtds(string sessionDir, string file, string gtaPath, string propsCache, string propsDir)
+    {
+        var hit = PackArchetypes(sessionDir).Values.FirstOrDefault(a => a.Model != null && a.Model.Equals(file, StringComparison.OrdinalIgnoreCase));
+        var y = hit?.Txd == null || File.Exists(Path.Combine(Stream(sessionDir), hit.Txd + ".ytd")) ? null : Props.GtaYtd(gtaPath, propsCache, hit.Txd, propsDir);
+        return new { ytds = y == null ? Array.Empty<string>() : new[] { y } };
+    }
+
     public static object ArchetypeGlb(string sessionDir, string name, string gtaPath, string propsCache, string propsDir, string outFile)
     {
         var pack = PackArchetypes(sessionDir);
@@ -245,6 +254,7 @@ public static class Mlo
         {
             var ytds = new List<string>();
             if (pa.Txd != null && File.Exists(Path.Combine(Stream(sessionDir), pa.Txd + ".ytd"))) ytds.Add(Path.Combine(Stream(sessionDir), pa.Txd + ".ytd"));
+            else if (Props.GtaYtd(gtaPath, propsCache, pa.Txd, propsDir) is { } y) ytds.Add(y);
             return Model3D.Export(Path.Combine(sessionDir, pa.Model), ytds, outFile);
         }
         var (model, gtaYtds) = Props.Extract(gtaPath, propsCache, name, propsDir);
@@ -289,13 +299,12 @@ public static class Mlo
         var pts = new List<Vector3>();
         var tris = new List<int>();
         Matrix toLocal = Matrix.Identity;
-        // Manche Interior-Kollisionen liegen schon relativ zum Interior (nahe 0/0/0) statt in Weltkoordinaten
-        var bc = rootBounds != null ? (rootBounds.BoxMin + rootBounds.BoxMax) * 0.5f : Vector3.Zero;
-        bool alreadyLocal = mloPos != null && bc.Length() < (bc - new Vector3(mloPos[0], mloPos[1], mloPos[2])).Length();
-        if (mloPos != null && mloRot != null && !alreadyLocal)
+        // Eigene Interiors haben ihre Kollision im Raum des Interiors, fremde manchmal in Weltkoordinaten
+        if (mloPos != null && mloRot != null && rootBounds != null)
         {
             var world = Matrix.RotationQuaternion(new Quaternion(mloRot[0], mloRot[1], mloRot[2], mloRot[3])) * Matrix.Translation(mloPos[0], mloPos[1], mloPos[2]);
-            toLocal = Matrix.Invert(world);
+            Vector3 mn = clipMin != null ? new Vector3(clipMin[0], clipMin[1], clipMin[2]) : Vector3.Zero, mx = clipMax != null ? new Vector3(clipMax[0], clipMax[1], clipMax[2]) : Vector3.Zero;
+            if (!Collision.IsLocal(rootBounds, world, mn, mx)) toLocal = Matrix.Invert(world);
         }
         Collision.Tessellate(rootBounds, toLocal, (a, b, c) =>
         {
@@ -432,29 +441,29 @@ public static class Mlo
     }
 
     /// <summary>Platzierung des Interiors in der Welt (ymap) ändern.</summary>
-    public static object SetPlacement(string sessionDir, string ymapRel, int index, float[] pos, float[] rot, string backupDir)
+    public static object SetPlacement(string sessionDir, string ymapRel, int index, float[] pos, float[] rot, string backupDir, MapCheck.Game game = null)
     {
         var file = Path.Combine(sessionDir, ymapRel);
+        if (game != null && MapCheck.IsOriginalName(game, file) == true)
+            throw new UserError($"Dieses Interior steht in {Path.GetFileName(file)}, einer umgeschriebenen Original-Karte von GTA. Original-Karten ändert das Tool nicht. Die Platzierung bleibt, wie sie ist.");
         var ym = LoadYmap(file);
         var ent = ym.AllEntities?.Where(e => e.IsMlo).Skip(index).FirstOrDefault() ?? throw new UserError("Platzierung nicht gefunden.");
-        static Matrix Pose(YmapEntityDef e) { var d = e._CEntityDef; return Matrix.RotationQuaternion(Quaternion.Normalize(new Quaternion(d.rotation.X, d.rotation.Y, d.rotation.Z, d.rotation.W))) * Matrix.Translation(d.position); }
-        var before = Pose(ent);
+        // Die eigene Kollision liegt im Raum des Interiors und wandert von selbst mit. Fremde Pakete bringen manchmal welche an fester Kartenposition mit.
+        var info = MloPack.Read(Stream(sessionDir), null).Mlos.FirstOrDefault(m => m.Hash == ent._CEntityDef.archetypeName.Hash);
+        var fixedAt = new List<string>();
+        if (info?.Placed.Count > 0)
+            foreach (var f in Directory.GetFiles(Stream(sessionDir), "*.ybn"))
+                try { if (!Collision.IsLocal(Collision.Load(f), info.Placed[0].pose, info.Min, info.Max)) fixedAt.Add(Path.GetFileName(f)); } catch { /* verschlüsselt */ }
         if (pos != null) ent.SetPosition(new Vector3(pos[0], pos[1], pos[2]));
         if (rot != null) ent.SetOrientation(Quaternion.Normalize(new Quaternion(rot[0], rot[1], rot[2], rot[3])));
-        ym.CalcExtents();
+        OwnMap.SetExtents(ym, OwnMap.Sizes(sessionDir));
         var bytes = ym.Save();
         Session.Backup(file, backupDir);
         File.WriteAllBytes(file, bytes);
-        // Im Live-Editor eingefügte Kollision (eigene Datei) wandert mit
-        RegisterNames(sessionDir);
-        var stream = Stream(sessionDir);
-        bool moved = Collision.Move(Path.Combine(stream, ArchName(ent._CEntityDef.archetypeName) + Collision.ExtraSuffix + ".ybn"), Matrix.Invert(before) * Pose(ent), backupDir);
-        bool others = Directory.GetFiles(stream, "*.ybn").Any(f => !f.EndsWith(Collision.ExtraSuffix + ".ybn", StringComparison.OrdinalIgnoreCase));
         return new
         {
-            ok = true, moved,
-            note = (moved ? "Die im Live-Editor eingefügte Kollision wurde mitbewegt. " : "")
-                + (others || !moved ? "Hinweis: Andere Kollisionen (.ybn) liegen in Weltkoordinaten und werden beim Verschieben nicht mitbewegt." : ""),
+            ok = true, @fixed = fixedAt,
+            note = fixedAt.Count == 0 ? "Die Kollision wandert mit." : $"Achtung: {string.Join(", ", fixedAt.Take(3))}{(fixedAt.Count > 3 ? $" und {fixedAt.Count - 3} weitere Kollisionen" : "")} {(fixedAt.Count == 1 ? "liegt" : "liegen")} fest an der alten Kartenposition und {(fixedAt.Count == 1 ? "bewegt" : "bewegen")} sich nicht mit.",
         };
     }
 
@@ -557,10 +566,20 @@ public static class Mlo
         fx.AppendLine("version '1.0.0'");
         fx.AppendLine();
         fx.AppendLine("this_is_a_map 'yes'");
+        // Selbst erstellte Interiors: Archetypen ausdrücklich laden. Die _manifest.ymf kommt danach dazu (MloPack.Finish).
+        var own = WalkIn.LoadPlans(sessionDir).Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // Im Tool neu angelegte Definitionen (nicht aus einer geöffneten Resource) braucht jede eigene Karte
+        var opened = Session.LoadIndex(sessionDir).Select(e => e.File).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        own.UnionWith(Directory.GetFiles(s, "*.ytyp").Where(f => !opened.Contains("stream/" + Path.GetFileName(f))).Select(Path.GetFileNameWithoutExtension));
+        foreach (var y in Directory.GetFiles(outStream, "*.ytyp").Select(Path.GetFileNameWithoutExtension).OrderBy(x => x))
+            if (own.Contains(y) || File.Exists(Path.Combine(outStream, y + MloPack.MapSuffix + ".ymap")) || File.Exists(Path.Combine(outStream, y + "_milo.ymap"))) fx.AppendLine($"data_file 'DLC_ITYP_REQUEST' 'stream/{y}.ytyp'");
+        // Ersetzte und weggeräumte Original-Objekte der Karte blendet ein kleines Skript aus
+        var (script, hidden) = OwnMap.WriteScript(sessionDir, res);
+        if (script != null) { fx.AppendLine(); fx.AppendLine($"client_script '{script}'"); }
         File.WriteAllText(Path.Combine(res, "fxmanifest.lua"), fx.ToString(), new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(res, "LIESMICH.txt"),
             $"Resource: {resourceName}\n\nOrdner nach „resources“ kopieren, in der server.cfg „ensure {resourceName}“ eintragen, Server neu starten.\n",
             new UTF8Encoding(true));
-        return new { folder = res, files = n, warnings };
+        return new { folder = res, files = n, hidden, script, warnings };
     }
 }
