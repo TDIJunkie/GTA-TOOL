@@ -67,11 +67,12 @@ public static class Vanilla
         catch { return null; }
     }
 
+    internal static bool Outdated(Index idx, string gtaPath) => idx != null && !string.IsNullOrEmpty(gtaPath) && Directory.Exists(gtaPath) && idx.Stamp != Stamp(gtaPath);
+
     public static object Status(string cacheFile, string gtaPath)
     {
         var idx = Load(cacheFile, gtaPath);
-        bool outdated = idx != null && !string.IsNullOrEmpty(gtaPath) && Directory.Exists(gtaPath) && idx.Stamp != Stamp(gtaPath);
-        return new { built = idx != null, outdated, count = idx?.Vehicles.Count ?? 0 };
+        return new { built = idx != null, outdated = Outdated(idx, gtaPath), count = idx?.Vehicles.Count ?? 0 };
     }
 
     // ------------------------------------------------------------------ Einlesen

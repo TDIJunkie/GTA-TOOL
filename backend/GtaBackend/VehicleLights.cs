@@ -216,7 +216,7 @@ public static partial class VehicleEdit
         foreach (var e in edits)
         {
             e.Name = (e.Name ?? "").ToLowerInvariant();
-            if (!PointDefs.Any(p => p.Name == e.Name) && !Regex.IsMatch(e.Name, @"^(exhaust_\d+|seat_\w+)$")) throw new UserError($"Unbekannter Punkt „{e.Name}“.");
+            if (!PointDefs.Any(p => p.Name == e.Name) && !Regex.IsMatch(e.Name, @"^(exhaust_\d+|seat_\w+|siren([1-9]|1\d|20))$")) throw new UserError($"Unbekannter Punkt „{e.Name}“.");
             if (e.Pos != null && (e.Pos.Length != 3 || e.Pos.Any(x => !float.IsFinite(x) || Math.Abs(x) > 60))) throw new UserError($"Die Position von „{e.Name}“ ist ungültig.");
             if (e.Pos == null && Regex.IsMatch(e.Name, "^seat_")) throw new UserError("Sitze können verschoben, aber nicht entfernt werden.");
         }

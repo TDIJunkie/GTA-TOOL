@@ -64,6 +64,7 @@ public static partial class Emergency
         return new
         {
             sirens, glass, extras,
+            box = new[] { P(yft.Fragment.Drawable.BoundingBoxMin), P(yft.Fragment.Drawable.BoundingBoxMax) },
             bones = bones.Select(b => new { b.Index, b.Name, b.Tag, b.Parent, pos = P(b.Pos) }).ToList(),
         };
     }
@@ -74,9 +75,7 @@ public static partial class Emergency
     {
         public string Kind { get; set; } = "keep";          // keep | civil | police | sheriff | ambulance | fire | utility
         public bool? Lights { get; set; }                   // null = Blaulicht nicht anfassen
-        public string Colors { get; set; } = "blue";        // blue | blue_red | red | red_white | blue_white | amber | amber_white
-        public string Pattern { get; set; } = "alternate";  // alternate | double | together | rotate
-        public bool Wigwag { get; set; }                    // Scheinwerfer/Rückleuchten im Wechsel
+        public SirenPattern Siren { get; set; }             // null = Blinkmuster nicht anfassen
         public string SirenSound { get; set; } = "keep";    // keep | POLICE | POLICE3 | SHERIFF | FBI | AMBULANCE | FIRETRUK
         public int SirenId { get; set; }                    // 0 = automatisch
         public string ExtrasMode { get; set; } = "keep";    // keep | random | all | fixed
@@ -169,7 +168,7 @@ public static partial class Emergency
     }
 
     /// <summary>Alles zu Blaulicht/Extras eines Fahrzeugs für die Oberfläche.</summary>
-    public static object Info(string sessionDir, string model)
+    public static object Info(string sessionDir, string model, string gtaPath = null, string cacheFile = null, string vanillaCache = null)
     {
         model = model.ToLowerInvariant();
         var vehDocs = Docs(sessionDir, "CVehicleModelInfo__InitDataList");
@@ -179,17 +178,21 @@ public static partial class Emergency
         var colDocs = Docs(sessionDir, "CVehicleModelInfoVarGlobal");
         int sirenId = vari != null ? AttrInt(vari.Item, "sirenSettings") : 0;
         System.Xml.Linq.XElement siren = null;
-        if (sirenId > 0)
-            foreach (var (_, doc) in colDocs)
-                siren ??= Items(doc.Root, "Sirens").FirstOrDefault(s => AttrInt(s, "id") == sirenId);
-        var sirenName = siren != null ? VehicleConvert.GetVal(siren, "name") : null;
+        System.Xml.Linq.XElement Entry(int id) => id <= 0 ? null : colDocs.SelectMany(d => Items(d.doc.Root, "Sirens")).FirstOrDefault(s => AttrInt(s, "id") == id);
+        siren = Entry(sirenId);
+        // Nummer ohne eigenen Eintrag: GTA-Muster (nur nachsehen, wenn der Katalog schon da ist)
+        bool fromGta = false;
+        if (siren == null && sirenId > 0 && cacheFile != null && GtaVehicles.Sirens(gtaPath, cacheFile, vanillaCache, false).TryGetValue(sirenId, out var gx)) { siren = System.Xml.Linq.XElement.Parse(gx); fromGta = true; }
+        var state = LoadState(sessionDir);
+        state.TryGetValue(model, out var st);
+        // ausgeschaltetes, aber aufgehobenes Muster
+        var offEntry = sirenId == 0 && st != null && st.TryGetValue("sirenOff", out var offTxt) && int.TryParse(offTxt, out var offId) ? Entry(offId) : null;
+        var sirenName = (siren ?? offEntry) is { } se ? VehicleConvert.GetVal(se, "name") : null;
         var ours = sirenName != null && sirenName.StartsWith(TagPrefix + "|");
         var parts = ours ? sirenName.Split('|') : Array.Empty<string>();
 
         var flags = veh != null ? Flags(veh.Item) : new List<string>();
         var cls = veh != null ? VehicleConvert.GetVal(veh.Item, "vehicleClass") : null;
-        var state = LoadState(sessionDir);
-        state.TryGetValue(model, out var st);
         string kind = st != null && st.TryGetValue("kind", out var k) ? k
             : flags.Contains("FLAG_LAW_ENFORCEMENT") ? "police"
             : flags.Contains("FLAG_EMERGENCY_SERVICE") ? "ambulance"
@@ -218,6 +221,9 @@ public static partial class Emergency
             origAudio = st != null && st.TryGetValue("origAudio", out var oa) ? oa : null,
             sirenId,
             sirenDefined = siren != null,
+            sirenGta = sirenId is > 0 and <= 20 && (fromGta || siren == null) ? GtaNames.GetValueOrDefault(sirenId, $"Nummer {sirenId}") : null,
+            siren = ReadPattern(siren ?? offEntry),
+            sirenOff = offEntry != null,
             sirenOurs = ours,
             sirenName,
             kind,
@@ -232,112 +238,8 @@ public static partial class Emergency
         };
     }
 
-    /// <summary>3D-Marker (kleine Rauten) an den Blaulicht-Punkten – je Seite in der gewählten Farbe. Gibt 0–2 GLB-Dateien zurück.</summary>
-    public static object Markers(string sessionDir, string model, string colors, string outDir)
-    {
-        var yft = ModelFile(sessionDir, model.ToLowerInvariant());
-        if (yft == null) return new { files = new List<string>() };
-        var (ca, cb) = ColorPair(colors ?? "blue");
-        var sides = new[] { (pts: new List<Vector3>(), tris: new List<int>(), col: ca), (pts: new List<Vector3>(), tris: new List<int>(), col: cb) };
-        foreach (var b in Bones(LoadYft(yft)))
-        {
-            var m = SirenRx.Match(b.Name ?? "");
-            if (!m.Success) continue;
-            int n = int.Parse(m.Groups[1].Value);
-            bool sideA = Math.Abs(b.Pos.X) > 0.02f ? b.Pos.X < 0 : n % 2 == 1;
-            var s = sides[sideA ? 0 : 1];
-            const float r = 0.06f;
-            int i0 = s.pts.Count;
-            s.pts.AddRange(new[] { b.Pos + new Vector3(r, 0, 0), b.Pos - new Vector3(r, 0, 0), b.Pos + new Vector3(0, r, 0), b.Pos - new Vector3(0, r, 0), b.Pos + new Vector3(0, 0, r), b.Pos - new Vector3(0, 0, r) });
-            foreach (var (a, c, d) in new[] { (0, 2, 4), (2, 1, 4), (1, 3, 4), (3, 0, 4), (2, 0, 5), (1, 2, 5), (3, 1, 5), (0, 3, 5) })
-            { s.tris.Add(i0 + a); s.tris.Add(i0 + c); s.tris.Add(i0 + d); }
-        }
-        Directory.CreateDirectory(outDir);
-        var files = new List<string>();
-        int k = 0;
-        foreach (var s in sides)
-        {
-            if (s.pts.Count == 0) continue;
-            var col = new[] { ((s.col >> 16) & 0xFF) / 255f, ((s.col >> 8) & 0xFF) / 255f, (s.col & 0xFF) / 255f, 1f };
-            var f = Path.Combine(outDir, $"{model}_blaulicht_{k++}_{Guid.NewGuid():N}.glb");
-            File.WriteAllBytes(f, Model3D.SimpleGlb(s.pts, s.tris, col));
-            files.Add(f);
-        }
-        return new { files };
-    }
-
-    // ---- Sirenen-Eintrag (carcols.meta)
-
-    const uint Red = 0xFFFF0A0A, Blue = 0xFF0A0AFF, White = 0xFFFFFFFF, Amber = 0xFFFF8C00;
-
-    static (uint a, uint b) ColorPair(string c) => c switch
-    {
-        "blue_red" => (Red, Blue),
-        "red" => (Red, Red),
-        "red_white" => (Red, White),
-        "blue_white" => (Blue, White),
-        "amber" => (Amber, Amber),
-        "amber_white" => (Amber, White),
-        _ => (Blue, Blue),
-    };
-
-    static (uint a, uint b, int bpm) PatternSeq(string p) => p switch
-    {
-        "double" => (0xA0A0A0A0, 0x0A0A0A0A, 600),
-        "together" => (0xAAAAAAAA, 0xAAAAAAAA, 200),
-        "rotate" => (0xFFFFFFFF, 0xFFFFFFFF, 200),
-        _ => (0xAAAAAAAA, 0x55555555, 200),
-    };
-
     static System.Xml.Linq.XElement V(string name, object value) =>
         new(name, new System.Xml.Linq.XAttribute("value", value is bool b ? (b ? "true" : "false") : Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)));
-
-    static System.Xml.Linq.XElement SirenItem(int id, string model, Settings s, Dictionary<int, float> xByNumber)
-    {
-        var (ca, cb) = ColorPair(s.Colors);
-        var (sa, sb, bpm) = PatternSeq(s.Pattern);
-        bool rotate = s.Pattern == "rotate";
-        var sirens = new System.Xml.Linq.XElement("sirens", new System.Xml.Linq.XAttribute("itemType", "sirenLight"));
-        for (int n = 1; n <= 20; n++)
-        {
-            // Seite A = links (x < 0), B = rechts; Mitte abwechselnd
-            bool sideA = xByNumber.TryGetValue(n, out var x) && Math.Abs(x) > 0.02f ? x < 0 : n % 2 == 1;
-            sirens.Add(new System.Xml.Linq.XElement("Item",
-                new System.Xml.Linq.XElement("rotation",
-                    V("delta", 0), V("start", 0), V("speed", rotate ? 3 : 0), V("sequencer", 0xFFFFFFFF), V("multiples", 1), V("direction", sideA), V("syncToBpm", true)),
-                new System.Xml.Linq.XElement("flashiness",
-                    V("delta", 0), V("start", 0), V("speed", 0), V("sequencer", sideA ? sa : sb), V("multiples", 1), V("direction", true), V("syncToBpm", true)),
-                new System.Xml.Linq.XElement("corona",
-                    V("intensity", 50), V("size", 0.8), V("pull", 0.15), V("faceCamera", false)),
-                V("color", $"0x{(sideA ? ca : cb):X8}"),
-                V("intensity", 1),
-                V("lightGroup", 0),
-                V("rotate", rotate),
-                V("scale", true),
-                V("scaleFactor", 2),
-                V("flash", !rotate),
-                V("light", n % 2 == 1),
-                V("spotLight", true),
-                V("castShadows", false)));
-        }
-        // Scheinwerfer/Rückleuchten im Wechsel – bei schnellem Takt längere Phasen
-        uint head = !s.Wigwag ? 0u : bpm >= 400 ? 0xF0F0F0F0u : 0xAAAAAAAAu, head2 = !s.Wigwag ? 0u : bpm >= 400 ? 0x0F0F0F0Fu : 0x55555555u;
-        return new System.Xml.Linq.XElement("Item",
-            V("id", id),
-            new System.Xml.Linq.XElement("name", $"{TagPrefix}|{s.Colors}|{s.Pattern}|{(s.Wigwag ? "wigwag" : "-")}|{model}"),
-            V("timeMultiplier", 1), V("lightFalloffMax", 10), V("lightFalloffExponent", 10),
-            V("lightInnerConeAngle", 2.29061), V("lightOuterConeAngle", 70), V("lightOffset", 0),
-            new System.Xml.Linq.XElement("textureName", "VehicleLight_sirenlight"),
-            V("sequencerBpm", bpm),
-            new System.Xml.Linq.XElement("leftHeadLight", V("sequencer", head)),
-            new System.Xml.Linq.XElement("rightHeadLight", V("sequencer", head2)),
-            new System.Xml.Linq.XElement("leftTailLight", V("sequencer", head2)),
-            new System.Xml.Linq.XElement("rightTailLight", V("sequencer", head)),
-            V("leftHeadLightMultiples", 1), V("rightHeadLightMultiples", 1),
-            V("leftTailLightMultiples", 1), V("rightTailLightMultiples", 1),
-            V("useRealLights", true),
-            sirens);
-    }
 
     static System.Xml.Linq.XElement NewVariation(string model)
     {
@@ -356,7 +258,7 @@ public static partial class Emergency
     }
 
     /// <summary>Einsatzfahrzeug einstellen: Typ (Flags/Klasse), Blaulicht (carcols + carvariations), Sirenen-Ton, Extras.</summary>
-    public static object Apply(string sessionDir, string model, Settings s, string backupDir)
+    public static object Apply(string sessionDir, string model, Settings s, string backupDir, string gtaPath = null, string cacheFile = null, string vanillaCache = null)
     {
         model = model.ToLowerInvariant();
         s ??= new Settings();
@@ -404,8 +306,13 @@ public static partial class Emergency
             if (s.ExtrasMode == "all") flags.Add("FLAG_EXTRAS_ALL");
             if (s.ExtrasMode == "fixed") req = (s.ExtrasOn ?? new()).Where(n => n is >= 1 and <= 14).Distinct().OrderBy(n => n).ToList();
             if (s.ExtrasMode is "all" or "fixed" && !flags.Contains("FLAG_EXTRAS_STRONG")) flags.Add("FLAG_EXTRAS_STRONG"); // Lichtbalken fällt nicht ab
-            VehicleConvert.SetVal(veh.Item, "requiredExtras", string.Join(" ", req.Select(n => $"EXTRA_{n}")), "flags");
-            changed.Add(veh.File);
+            var want = string.Join(" ", req.Select(n => $"EXTRA_{n}"));
+            var had = Regex.Matches(VehicleConvert.GetVal(veh.Item, "requiredExtras") ?? "", @"EXTRA_\d+", RegexOptions.IgnoreCase).Select(m => m.Value.ToUpperInvariant()).OrderBy(x => x);
+            if (!had.SequenceEqual(req.Select(n => $"EXTRA_{n}").OrderBy(x => x)))
+            {
+                VehicleConvert.SetVal(veh.Item, "requiredExtras", want, "flags");
+                changed.Add(veh.File);
+            }
         }
         flags = flags.Distinct().ToList();
         if (string.Join(" ", flags) + "|" + cls != before)
@@ -435,20 +342,38 @@ public static partial class Emergency
         System.Xml.Linq.XElement Own(int id) => id <= 0 ? null : colDocs.SelectMany(d => Items(d.doc.Root, "Sirens")).FirstOrDefault(x => AttrInt(x, "id") == id);
         int Users(int id) => varDocs.SelectMany(d => Items(d.doc.Root, "variationData")).Count(v => AttrInt(v, "sirenSettings") == id);
 
-        bool lightsKnown = s.Lights.HasValue;
         bool lights = s.Lights == true;
+        bool rebuild = lights && s.Siren != null, lightsKnown = s.Lights == false || rebuild;
+        int offId = st.TryGetValue("sirenOff", out var offTxt) && int.TryParse(offTxt, out var o0) && Own(o0) != null ? o0 : 0;
         int newId = 0;
-        if (lights)
+        System.Xml.Linq.XElement entry = null;
+        if (lights && !rebuild)
         {
+            // eingeschaltet, Muster unverändert: vorhandenes behalten bzw. das ausgeschaltete zurückholen
+            newId = current > 0 ? current : offId;
+            if (newId == 0) throw new UserError("Es ist noch kein Blinkmuster ausgewählt.");
+        }
+        if (rebuild)
+        {
+            var from = s.Siren.Base ?? "new";
+            entry = from == "keep" ? Own(current > 0 ? current : offId) : null;
+            int gta = from.StartsWith("gta:") && int.TryParse(from[4..], out var gn) ? gn : from == "keep" && entry == null ? current : 0;
+            if (gta > 0) entry = GtaVehicles.Sirens(gtaPath, cacheFile, vanillaCache, true).TryGetValue(gta, out var gx) ? System.Xml.Linq.XElement.Parse(gx) : throw new UserError($"Das GTA-Muster {gta} wurde nicht gefunden.");
+            bool keepName = gta == 0 && entry != null && string.IsNullOrEmpty(s.Siren.Preset);
+            entry = entry != null ? new System.Xml.Linq.XElement(entry) : NewSiren();
+            WritePattern(entry, s.Siren);
+            if (!keepName) VehicleConvert.SetVal(entry, "name", $"{TagPrefix}|{(string.IsNullOrEmpty(s.Siren.Preset) ? "-|eigen|-" : s.Siren.Preset)}|{model}");
             var used = new HashSet<int>(colDocs.SelectMany(d => Items(d.doc.Root, "Sirens")).Select(x => AttrInt(x, "id")));
             if (s.SirenId is > 0 and < 256) newId = s.SirenId;
             else if (current > 0 && Own(current) != null && Users(current) <= 1) newId = current;
+            else if (current == 0 && offId > 0 && Users(offId) == 0) newId = offId;
             else
             {
                 newId = 100 + (int)(JenkHash.GenHash(model) % 155);
                 while (used.Contains(newId)) newId = newId >= 254 ? 100 : newId + 1;
             }
-            if (newId <= 13) warnings.Add($"Sirenen-ID {newId} ist bei GTA schon vergeben – besser ab 100 wählen.");
+            if (newId <= 20) warnings.Add($"Die Muster-Nummer {newId} benutzt GTA selbst – besser ab 100 wählen.");
+            SetAttr(entry, "id", newId.ToString());
         }
 
         // alten eigenen Eintrag entfernen (nur wenn ihn kein anderes Fahrzeug benutzt)
@@ -456,6 +381,8 @@ public static partial class Emergency
         foreach (var id in (lightsKnown ? new[] { current, newId } : Array.Empty<int>()).Where(i => i > 0).Distinct())
         {
             if (id == current && Users(current) > 1 && id != newId) continue;
+            // Ausschalten wirft das Muster nicht weg – es kommt beim Einschalten zurück
+            if (!lights) { if (Own(id) != null) st["sirenOff"] = id.ToString(); continue; }
             foreach (var (f, doc) in colDocs)
                 foreach (var it in Items(doc.Root, "Sirens").Where(x => AttrInt(x, "id") == id).ToList())
                 {
@@ -465,24 +392,12 @@ public static partial class Emergency
                 }
         }
 
-        if (lights)
+        if (lights) st.Remove("sirenOff");
+        if (rebuild)
         {
             var mi = ModelFile(sessionDir, model);
-            var xs = new Dictionary<int, float>();
-            if (mi != null)
-            {
-                try
-                {
-                    foreach (var b in Bones(LoadYft(mi)))
-                    {
-                        var m = SirenRx.Match(b.Name ?? "");
-                        if (m.Success) xs[int.Parse(m.Groups[1].Value)] = b.Pos.X;
-                    }
-                }
-                catch (Exception ex) { warnings.Add($"Modell nicht lesbar ({ex.Message}) – Farben werden abwechselnd verteilt."); }
-            }
-            if (xs.Count == 0)
-                warnings.Add("Das Modell hat keine Blaulicht-Punkte (Bones „siren1“ …). Die Einstellungen sind gespeichert, leuchten aber erst, wenn du in Blender Blaulicht-Punkte setzt.");
+            try { if (mi != null && !Bones(LoadYft(mi)).Any(b => SirenRx.IsMatch(b.Name ?? ""))) warnings.Add("Das Modell hat noch keine Blaulicht-Punkte. Das Muster ist gespeichert, leuchtet aber erst, wenn du unten Punkte setzt."); }
+            catch (Exception ex) { warnings.Add($"Modell nicht lesbar: {ex.Message}"); }
 
             // Ziel-Datei: bisherige, sonst eine carcols im Ordner des Fahrzeugs, sonst neue carcols.meta
             targetCarcols ??= colDocs.Select(d => d.file).FirstOrDefault(f => Path.GetDirectoryName(f)!.Equals(dir, StringComparison.OrdinalIgnoreCase));
@@ -501,11 +416,11 @@ public static partial class Emergency
                 list = new System.Xml.Linq.XElement("Sirens", new System.Xml.Linq.XAttribute("itemType", "CSirenSettings"));
                 cdoc.Root.Add(list);
             }
-            list.Add(SirenItem(newId, model, s, xs));
+            list.Add(entry);
             changed.Add(targetCarcols);
         }
 
-        int finalId = !lightsKnown ? current : lights ? newId : 0;
+        int finalId = lights ? newId : s.Lights == false ? 0 : current;
         if (vari == null && finalId > 0)
         {
             // Fahrzeug ohne carvariations → Eintrag anlegen
@@ -542,6 +457,6 @@ public static partial class Emergency
             VehicleConvert.SaveXml(doc, f);
         }
         File.WriteAllText(StateFile(sessionDir), System.Text.Json.JsonSerializer.Serialize(state));
-        return new { changed = changed.Select(f => Path.GetRelativePath(sessionDir, f).Replace('\\', '/')).ToList(), warnings, sirenId = finalId, info = Info(sessionDir, model) };
+        return new { changed = changed.Select(f => Path.GetRelativePath(sessionDir, f).Replace('\\', '/')).ToList(), warnings, sirenId = finalId, info = Info(sessionDir, model, gtaPath, cacheFile, vanillaCache) };
     }
 }

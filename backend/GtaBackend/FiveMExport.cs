@@ -135,6 +135,9 @@ public static class FiveMExport
                 if (label != null) names.AppendLine($"    AddTextEntry('{Lua(v.Make)}', '{Lua(label)}')");
             }
         }
+        // eigene Namen für Tuning-Folien
+        foreach (var (k, text) in VehicleConvert.LoadLabels(sessionDir))
+            if (k.StartsWith("GT_", StringComparison.OrdinalIgnoreCase) && seen.Add(k)) names.AppendLine($"    AddTextEntry('{Lua(k)}', '{Lua(text)}')");
         names.AppendLine("end)");
         bool hasNames = seen.Count > 0;
         if (hasNames)

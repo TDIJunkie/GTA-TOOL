@@ -275,31 +275,7 @@ public static class ShaderUpgrade
                     }
                     if (t == null) { failed.Add($"{diff} ({curLabel})"); continue; }
 
-                    // ---- Shader neu aufbauen: Reihenfolge und Standardwerte aus der GTA-Vorlage, vorhandene Werte übernehmen
-                    var byHash = ps.GroupBy(ParamHash).ToDictionary(g => g.Key, g => g.First());
-                    var np = new XElement("Parameters");
-                    foreach (var p in t.Params)
-                    {
-                        var hn = "hash_" + p.H.ToString("X8");
-                        if (byHash.TryGetValue(p.H, out var old)) { var c = new XElement(old); c.SetAttributeValue("name", hn); np.Add(c); continue; }
-                        if (p.T == 0) { np.Add(new XElement("Item", new XAttribute("name", hn), new XAttribute("type", "Texture"))); continue; }
-                        var v = Defaults(p);
-                        if (p.T == 1)
-                            np.Add(new XElement("Item", new XAttribute("name", hn), new XAttribute("type", "Vector"),
-                                new XAttribute("x", F(v[0])), new XAttribute("y", F(v[1])), new XAttribute("z", F(v[2])), new XAttribute("w", F(v[3]))));
-                        else
-                        {
-                            var a = new XElement("Item", new XAttribute("name", hn), new XAttribute("type", "Array"));
-                            for (int k = 0; k + 3 < v.Length; k += 4)
-                                a.Add(new XElement("Value", new XAttribute("x", F(v[k])), new XAttribute("y", F(v[k + 1])), new XAttribute("z", F(v[k + 2])), new XAttribute("w", F(v[k + 3]))));
-                            np.Add(a);
-                        }
-                    }
-                    sh.Element("Name").Value = t.Name;
-                    sh.Element("FileName").Value = t.Name + ".sps";
-                    sh.Element("RenderBucket")?.SetAttributeValue("value", t.Bucket);
-                    sh.Element("Parameters")?.Remove();
-                    sh.Add(np);
+                    Rebuild(sh, t);
 
                     // ---- Geometrien mit diesem Material: fehlende Vertex-Daten ergänzen
                     foreach (var g in Geometries(drawable).Where(g => (int?)g.Element("ShaderIndex")?.Attribute("value") == i))
@@ -316,6 +292,36 @@ public static class ShaderUpgrade
             return (changed, failed);
         }
         finally { Textures.TryDelete(d.Dir); }
+    }
+
+    /// <summary>Material auf einen anderen Shader umstellen: Reihenfolge und Standardwerte aus der GTA-Vorlage, vorhandene Werte übernehmen.</summary>
+    internal static void Rebuild(XElement sh, Template t)
+    {
+        var ps = sh.Element("Parameters")?.Elements("Item").ToList() ?? new List<XElement>();
+        var byHash = ps.GroupBy(ParamHash).ToDictionary(g => g.Key, g => g.First());
+        var np = new XElement("Parameters");
+        foreach (var p in t.Params)
+        {
+            var hn = "hash_" + p.H.ToString("X8");
+            if (byHash.TryGetValue(p.H, out var old)) { var c = new XElement(old); c.SetAttributeValue("name", hn); np.Add(c); continue; }
+            if (p.T == 0) { np.Add(new XElement("Item", new XAttribute("name", hn), new XAttribute("type", "Texture"))); continue; }
+            var v = Defaults(p);
+            if (p.T == 1)
+                np.Add(new XElement("Item", new XAttribute("name", hn), new XAttribute("type", "Vector"),
+                    new XAttribute("x", F(v[0])), new XAttribute("y", F(v[1])), new XAttribute("z", F(v[2])), new XAttribute("w", F(v[3]))));
+            else
+            {
+                var a = new XElement("Item", new XAttribute("name", hn), new XAttribute("type", "Array"));
+                for (int k = 0; k + 3 < v.Length; k += 4)
+                    a.Add(new XElement("Value", new XAttribute("x", F(v[k])), new XAttribute("y", F(v[k + 1])), new XAttribute("z", F(v[k + 2])), new XAttribute("w", F(v[k + 3]))));
+                np.Add(a);
+            }
+        }
+        sh.Element("Name").Value = t.Name;
+        sh.Element("FileName").Value = t.Name + ".sps";
+        sh.Element("RenderBucket")?.SetAttributeValue("value", t.Bucket);
+        sh.Element("Parameters")?.Remove();
+        sh.Add(np);
     }
 
     static IEnumerable<XElement> Geometries(XElement drawable)

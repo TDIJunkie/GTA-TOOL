@@ -783,3 +783,15 @@ danach 3D-Editor im Tool, GLB/FBX-Import/Export (Sollumz-Ersatz), neues Prop/MLO
 - Sprossenfenster: `Panes` in `WalkIn.cs` fasst kleine Scheiben zu einem Fenster zusammen.
 - Einrichtung: `OutlineOf` gibt `Furnish` den genauen Umriss. Vorher zählte bei schmalen, schrägen Räumen die Terrasse nebenan als Boden.
 - Getestet: über 100 Häuser vermessen, vier mit Möbeln gebaut und die Lage aller Möbel nachgerechnet, Innenräume und Kollision angesehen, Ablauf in der App (ändern, bauen, wieder öffnen, exportieren, zumachen). Gebäude mit nur einem Raum ergeben dieselben Dateien wie Version 0.12.0. **Im Spiel noch ungetestet.**
+
+### Stand 27.12.2026 (13) – Vehicle Studio: GTA-Fahrzeuge, Folien-Platz, Logos entfernen, Blaulicht neu (Version 0.14.0)
+- Wunsch Nutzer: Original-Fahrzeuge bearbeiten, Folierung auch ohne vorhandene, Logos automatisch entfernen, Blaulicht verbessern.
+- [x] **GTA-Fahrzeuge** (`GtaVehicles.cs`, `gtaVehicles.*`): Katalog `gta-fahrzeuge.json.gz` (Version 2, enthält auch Kits und Blinkmuster). Beim Laden kommen gemeinsame GTA-Texturen in den Ordner `geteilt` der Sitzung; sie dienen nur der Vorschau und werden nicht exportiert.
+- [x] **Folien-Platz** (`LiverySlot.cs`): Lack-Shader werden zu `vehicle_paint3`, neue UV-Fläche je Seite, feste Aufdrucke werden in Folie 1 übernommen. Zweites System: Tuning-Folien (`VMT_LIVERY_MOD`, Teil-.yft mit eigener Textur).
+- [x] A8-Texturen sind im Spiel schwarz + Alpha (`Textures.Decode`), beim Bemalen mit Farbe werden sie zu DXT5.
+- [x] **Logos entfernen** (`Logos.cs`, `debadge.js`): „sicher erkannt“ entscheidet der **Texturname**. Der GTA-Shader `vehicle_badges` allein reicht nicht, er steckt auch in Federn, Gittern, Nähten und Blechen. Entfernt wird in allen LOD-Stufen. „Glätten“ füllt aufgemalte Stellen vom Rand her, fremde Farbreste am Rand zählen nicht mit. Feste Aufdrucke lassen sich ganz durchsichtig machen.
+- [x] **Blaulicht** (`SirenPattern.cs`, `sirens.js`): liest und schreibt jedes Licht einzeln, unveränderte Werte bleiben Zeichen für Zeichen stehen. `siren: null` = Muster nicht anfassen. Richtung = `flashiness/delta` im Bogenmaß (0 vorne, 90° links, 180° hinten, 270° rechts). Ausschalten behält den Eintrag, die Nummer steht als `sirenOff` in `einsatz.json`.
+  - GTA benutzt die Muster-Nummern 0–20. Neue Punkte bekommen bei eigenen Mustern automatisch das passende Blinken (`VehicleSirens.refit`), fremde Muster bleiben unberührt.
+  - `vehicle.sirenMarkers` gibt es nicht mehr, die Vorschau zeichnet `Viewer3D.lampShow` mit `tick`.
+- Achtung beim Testen: Blender-Bilder der Vorschau-GLB ignorieren die Transparenz auf dem Lack. Aufdrucke immer in der App ansehen.
+- Getestet: 133 Original-Autos mit neuem Folien-Platz, Logo-Suche an 256 Autos, alle 12 Blinkmuster an 7 Einsatzwagen geschrieben und zurückgelesen, Export, Abläufe in der App mit echten Klicks. **Im Spiel noch nicht getestet.**

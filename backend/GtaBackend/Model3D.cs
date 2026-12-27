@@ -274,6 +274,12 @@ public static class Model3D
         yft.Load(data);
         var frag = yft.Fragment ?? throw new UserError("Die YFT konnte nicht gelesen werden.");
 
+        // „@“ = Folie eines Tuningteils: erste Textur aus dem mitgegebenen Hilfsmodell
+        if (livery == "@")
+        {
+            var part = ytds?.FirstOrDefault(y => y.EndsWith(".yft", StringComparison.OrdinalIgnoreCase) && File.Exists(y));
+            try { livery = part == null ? null : Textures.TexList(Textures.Open(part)).FirstOrDefault()?.Name; } catch { livery = null; }
+        }
         var b = new Builder { Livery = livery };
         // Texturen: eingebettet zuerst, dann die YTDs
         b.AddTextures(frag.Drawable?.ShaderGroup?.TextureDictionary, file);
@@ -284,12 +290,23 @@ public static class Model3D
             {
                 var yd = File.ReadAllBytes(y);
                 if (yd.Length < 4 || yd[0] != 'R') continue;
+                if (y.EndsWith(".yft", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Tuning-Folie: die Textur steckt in einem kleinen Hilfsmodell
+                    var lf = new YftFile();
+                    lf.Load(yd);
+                    b.AddTextures(lf.Fragment?.Drawable?.ShaderGroup?.TextureDictionary, y);
+                    continue;
+                }
                 var ytd = new YtdFile();
                 ytd.Load(yd);
                 b.AddTextures(ytd.TextureDict, y);
             }
             catch (Exception ex) { Program.Log($"3D: {y}: {ex.Message}"); }
         }
+
+        // Gemeinsame GTA-Texturen (nur zum Anzeigen, nicht bearbeitbar)
+        foreach (var t in SharedTextures(file)) b.TexByName.TryAdd(t.Name, t);
 
         // Tuningteil: an den Bone des Fahrzeugs hängen (carcols.meta <bone>)
         Matrix? attach = attachYft != null ? AttachMatrix(attachYft, attachBone) : null;
@@ -319,51 +336,8 @@ public static class Model3D
         }
 
         // Räder und weitere Kind-Modelle (wie CodeWalker)
-        var pl1 = frag.PhysicsLODGroup?.PhysicsLOD1;
-        var children = pl1?.Children?.data_items;
-        var mats = pl1?.FragTransforms?.Matrices;
         b.ChildPart = true;
-        if (children != null)
-        {
-            FragDrawable wf = null, wr = null;
-            foreach (var ch in children)
-            {
-                if (ch?.Drawable1 == null || !HasModels(ch.Drawable1)) continue;
-                if (WheelFront.Contains(ch.BoneTag)) wf ??= ch.Drawable1;
-                else if (WheelRear.Contains(ch.BoneTag)) wr ??= ch.Drawable1;
-            }
-            for (int i = 0; i < children.Length; i++)
-            {
-                var ch = children[i];
-                if (ch == null) continue;
-                Matrix m = Matrix.Identity;
-                if (mats != null && i < mats.Length)
-                {
-                    m = mats[i];
-                    m.Row4 += new Vector4(pl1.PositionOffset, 0f);
-                    // Frag-Matrizen sind 3×4 gespeichert – 4. Spalte auf (0,0,0,1) setzen
-                    m.M14 = 0; m.M24 = 0; m.M34 = 0; m.M44 = 1;
-                }
-                bool isWheel = WheelFront.Contains(ch.BoneTag) || WheelRear.Contains(ch.BoneTag);
-                if (isWheel)
-                {
-                    var d = (ch.Drawable1 != null && HasModels(ch.Drawable1)) ? ch.Drawable1
-                        : (WheelFront.Contains(ch.BoneTag) ? (wf ?? wr) : (wr ?? wf));
-                    if (d == null) continue;
-                    if (WheelRight.Contains(ch.BoneTag))
-                    {
-                        m.M11 = -1; m.M12 = 0; m.M13 = 0;
-                        m.M21 = 0; m.M22 = 1; m.M23 = 0;
-                        m.M31 = 0; m.M32 = 0; m.M33 = -1;
-                    }
-                    AddDrawable(b, d, null, m);
-                }
-                else if (ch.Drawable1 != null && HasModels(ch.Drawable1) && ch.Drawable1 != main)
-                {
-                    AddDrawable(b, ch.Drawable1, null, m);
-                }
-            }
-        }
+        foreach (var (d, m, _) in Children(frag)) AddDrawable(b, d, null, m);
 
         if (b.Prims.Count == 0) throw new UserError("Das Modell enthält keine darstellbare Geometrie.");
         Directory.CreateDirectory(Path.GetDirectoryName(outFile)!);
@@ -379,6 +353,76 @@ public static class Model3D
             sources = b.Sources,
             size = new[] { b.Max.X - b.Min.X, b.Max.Y - b.Min.Y, b.Max.Z - b.Min.Z },
         };
+    }
+
+    /// <summary>Räder und Zusatzmodelle mit ihrer Lage am Fahrzeug. tag: wf/wr = Vorder-/Hinterrad, sonst c + Bone-Kennung.</summary>
+    internal static List<(DrawableBase d, Matrix m, string tag)> Children(FragType frag)
+    {
+        var res = new List<(DrawableBase, Matrix, string)>();
+        var main = frag.Drawable;
+        var pl1 = frag.PhysicsLODGroup?.PhysicsLOD1;
+        var children = pl1?.Children?.data_items;
+        var mats = pl1?.FragTransforms?.Matrices;
+        if (children == null) return res;
+        FragDrawable wf = null, wr = null;
+        foreach (var ch in children)
+        {
+            if (ch?.Drawable1 == null || !HasModels(ch.Drawable1)) continue;
+            if (WheelFront.Contains(ch.BoneTag)) wf ??= ch.Drawable1;
+            else if (WheelRear.Contains(ch.BoneTag)) wr ??= ch.Drawable1;
+        }
+        for (int i = 0; i < children.Length; i++)
+        {
+            var ch = children[i];
+            if (ch == null) continue;
+            Matrix m = Matrix.Identity;
+            if (mats != null && i < mats.Length)
+            {
+                m = mats[i];
+                m.Row4 += new Vector4(pl1.PositionOffset, 0f);
+                // Frag-Matrizen sind 3×4 gespeichert – 4. Spalte auf (0,0,0,1) setzen
+                m.M14 = 0; m.M24 = 0; m.M34 = 0; m.M44 = 1;
+            }
+            bool front = WheelFront.Contains(ch.BoneTag);
+            if (front || WheelRear.Contains(ch.BoneTag))
+            {
+                var d = (ch.Drawable1 != null && HasModels(ch.Drawable1)) ? ch.Drawable1 : (front ? (wf ?? wr) : (wr ?? wf));
+                if (d == null) continue;
+                if (WheelRight.Contains(ch.BoneTag))
+                {
+                    m.M11 = -1; m.M12 = 0; m.M13 = 0;
+                    m.M21 = 0; m.M22 = 1; m.M23 = 0;
+                    m.M31 = 0; m.M32 = 0; m.M33 = -1;
+                }
+                res.Add((d, m, ReferenceEquals(d, wf) ? "wf" : ReferenceEquals(d, wr) ? "wr" : "w" + ch.BoneTag));
+            }
+            else if (ch.Drawable1 != null && HasModels(ch.Drawable1) && ch.Drawable1 != main) res.Add((ch.Drawable1, m, "c" + ch.BoneTag));
+        }
+        return res;
+    }
+
+    static readonly Dictionary<string, List<Texture>> sharedCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Texturen aus „geteilt“ der Sitzung: gehören GTA (vehshare …), machen die Vorschau vollständig.</summary>
+    static List<Texture> SharedTextures(string file)
+    {
+        var res = new List<Texture>();
+        var dir = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(file))) ?? "", GtaVehicles.SharedDir);
+        if (!Directory.Exists(dir)) return res;
+        foreach (var y in Directory.GetFiles(dir, "*.ytd"))
+        {
+            var key = y + "|" + new FileInfo(y).Length;
+            if (!sharedCache.TryGetValue(key, out var l))
+            {
+                l = new();
+                try { var ytd = new YtdFile(); ytd.Load(File.ReadAllBytes(y)); l = ytd.TextureDict?.Textures?.data_items?.Where(t => !string.IsNullOrEmpty(t?.Name)).ToList() ?? l; }
+                catch (Exception ex) { Program.Log($"3D: {y}: {ex.Message}"); }
+                if (sharedCache.Count > 12) sharedCache.Clear();
+                sharedCache[key] = l;
+            }
+            res.AddRange(l);
+        }
+        return res;
     }
 
     /// <summary>Position eines Fahrzeug-Bones (z. B. „boot“, „bonnet“) in der Grundpose.</summary>
@@ -499,7 +543,7 @@ public static class Model3D
         (d.DrawableModels?.High?.Length ?? 0) > 0 || (d.AllModels?.Length ?? 0) > 0;
 
     /// <summary>Absolute Bone-Matrizen (Modellraum) der Grundpose.</summary>
-    static Matrix[] PoseMatrices(DrawableBase d, FragType frag)
+    internal static Matrix[] PoseMatrices(DrawableBase d, FragType frag)
     {
         var skel = d.Skeleton;
         var pose = frag?.BoneTransforms?.Items;

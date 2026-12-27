@@ -30,6 +30,7 @@ const VehicleStudio = (() => {
 
   function init() {
     document.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => pickAndOpen(b.dataset.open, false)));
+    $('vs-gta').addEventListener('click', () => gtaDialog(false));
     $('vs-add').addEventListener('click', () => addDialog());
     $('vs-close').addEventListener('click', closeAll);
     $('vs-export').addEventListener('click', exportDialog);
@@ -75,6 +76,7 @@ const VehicleStudio = (() => {
       title: 'Weitere Dateien hinzufügen',
       body: h('p.muted', 'Die Dateien werden zur aktuellen Auswahl hinzugefügt (z. B. Felgen oder ein zweites Fahrzeug).'),
       buttons: [
+        { label: '🎮 Original aus GTA', onClick: () => { gtaDialog(true); } },
         { label: '🌐 Vom Server (SFTP/FTP)', onClick: () => Sftp.importTo(VehicleStudio, true) },
         { label: '📁 Ordner importieren', onClick: () => pickAndOpen('folder', true) },
         { label: '🗜 ZIP / RAR', onClick: () => pickAndOpen('archive', true) },
@@ -93,15 +95,78 @@ const VehicleStudio = (() => {
       if (!App.keys.loaded) toast('Tipp: Verschlüsselte dlc.rpf brauchen die GTA-Schlüssel. Bitte den GTA-V-Ordner in den Einstellungen angeben.', 'warn', 9000);
       return;
     }
-    S.model = r.model; window.VehicleLamps.reset();
+    opened(r, add);
+  }
+
+  /** Geladene Sitzung übernehmen. name = dieses Fahrzeug gleich zeigen. */
+  function opened(r, add, name) {
+    S.model = r.model; window.VehicleLamps.reset(); window.VehicleLogos.reset();
     S.texCache = {};
     if (!add) { S.dirty = false; S.open = new Set(); S.sel = null; }
     if (S.model.vehicles.length === 1) S.open.add(S.model.vehicles[0].model);
+    if (name) { S.sel = { type: 'vehicle', vehicle: name }; S.open.add(name); }
     if (!S.sel) S.sel = S.model.vehicles.length ? { type: 'vehicle', vehicle: S.model.vehicles[0].model } : { type: 'overview' };
     for (const w of r.warnings || []) toast(w, 'warn', 7000);
     const n = S.model.vehicles.length;
     toast(n ? `${n} Fahrzeug${n > 1 ? 'e' : ''} geladen.` : 'Dateien geladen.');
     renderAll();
+  }
+
+  /** Original-Fahrzeug direkt aus GTA holen – als eigenes Fahrzeug (Kopie mit neuem Namen) oder um das Original zu ersetzen. */
+  async function gtaDialog(add) {
+    if (!add && S.model && S.dirty && !await UI.confirm('Neu öffnen?', 'Nicht exportierte Änderungen gehen verloren. Fortfahren?', 'Öffnen', { danger: true })) return;
+    let r = await call('gtaVehicles:list', {}, { busyText: 'Fahrzeugliste wird geladen …' });
+    if (!r) return;
+    if (!r.built) r = await call('gtaVehicles:list', { build: true }, { busyText: 'GTA-Fahrzeuge werden eingelesen (einmalig, etwa 10–20 Sekunden) …' });
+    if (!r || !r.vehicles) return;
+    const all = r.vehicles;
+    let pick = null;
+    const search = h('input', { type: 'text', placeholder: 'Name, Marke oder Spawn-Name, z. B. Sultan, Karin, police …' });
+    const group = h('select', h('option', { value: '' }, 'Alle Klassen'), [...new Set(all.map((v) => v.group).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de')).map((g) => h('option', { value: g }, g)));
+    const list = h('div.gta-list'), side = h('div.gta-side');
+    const nameIn = h('input', { type: 'text' }), dispIn = h('input', { type: 'text' });
+    const partsCb = h('input', { type: 'checkbox', checked: true });
+    nameIn.addEventListener('input', () => { const c = cleanName(nameIn.value); if (c !== nameIn.value) nameIn.value = c; });
+    let own = true;
+    const liveryText = (v) => (v.liveries ? `${v.liveries} Folien (Tuning)` : v.signs ? 'hat Folien' : null);
+    const drawSide = () => {
+      if (!pick) { side.replaceChildren(h('p.muted', 'Wähle links ein Fahrzeug aus.')); return; }
+      const mode = (val, title, text) => h(`label.gta-mode${own === val ? '.on' : ''}`, h('input', { type: 'radio', name: 'gta-mode', checked: own === val || null, onchange: () => { own = val; drawSide(); } }), h('div', h('b', title), h('div.muted.small', text)));
+      side.replaceChildren(h('h3', pick.name), h('p.muted.small', [pick.make, pick.group, `Spawn-Name ${pick.model}`].filter(Boolean).join(' · ')),
+        mode(true, 'Eigenes Fahrzeug (empfohlen)', 'Kopie mit eigenem Spawn-Namen. Das Original bleibt im Spiel, wie es ist.'),
+        mode(false, 'Original ersetzen', 'Alle Fahrzeuge dieses Modells auf deinem Server sehen dann so aus.'),
+        ...(own ? [field('Spawn-Name', nameIn, 'Damit spawnst du das Auto. Nur Kleinbuchstaben, Zahlen und „_“.'), field('Anzeigename', dispIn, 'So heißt das Auto im Spiel.'),
+          pick.parts ? h('label.check', partsCb, ` Tuningteile mitnehmen (${pick.parts} Teile${pick.liveries ? `, davon ${pick.liveries} Folien` : ''})`) : null].filter(Boolean)
+          : [pick.liveries ? h('div.notice.warn', `Dieses Auto hat in GTA schon ${pick.liveries} Folien als Tuningteil. Eigene Folien dazu gehen nur als „Eigenes Fahrzeug“ mit Tuningteilen.`) : null].filter(Boolean)));
+    };
+    const draw = () => {
+      const q = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const hit = all.filter((v) => (!group.value || v.group === group.value) && q.every((w) => `${v.name} ${v.make || ''} ${v.model}`.toLowerCase().includes(w)));
+      list.replaceChildren(...hit.slice(0, 250).map((v) => h(`button.gta-row${pick === v ? '.on' : ''}`, {
+        onclick: () => { pick = v; nameIn.value = cleanName(`${v.model}_custom`); dispIn.value = v.name; draw(); drawSide(); },
+      }, h('div.grow', h('div.name', v.make ? `${v.make} ${v.name}` : v.name), h('div.muted.small', `${v.model} · ${v.group || '–'}`)), liveryText(v) ? h('span.pill', liveryText(v)) : null)),
+      hit.length > 250 ? h('p.muted.small', `… und ${hit.length - 250} weitere. Suche genauer eingeben.`) : hit.length ? '' : h('p.muted', 'Nichts gefunden.'));
+    };
+    search.addEventListener('input', draw); group.addEventListener('change', draw);
+    draw(); drawSide();
+    modal({
+      title: 'Original-Fahrzeug aus GTA', wide: true,
+      body: h('div', h('div.row.gap-s', { style: { marginBottom: '10px' } }, h('div.grow', search), group), h('div.gta-pick', list, side)),
+      buttons: [{ label: 'Abbrechen' }, {
+        label: '🎮 Laden', primary: true,
+        onClick: async () => {
+          if (!pick) { toast('Bitte zuerst ein Fahrzeug auswählen.', 'warn'); return true; }
+          if (own && !nameIn.value) { toast('Bitte einen Spawn-Namen eingeben.', 'warn'); return true; }
+          const x = await call('gtaVehicles:load', { model: pick.model, newModel: own ? nameIn.value : '', displayName: own ? dispIn.value.trim() : '', parts: own && !!pick.parts && partsCb.checked, add }, { busyText: `${pick.name} wird aus GTA geholt …` });
+          if (!x) return true;
+          opened(x, add, x.name);
+          S.dirty = true; updateStatus();
+          for (const n of x.notes || []) toast(n, 'warn', 12000);
+          return false;
+        },
+      }],
+    });
+    setTimeout(() => search.focus(), 50);
   }
 
   async function reanalyze() {
@@ -188,6 +253,8 @@ const VehicleStudio = (() => {
         if (v.file && !v.encrypted) {
           sub.append(h('div.tree-label', 'Licht & Punkte'));
           sub.append(item('💡', 'Scheinwerfer & Lichter', { type: 'lamps', vehicle: v.model, file: 'lamps:' + v.model }));
+          sub.append(h('div.tree-label', 'Aussehen'));
+          sub.append(item('🧽', 'Logos entfernen', { type: 'logos', vehicle: v.model, file: 'logos:' + v.model }));
           sub.append(h('div.tree-label', 'Einsatzfahrzeug'));
           sub.append(item('🚨', 'Blaulicht & Extras', { type: 'equip', vehicle: v.model, file: 'equip:' + v.model }));
         }
@@ -250,6 +317,7 @@ const VehicleStudio = (() => {
     else if (s.type === 'meta') view = viewMeta();
     else if (s.type === 'livery') view = await viewLivery(vehicleOf(s.vehicle));
     else if (s.type === 'equip') view = await viewEquip(vehicleOf(s.vehicle));
+    else if (s.type === 'logos') view = await window.VehicleLogos.view(vehicleOf(s.vehicle), logoCtx);
     else if (s.type === 'lamps') view = await window.VehicleLamps.view(vehicleOf(s.vehicle), lampCtx);
     else if (s.type === 'sound') view = await viewSound(s.vehicle ? vehicleOf(s.vehicle) : null);
     else view = viewOther(s.file);
@@ -322,6 +390,7 @@ const VehicleStudio = (() => {
         action('🧊', 'Karosserie in Blender bearbeiten', 'Optional: freies Modellieren mit Blender + Sollumz', () => blender(v.model, v.ytds), !v.file || v.encrypted || bState === 'open'),
         action('🖼', 'Texturen bearbeiten', v.ytds.length ? base(v.ytds[0]) : 'keine Texturdatei', () => select({ type: 'ytd', vehicle: v.model, file: v.ytds[0] }), !v.ytds.length),
         action('💡', 'Scheinwerfer & Lichter', 'Lichtkegel, Auspuff, Neon und Sitze richtig setzen', () => select({ type: 'lamps', vehicle: v.model, file: 'lamps:' + v.model }), !v.file || v.encrypted),
+        action('🧽', 'Logos entfernen', 'Embleme und Schriftzüge automatisch finden und löschen', () => select({ type: 'logos', vehicle: v.model, file: 'logos:' + v.model }), !v.file || v.encrypted),
         action('🚨', 'Blaulicht & Extras', 'Polizei, Rettung, Feuerwehr · Extras an/aus', () => select({ type: 'equip', vehicle: v.model, file: 'equip:' + v.model }), !v.file || v.encrypted),
         action('📦', 'Als FiveM-Resource exportieren', 'Fertiges Script für deinen Server', exportDialog)),
       h('div.cards',
@@ -532,66 +601,110 @@ const VehicleStudio = (() => {
     if (!v) return h('p', 'Fahrzeug nicht gefunden.');
     const wrap = h('div',
       h('div.content-head', h('div.title-block', h('h1', 'Folierungen'), h('div.subtitle', v.displayName))));
-    const info = await call('livery:info', { yft: v.file, ytds: v.ytds });
+    const info = await call('livery:info', { yft: v.file, ytds: v.ytds, model: v.model });
     if (!info) return wrap;
-    const list = info.liveries;
-    const liveryMods = v.parts.filter((p) => p.category === LIVERY_PART);
+    const tuning = info.state === 'tuning';
+    const list = info.liveries.filter((l) => !tuning || l.kind === 'tuning');
+    const signs = list.filter((l) => l.kind === 'sign');
+    const liveryMods = v.parts.filter((p) => p.category === LIVERY_PART && !list.some((l) => l.part === p.name));
     const base = info.bases[0];
-    const target = list.length ? list[0].ytd : info.targetYtd;
+    const target = signs.length ? signs[0].ytd : info.targetYtd;
     // Vorlage/neue Folie: mindestens 2048 px (Platzhalter-Folien sind oft winzig)
     const size = Math.max(2048, ...list.map((l) => Math.max(l.width, l.height)));
     const modelFile = v.hiFile || v.file;
+    const refreshAll = async () => { previewChanged(); S.texCache = {}; S.dirty = true; updateStatus(); await render(true); };
+    const mounted = S.mounted[v.model] || (S.mounted[v.model] = {});
+    const id = (l) => l.part || l.name;
+    const title = (l) => l.label || `Folie ${l.number}`;
 
-    if (!info.supported) {
-      wrap.append(h('div.notice.warn',
-        h('b', 'Dieses Fahrzeug hat keinen Folien-Slot. '),
-        'Im Modell fehlt ein Lack-Material mit Folien-Textur (Shader vehicle_paint3 mit „DiffuseSampler2“). ',
-        'Das lässt sich in Blender mit Sollumz einrichten: Lack-Material auf vehicle_paint3 stellen und als Folien-Textur z. B. ',
-        h('code', `${v.model}_sign_1`), ' eintragen.'));
+    if (info.state === 'none' || info.state === 'fixed') {
+      const modeSel = h('select',
+        h('option', { value: 'auto' }, 'Automatisch (empfohlen)'),
+        h('option', { value: 'neu' }, 'Immer neu: links, rechts, oben, vorne, hinten'));
+      wrap.append(h('div.notice.info',
+        h('b', info.state === 'fixed' ? 'Dieses Fahrzeug hat einen festen Aufdruck, aber keine auswählbaren Folien. ' : 'Dieses Fahrzeug hat noch keinen Platz für Folien. '),
+        'Das Tool kann ihn anlegen: Der Lack wird so umgestellt, dass GTA eine Folie darüberlegt, und das Auto bekommt eine übersichtliche Aufteilung zum Bemalen. ',
+        info.state === 'fixed' ? 'Der bisherige Aufdruck kommt auf Folie 1, damit nichts verloren geht. ' : '',
+        'Danach kannst du bis zu 30 Folien anlegen, die man im Spiel auswählen kann.'),
+      h('div.row.gap-s.wrap', { style: { margin: '10px 0' } },
+        h('button.btn.primary', { onclick: async () => { if (await makeSlot(v, modeSel.value)) await render(true); } }, '🎨 Folien-Platz anlegen'),
+        h('label.row.gap-s', h('span.muted.small', 'Aufteilung:'), modeSel)));
+      wrap.append(viewerPanel(carSpec(v)));
+    } else if (info.state === 'nopaint') {
+      wrap.append(h('div.notice.warn', h('b', 'Hier gehen keine Folien. '), 'Dieses Fahrzeug hat keine lackierten Flächen. Bilder kannst du trotzdem aufbringen: Im Live-Editor werden sie direkt auf die Texturen gemalt.'),
+        h('div.actions', action('🎨', 'Live-Editor', 'Logos & Bilder direkt auf das 3D-Modell ziehen', () => liveCar(v))), viewerPanel(carSpec(v)));
     } else {
       wrap.append(h('div.notice.info',
         h('b', 'So funktionieren Folien: '),
-        `Jede Folie ist eine Textur ${base}_1, ${base}_2 … in ${base ? 'der Fahrzeug-Texturdatei' : ''}. `,
-        'Durchsichtige Stellen zeigen die Lackfarbe. Im Spiel wählst du die Folie im Tuning-Menü oder per Script (SetVehicleLivery). ',
-        'Für eigene Folien zuerst die UV-Vorlage öffnen – sie zeigt, wo welche Stelle des Autos auf dem Bild liegt.'));
+        tuning ? 'Dieses Auto bringt seine Folien als Tuningteile mit – im Spiel wählst du sie in der Werkstatt unter „Lackierung“. Neue Folien trägt das Tool automatisch in das Tuning-Kit ein. '
+          : `Jede Folie ist eine Textur ${base}_1, ${base}_2 … in der Fahrzeug-Texturdatei. Im Spiel wählst du die Folie im Tuning-Menü oder per Script (SetVehicleLivery). `,
+        'Durchsichtige Stellen zeigen die Lackfarbe. ',
+        'Für eigene Folien zuerst die UV-Vorlage öffnen – sie zeigt, wo welche Stelle des Autos auf dem Bild liegt: ',
+        h('span.uv-legend', [['#4696ff', 'links'], ['#fa6455', 'rechts'], ['#69d76e', 'oben'], ['#fad23c', 'vorne'], ['#c373f5', 'hinten']].map(([c, t]) => h('span', h('i', { style: { background: c } }), t)))));
+      if (!tuning && info.flag === false) {
+        wrap.append(h('div.notice.warn', h('b', 'Die Folien sind im Spiel noch nicht auswählbar. '), 'In der vehicles.meta fehlt das Kennzeichen FLAG_HAS_LIVERY. ',
+          h('button.btn.small', { onclick: async () => {
+            if (!await call('livery:enableFlag', { model: v.model })) return;
+            toast('✓ Folien sind jetzt im Spiel auswählbar.'); S.dirty = true; await reanalyze(); updateStatus(); await render(true);
+          } }, 'Jetzt freischalten')));
+      }
 
       // 3D mit Folienauswahl
-      if (S.liveryShown === undefined || (S.liveryShown && S.liveryShown !== '-' && !list.find((l) => l.name === S.liveryShown))) {
+      if (tuning) {
+        if (mounted[LIVERY_PART] && !list.some((l) => l.part === mounted[LIVERY_PART])) delete mounted[LIVERY_PART];
+      } else if (S.liveryFor !== v.model || S.liveryShown === undefined || (S.liveryShown && S.liveryShown !== '-' && !list.find((l) => l.name === S.liveryShown))) {
         // erste Folie mit Inhalt zeigen (leere Platzhalter überspringen)
         const firstReal = list.find((l) => !l.empty) || list[0];
         S.liveryShown = firstReal ? firstReal.name : '-';
         S.liveryFor = v.model;
       }
-      const chooser = h('div.livery-chooser',
+      const current = tuning ? mounted[LIVERY_PART] || '-' : S.liveryShown;
+      const setShown = (x) => { if (!tuning) { S.liveryFor = v.model; S.liveryShown = x; } else if (x === '-') delete mounted[LIVERY_PART]; else mounted[LIVERY_PART] = x; };
+      const show = (x) => { setShown(x); render(true); };
+      wrap.append(h('div.livery-chooser',
         h('span.muted.small', 'In 3D zeigen:'),
-        h(`button.btn.small${S.liveryShown === '-' ? '.primary' : ''}`, { onclick: () => { S.liveryShown = '-'; render(true); } }, 'Ohne Folie'),
-        list.map((l) => h(`button.btn.small${S.liveryShown === l.name ? '.primary' : ''}`, {
-          onclick: () => { S.liveryShown = l.name; render(true); },
-        }, `Folie ${l.number}${l.empty ? ' (leer)' : ''}`)));
-      wrap.append(chooser);
-      S.liveryFor = v.model;
+        h(`button.btn.small${current === '-' ? '.primary' : ''}`, { onclick: () => show('-') }, 'Ohne Folie'),
+        list.map((l) => h(`button.btn.small${current === id(l) ? '.primary' : ''}`, { onclick: () => show(id(l)) }, `${title(l)}${l.empty ? ' (leer)' : ''}`))));
       wrap.append(viewerPanel(carSpec(v)));
       wrap.append(mountPanel(v));
 
-      const refreshAll = async () => { previewChanged(); delete S.texCache[target]; S.dirty = true; updateStatus(); await render(true); };
+      const full = !tuning && signs.length >= info.max;
+      /** Neue Tuning-Folie: Name abfragen, anlegen, in 3D zeigen. */
+      const addTuning = (image, copy) => new Promise((done) => {
+        const nameIn = h('input', { type: 'text', value: copy ? `${title(copy)} (Kopie)` : `Eigene Folie ${list.length + 1}`, maxlength: 40 });
+        let made = null;
+        modal({
+          title: copy ? 'Folie kopieren' : 'Neue Folie', onClose: () => done(made),
+          body: field('Name der Folie', nameIn, 'So heißt die Folie im Spiel in der Werkstatt.'),
+          buttons: [{ label: 'Abbrechen' }, { label: 'Anlegen', primary: true, onClick: async () => {
+            made = await call('livery:addTuning', { model: v.model, image: image || '', copy: copy ? copy.part : '', label: nameIn.value.trim(), size }, { busyText: 'Neue Folie wird angelegt …' });
+            return !made;
+          } }],
+        });
+        setTimeout(() => { nameIn.focus(); nameIn.select(); }, 50);
+      });
+      const added = async (r) => { setShown(r.name); await reanalyze(); renderTree(); await refreshAll(); };
 
       wrap.append(h('div.actions',
         action('🎨', 'Live-Editor', 'Logos & Bilder direkt auf das 3D-Auto ziehen', () => liveCar(v)),
-        action('➕', 'Neue Folie erstellen', 'Leere Folie anlegen und in Paint.NET öffnen', async () => {
-          const r = await call('livery:create', { ytd: target, base, size }, { busyText: 'Neue Folie wird angelegt …' });
+        action('➕', 'Neue Folie erstellen', full ? `Mehr als ${info.max} Folien kann GTA nicht auswählen` : 'Leere Folie anlegen und in Paint.NET öffnen', async () => {
+          const r = tuning ? await addTuning() : await call('livery:create', { ytd: target, base, size }, { busyText: 'Neue Folie wird angelegt …' });
           if (!r) return;
-          S.liveryShown = r.name;
-          await refreshAll();
+          if (tuning) await added(r); else { setShown(r.name); await refreshAll(); }
           await call('livery:template', { yft: modelFile, size, mode: 'edit' }, { busyText: 'UV-Vorlage wird erstellt …' });
-          await call('tex:edit', { file: target, name: r.name });
+          await call('tex:edit', { file: tuning ? r.file : target, name: r.name });
           liveryHelp(r.name);
-        }),
+        }, full),
         action('⬆', 'Folie importieren', 'Fertiges Bild (PNG, JPG, DDS) als neue Folie', async () => {
           const imgs = await call('dialog:open', { kind: 'images' });
           if (!imgs || !imgs.length) return;
+          if (tuning) {
+            for (const img of imgs) { const r = await addTuning(img); if (!r) break; await added(r); }
+            return;
+          }
           const r = await call('livery:add', { ytd: target, base, images: imgs }, { busyText: 'Folie wird importiert …' });
-          if (r) { toast(`Neue Folie(n): ${r.added.join(', ')}`); S.liveryShown = r.added[r.added.length - 1]; await refreshAll(); }
-        }),
+          if (r) { toast(`Neue Folie(n): ${r.added.join(', ')}`); setShown(r.added[r.added.length - 1]); await refreshAll(); }
+        }, full),
         action('📐', 'UV-Vorlage in Paint.NET', 'Zeigt, wo welche Fahrzeugstelle liegt', () =>
           call('livery:template', { yft: modelFile, size, mode: 'edit' }, { busyText: 'UV-Vorlage wird erstellt …' })),
         action('💾', 'UV-Vorlage speichern', `PNG ${size}×${size} zum Bearbeiten`, async () => {
@@ -603,19 +716,25 @@ const VehicleStudio = (() => {
       if (!list.length) sec.append(h('p.muted', 'Noch keine Folie vorhanden. Erstelle eine neue oder importiere ein Bild.'));
       const grid = h('div.livery-grid');
       for (const l of list) {
-        grid.append(h(`div.livery-card${S.liveryShown === l.name ? '.selected' : ''}`,
-          h('div.tex-img', { onclick: () => { S.liveryShown = l.name; render(true); }, title: 'In 3D zeigen' },
+        grid.append(h(`div.livery-card${current === id(l) ? '.selected' : ''}`,
+          h('div.tex-img', { onclick: () => show(id(l)), title: 'In 3D zeigen' },
             l.thumb ? h('img', { src: l.thumb }) : h('span.muted.small', 'keine Vorschau')),
           h('div.tex-info',
-            h('div.tex-name', `Folie ${l.number}`, l.empty ? h('span.pill', { style: { marginLeft: '8px' }, title: 'Diese Folie ist komplett durchsichtig – im Spiel sieht man nur die Lackfarbe (üblich als „keine Folie“).' }, 'leer') : null),
-            h('div.tex-meta', `${l.name} · ${l.width}×${l.height} · ${l.format}`)),
+            h('div.tex-name', title(l), l.empty ? h('span.pill', { style: { marginLeft: '8px' }, title: 'Diese Folie ist komplett durchsichtig – im Spiel sieht man nur die Lackfarbe (üblich als „keine Folie“).' }, 'leer') : null),
+            h('div.tex-meta', `${id(l)} · ${l.width}×${l.height} · ${l.format}`)),
           h('div.tex-btns.wrap',
             h('button.btn', { title: 'In Paint.NET bearbeiten – speichern übernimmt automatisch', onclick: async () => {
               await call('tex:edit', { file: l.ytd, name: l.name }, { busyText: 'Wird in Paint.NET geöffnet …' });
-              S.liveryShown = l.name;
+              setShown(id(l));
               liveryHelp(l.name);
             } }, 'Bearbeiten'),
             h('button.btn', { title: 'Durch eine Bilddatei ersetzen', onclick: () => replaceTex(l.ytd, l.name, refreshAll) }, 'Datei …'),
+            h('button.btn', { title: 'Neue Folie, die genauso aussieht', disabled: full || null, onclick: async () => {
+              const r = l.part ? await addTuning(null, l)
+                : await call('live:newLivery', { ytd: target, base, size, keys: [v.model], copyYtd: l.ytd, copyName: l.name }, { busyText: 'Folie wird kopiert …' });
+              if (!r) return;
+              if (l.part) await added(r); else { setShown(r.name); await refreshAll(); }
+            } }, 'Kopie'),
             h('button.btn', { title: 'Als PNG exportieren', onclick: async () => {
               const r = await call('tex:export', { file: l.ytd, names: [l.name], format: 'png' }, { busyText: 'Wird exportiert …' });
               if (r) { toast(`Exportiert nach ${r.outDir}`); call('shell:open', { target: r.outDir }); }
@@ -624,10 +743,14 @@ const VehicleStudio = (() => {
               const r = await call('livery:template', { yft: modelFile, size: Math.max(1024, l.width, l.height), bgYtd: l.ytd, bgName: l.name, mode: 'save' }, { busyText: 'Wird erstellt …' });
               if (r) toast(`Gespeichert: ${r.file}`);
             } }, '+ Vorlage'),
-            h('button.btn.danger', { title: 'Folie löschen (die folgenden rücken nach)', onclick: async () => {
-              if (!await UI.confirm('Folie löschen?', `Folie ${l.number} (${l.name}) löschen? Die folgenden Folien rücken eine Nummer nach vorne.`, 'Löschen', { danger: true })) return;
-              const r = await call('livery:remove', { ytd: l.ytd, base, name: l.name }, { busyText: 'Wird gelöscht …' });
-              if (r) { toast(`Folie gelöscht${r.renamed.length ? ' – umbenannt: ' + r.renamed.join(', ') : ''}.`); S.liveryShown = undefined; await refreshAll(); }
+            h('button.btn.danger', { title: l.part ? 'Folie löschen' : 'Folie löschen (die folgenden rücken nach)', onclick: async () => {
+              if (!await UI.confirm('Folie löschen?', `${title(l)} (${id(l)}) löschen?${l.part ? ' Sie verschwindet auch aus dem Tuning-Kit.' : ' Die folgenden Folien rücken eine Nummer nach vorne.'}`, 'Löschen', { danger: true })) return;
+              const r = l.part ? await call('livery:removeTuning', { model: v.model, name: l.part }, { busyText: 'Wird gelöscht …' })
+                : await call('livery:remove', { ytd: l.ytd, base, name: l.name }, { busyText: 'Wird gelöscht …' });
+              if (!r) return;
+              toast(`Folie gelöscht${r.renamed && r.renamed.length ? ' – umbenannt: ' + r.renamed.join(', ') : ''}.`);
+              if (l.part) { if (mounted[LIVERY_PART] === l.part) delete mounted[LIVERY_PART]; await reanalyze(); renderTree(); } else S.liveryShown = undefined;
+              await refreshAll();
             } }, 'Löschen'))));
       }
       sec.append(grid);
@@ -636,8 +759,8 @@ const VehicleStudio = (() => {
 
     if (liveryMods.length) {
       wrap.append(h('div.section',
-        h('div.section-head', h('h3', `Folien als Tuningteil (${liveryMods.length})`)),
-        h('p.muted.small', 'Manche Fahrzeuge bringen Folien als eigenes 3D-Teil mit (Tuning „Livery“). Diese bearbeitest du wie Tuningteile.'),
+        h('div.section-head', h('h3', `Weitere Folien-Teile (${liveryMods.length})`)),
+        h('p.muted.small', 'Diese Folien-Teile haben kein eigenes Bild dabei. Du bearbeitest sie wie Tuningteile.'),
         h('div.list', liveryMods.map((p) => h('div.list-row', h('span', '🖌'),
           h('div.grow', h('div.name', p.name), h('div.muted.small', p.label || p.category)),
           h('button.btn.small', { onclick: () => select({ type: 'model', vehicle: v.model, file: p.file }) }, 'Öffnen'))))));
@@ -910,6 +1033,13 @@ const VehicleStudio = (() => {
     return S.liveryFor === v.model && S.liveryShown ? S.liveryShown : null;
   }
 
+  /** Welche Folie zeigt die 3D-Ansicht? Folien als Tuningteil haben Vorrang (wie im Spiel); ihr Bild steckt im Hilfsmodell. */
+  function shownLivery(v) {
+    const id = (S.mounted[v.model] || {})[LIVERY_PART];
+    const p = id && v.parts.find((x) => x.name === id && !x.encrypted);
+    return p ? { livery: '@', ytds: [p.file, ...v.ytds] } : { livery: liveryFor(v), ytds: v.ytds };
+  }
+
   function mountedParts(v) {
     const m = S.mounted[v.model] || {};
     return Object.values(m).map((name) => v.parts.find((p) => p.name === name)).filter((p) => p && !p.encrypted);
@@ -918,12 +1048,12 @@ const VehicleStudio = (() => {
   /** 3D-Beschreibung des Fahrzeugs inkl. angebauter Teile und gewählter Folie. */
   function carSpec(v) {
     const parts = mountedParts(v);
-    const livery = liveryFor(v);
+    const { livery, ytds } = shownLivery(v);
     const hide = [...new Set(parts.flatMap((p) => p.turnOffBones || []))].sort();
     return {
-      main: { file: v.hiFile || v.file, ytds: v.ytds, livery, hide },
+      main: { file: v.hiFile || v.file, ytds, livery, hide },
       extras: parts.map((p) => ({
-        file: p.hiFile || p.file, ytds: [...v.ytds, ...(p.ytd ? [p.ytd] : [])],
+        file: p.hiFile || p.file, ytds: [...ytds, ...(p.ytd ? [p.ytd] : [])],
         attach: v.file, bone: p.bone || 'chassis', livery,
       })),
     };
@@ -944,45 +1074,80 @@ const VehicleStudio = (() => {
    * choose/choosePart stellen nur ein – scene() liefert danach die 3D-Beschreibung, refresh() liest die Folien neu aus den Dateien.
    */
   function liverySource(v) {
-    let info = null, before = null;
+    let info = null, before = null;   // v wird nach dem Anlegen neuer Teile durch den frischen Stand ersetzt
     const mounted = () => S.mounted[v.model] || (S.mounted[v.model] = {});
     const src = {
-      slot: false, items: [], current: '-',
-      parts: v.parts.filter((p) => p.category === LIVERY_PART && !p.encrypted).map((p) => ({ id: p.name, name: p.label && p.label !== p.name ? `${p.label} (${p.name})` : p.name })),
-      get part() { return mounted()[LIVERY_PART] || ''; },
-      choose(id) { S.liveryFor = v.model; S.liveryShown = id; src.current = id; },
-      choosePart(id) { if (id) mounted()[LIVERY_PART] = id; else delete mounted()[LIVERY_PART]; },
+      slot: false, items: [], current: '-', tuning: false, canSlot: false, parts: [], part: '',
+      choose(id) {
+        if (src.tuning) { if (id === '-') delete mounted()[LIVERY_PART]; else mounted()[LIVERY_PART] = id; } else { S.liveryFor = v.model; S.liveryShown = id; }
+        src.current = id;
+      },
+      choosePart() {},
       scene() { const c = carSpec(v); return { main: c.main, extras: c.extras.map((x) => ({ ...x, editable: true })) }; },
       async refresh() {
-        const r = await call('livery:info', { yft: v.file, ytds: v.ytds }, { quiet: true });
+        const r = await call('livery:info', { yft: v.file, ytds: v.ytds, model: v.model }, { quiet: true });
         if (!r) return;
-        info = r; src.slot = r.supported;
-        const seen = new Set();
-        src.items = r.liveries.filter((l) => !seen.has(l.name) && seen.add(l.name)).map((l) => ({ id: l.name, name: `Folie ${l.number}`, thumb: l.thumb, empty: !!l.empty, ytd: l.ytd, size: Math.max(l.width, l.height) }));
+        info = r; src.tuning = r.state === 'tuning'; src.slot = r.state === 'sign' || src.tuning; src.canSlot = r.state === 'none' || r.state === 'fixed';
+        // Folien-Teile dazugekommen oder zurückgenommen? Dann stimmt die Teileliste des Fahrzeugs nicht mehr
+        const carriers = r.liveries.filter((l) => l.part).map((l) => l.part);
+        if (carriers.some((n) => !v.parts.some((p) => p.name === n)) || r.tuning !== v.parts.filter((p) => p.category === LIVERY_PART).length) { await reanalyze(); v = vehicleOf(v.model) || v; }
+        const seen = new Set(), kind = src.tuning ? 'tuning' : 'sign';
+        src.items = r.liveries.filter((l) => l.kind === kind && !seen.has(l.part || l.name) && seen.add(l.part || l.name)).map((l) => ({ id: l.part || l.name, name: l.label || `Folie ${l.number}`, thumb: l.thumb, empty: !!l.empty, ytd: l.ytd, size: Math.max(l.width, l.height) }));
         if (!src.slot) return;
-        const has = (id) => src.items.some((l) => l.id === id), want = liveryFor(v);
+        const has = (id) => src.items.some((l) => l.id === id), want = src.tuning ? mounted()[LIVERY_PART] : liveryFor(v);
         const first = src.items.find((l) => !l.empty) || src.items[0];
-        src.choose(!first ? '-' : want === '-' || has(want) ? want : has(before) ? before : first.id);
+        src.choose(!first ? '-' : want === '-' || has(want) ? want : has(before) ? before : src.tuning ? '-' : first.id);
       },
       /** Neue Folie: leer oder als Kopie (copy = Eintrag aus items). Danach ist sie ausgewählt; refresh() liest sie ein. */
       async create(copy) {
+        const size = Math.max(2048, ...src.items.map((l) => l.size));
+        if (src.tuning) {
+          const r = await call('livery:addTuning', { model: v.model, copy: copy ? copy.id : '', size, label: `Eigene Folie ${src.items.length + 1}` }, { busyText: 'Neue Folie wird angelegt …' });
+          if (!r) return null;
+          await reanalyze(); v = vehicleOf(v.model) || v;
+          before = src.current; src.choose(r.name); liveDone.onApplied();
+          return r.name;
+        }
         const target = src.items.length ? src.items[0].ytd : info && info.targetYtd;
         if (!target) { toast('Dieses Auto hat keine Texturdatei (.ytd), in die eine Folie passt.', 'warn'); return null; }
         const r = await call('live:newLivery', {
-          ytd: target, base: info.bases[0], size: Math.max(2048, ...src.items.map((l) => l.size)), keys: [v.model],
+          ytd: target, base: info.bases[0], size, keys: [v.model],
           copyYtd: copy ? copy.ytd : null, copyName: copy ? copy.id : null,
         }, { busyText: 'Neue Folie wird angelegt …' });
         if (!r) return null;
         before = src.current; src.choose(r.name); liveDone.onApplied();
         return r.name;
       },
+      /** Folien-Platz anlegen – danach hat das Auto „Folie 1“. */
+      async makeSlot() {
+        const r = await makeSlot(v, 'auto');
+        if (!r) return null;
+        v = vehicleOf(v.model) || v; src.tuning = false; src.choose(r.name);
+        return r.name;
+      },
     };
     return src;
+  }
+
+  /** Platz für Folien anlegen (Modell umstellen + erste Folie). Gibt das Ergebnis zurück oder null. */
+  async function makeSlot(v, mode) {
+    if (!(await ensureVanilla()) && !v.hasMeta) return null;
+    const r = await call('livery:makeSlot', { model: v.model, ytds: [mainYtd(v), ...v.ytds.filter((y) => y !== mainYtd(v))].filter(Boolean), mode }, { busyText: 'Folien-Platz wird angelegt …' });
+    if (!r) return null;
+    await reanalyze();
+    S.liveryFor = v.model; S.liveryShown = r.name;
+    liveDone.onApplied();
+    toast(r.baked ? '✓ Folien-Platz angelegt. Der bisherige Aufdruck liegt jetzt auf Folie 1.' : '✓ Folien-Platz angelegt. Folie 1 ist noch leer.', 'ok', 8000);
+    for (const w of r.warnings || []) toast(w, 'warn', 12000);
+    return r;
   }
 
   async function liveCar(v) {
     const skins = liverySource(v);
     await skins.refresh();
+    if (skins.canSlot && await UI.confirm('Folien-Platz anlegen?', 'Dieses Auto hat noch keinen Platz für Folien. Soll das Tool einen anlegen? Deine Bilder kommen dann in eine eigene Folie, die man im Spiel auswählen kann. „Abbrechen“ = Bilder als Aufkleber fest auf den Lack setzen.', 'Folien-Platz anlegen')) {
+      if (await skins.makeSlot()) await skins.refresh();
+    }
     if (skins.slot && !skins.items.length && v.ytds.length && await UI.confirm('Folie anlegen?', 'Dieses Auto hat einen Platz für Folien, aber noch keine Folie. Soll eine leere Folie angelegt werden? Deine Bilder kommen dann in die Folie und sind im Spiel im Tuning-Menü wählbar. „Abbrechen“ = Bilder als Aufkleber fest auf den Lack setzen.', 'Leere Folie anlegen')) {
       if (await skins.create(null)) await skins.refresh();
     }
@@ -990,7 +1155,7 @@ const VehicleStudio = (() => {
     return window.LiveEdit.open({
       title: v.displayName, ...skins.scene(), skins, paint: S.paint, keys: [v.model],
       partners: twin(shown, other), decals: { models: [shown, other].filter(Boolean), ytd: mainYtd(v), vehicle: true }, prefer: 'sticker',
-      note: skins.slot ? null : 'Auf dem Lack wird das Bild ein „Aufkleber“ – scharf und nur an dieser Stelle. Teile mit eigener Textur werden direkt bemalt. Eigene Folien zum Auswählen gehen bei diesem Auto nicht, weil das Modell keinen Platz dafür hat.',
+      note: skins.slot ? null : 'Auf dem Lack wird das Bild ein „Aufkleber“ – scharf und nur an dieser Stelle. Teile mit eigener Textur werden direkt bemalt. '+ (skins.canSlot ? 'Für auswählbare Folien rechts „Folien-Platz anlegen“ klicken.' : 'Eigene Folien zum Auswählen gehen hier nicht, weil das Fahrzeug keinen passenden Lack hat.'),
       ...liveDone,
     });
   }
@@ -1083,6 +1248,7 @@ const VehicleStudio = (() => {
     const V = window.Viewer3D;
     V.mount(el);
     if (V.pickPoint) V.pickPoint(null);
+    if (V.setMarks) V.setMarks(null);
     V.setGround('main');
     V.setMainOffset(0, 0, 0, 1);
     V.setPaint(S.paint);
@@ -1093,10 +1259,6 @@ const VehicleStudio = (() => {
       if (o) await V.loadOverlay(o.glb, { keepCamera }); else V.clearOverlay();
       const ex = spec.extras && spec.extras.length ? await Promise.all(spec.extras.map(getGlb)) : [];
       const glbs = ex.map((x) => x.glb);
-      if (spec.markers) {
-        const r = await window.api.invoke('vehicle:sirenMarkers', spec.markers);
-        if (r.ok) glbs.push(...r.data.glbs);
-      }
       if (token !== preview.token) return;
       await V.setExtras(glbs);
       preview.lastKey = key;
@@ -1119,14 +1281,6 @@ const VehicleStudio = (() => {
   const KINDS = [
     ['civil', '🚗 Zivilfahrzeug (kein Einsatzfahrzeug)'], ['police', '🚓 Polizei'], ['sheriff', '⭐ Sheriff'],
     ['ambulance', '🚑 Rettungsdienst / Krankenwagen'], ['fire', '🚒 Feuerwehr'], ['utility', '🚧 Abschlepp / Pannenhilfe / Bau'],
-  ];
-  const COLORS = [
-    ['blue', 'Blau'], ['blue_white', 'Blau / Weiß'], ['blue_red', 'Rot / Blau (USA)'], ['red', 'Rot'],
-    ['red_white', 'Rot / Weiß'], ['amber', 'Gelb (Warnlicht)'], ['amber_white', 'Gelb / Weiß'],
-  ];
-  const PATTERNS = [
-    ['double', 'Doppelblitz (wie LED-Balken)'], ['alternate', 'Wechselblinker (links / rechts)'],
-    ['together', 'Alle gleichzeitig'], ['rotate', 'Rundumlicht (drehend)'],
   ];
   const SOUNDS = [
     ['keep', 'Nicht ändern'], ['POLICE', 'Polizei'], ['POLICE3', 'Polizei (Interceptor)'], ['SHERIFF', 'Sheriff'],
@@ -1412,9 +1566,10 @@ const VehicleStudio = (() => {
     const mi = info.modelInfo || { sirens: [], extras: [], glass: [] };
     const d0 = KIND_DEFAULTS[info.kind] || {};
     const f = S.equipForm[v.model] || (S.equipForm[v.model] = {
-      kind: info.kind, lights: info.lights, colors: info.colors || d0.colors || 'blue', pattern: info.pattern || d0.pattern || 'double',
-      wigwag: info.wigwag, sound: 'keep', extrasMode: info.extrasMode, extrasOn: [...info.extrasOn], sirenId: 0,
+      kind: info.kind, lights: info.lights, siren: VehicleSirens.init(info, d0),
+      sound: 'keep', extrasMode: info.extrasMode, extrasOn: [...info.extrasOn], sirenId: 0,
     });
+    VehicleSirens.sync(info, f.siren, d0);
     const hidden = S.hiddenExtras[v.model] || (S.hiddenExtras[v.model] = new Set());
     const redraw = () => render(true);
     const bState = S.blender[v.model];
@@ -1422,11 +1577,13 @@ const VehicleStudio = (() => {
     // 3D-Vorschau mit Blaulicht-Markern und ausgeblendeten Extras
     const spec = carSpec(v);
     spec.main = { ...spec.main, hide: [...new Set([...(spec.main.hide || []), ...[...hidden].map(extraBone)])].sort() };
-    if (f.lights && mi.sirens.length) spec.markers = { model: v.model, colors: f.colors };
     const place = S.place[v.model] || (S.place[v.model] = { parts: [], sel: null });
     const pick = S.sirenPick[v.model] || (S.sirenPick[v.model] = { active: false, mirror: true, points: [] });
     const vp = place.parts.length ? placeViewer(v, spec, place) : viewerPanel(spec);
-    if (!place.parts.length && vp) vp._afterLoad = (V) => sirenPickSync(V, pick, v);
+    let sirenBox = null;
+    const showLight = (n) => { f.siren.sel = n; if (sirenBox) { sirenBox.redraw(); const row = sirenBox.querySelector(`[data-n="${n}"]`); if (row) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } else sirenView.draw(); };
+    const sirenView = !place.parts.length && mi.sirens.length ? VehicleSirens.attach(vp, v, info, f.siren, () => f.lights, showLight) : { draw() {}, ready() {}, mirrorOf: () => null };
+    if (!place.parts.length && vp) { if (mi.sirens.length) vp.classList.add('tall'); vp._afterLoad = (V) => { sirenPickSync(V, pick, v); sirenView.ready(); }; }
     wrap.append(vp);
     wrap.append(placePanel(v, info, place));
     if (bState === 'open') wrap.append(h('div.notice.info', 'Das Fahrzeug ist in Blender geöffnet. Nach „Speichern & zurück zum GTA Tool“ erscheinen neue Blaulicht-Punkte und Extras hier automatisch.'));
@@ -1440,8 +1597,7 @@ const VehicleStudio = (() => {
         const d = KIND_DEFAULTS[k] || {};
         f.kind = k;
         if (d.lights !== undefined) f.lights = d.lights;
-        if (d.colors) f.colors = d.colors;
-        if (d.pattern) f.pattern = d.pattern;
+        if (d.colors && (!info.siren || info.sirenOurs)) { f.siren.colors = d.colors; f.siren.pattern = d.pattern; VehicleSirens.rebuild(info, f.siren); }   // fremde Muster bleiben
         f.sound = d.sound && d.sound !== 'keep' && info.audio !== d.sound ? d.sound : 'keep';
         if (k === 'civil' && info.origAudio && info.origAudio !== info.audio) f.sound = 'orig';
         redraw();
@@ -1452,16 +1608,13 @@ const VehicleStudio = (() => {
     const lightBox = h('div.section',
       h('div.section-head', h('h3', 'Blaulicht')),
       h('div.muted.small', pts
-        ? `Das Modell hat ${pts} Blaulicht-Punkt${pts === 1 ? '' : 'e'} (${mi.sirens.map((x) => x.number).join(', ')})${mi.glass.length ? ` und ${mi.glass.length} leuchtende Gläser` : ''}. In der Vorschau als farbige Rauten zu sehen.`
+        ? `Das Modell hat ${pts} Blaulicht-Punkt${pts === 1 ? '' : 'e'} (${mi.sirens.map((x) => x.number).join(', ')})${mi.glass.length ? ` und ${mi.glass.length} leuchtende Gläser` : ''}. In der Vorschau blinken sie wie im Spiel.`
         : 'Das Modell hat noch keine Blaulicht-Punkte.'),
       h('label.check', h('input', { type: 'checkbox', checked: f.lights || null, onchange: (e) => { f.lights = e.target.checked; redraw(); } }),
         h('span', h('b', 'Blaulicht einschalten'), h('br'), h('span.muted.small', 'Ausschalten entfernt nur das Licht – das Modell (z. B. der Lichtbalken) bleibt. Ganz entfernen: unten unter „Blaulicht-Punkte & Extras im Modell ändern“.'))));
     if (f.lights) {
-      lightBox.append(h('div.mount-grid',
-        h('label.mount-item', h('span.muted.small', 'Farbe (links / rechts)'), equipSelect(COLORS, f.colors, (x) => { f.colors = x; redraw(); })),
-        h('label.mount-item', h('span.muted.small', 'Blinkmuster'), equipSelect(PATTERNS, f.pattern, (x) => { f.pattern = x; })),
-        h('label.mount-item', h('span.muted.small', `Sirenen-Ton (jetzt: ${info.audio || '–'})`), equipSelect(SOUNDS, f.sound, (x) => { f.sound = x; }))),
-      h('label.check', h('input', { type: 'checkbox', checked: f.wigwag || null, onchange: (e) => { f.wigwag = e.target.checked; } }), ' Scheinwerfer und Rückleuchten blinken im Wechsel mit'),
+      lightBox.append(sirenBox = VehicleSirens.panel(v, info, f.siren, sirenView),
+        h('div.mount-grid', h('label.mount-item', h('span.muted.small', `Sirenen-Ton (jetzt: ${info.audio || '–'})`), equipSelect(SOUNDS, f.sound, (x) => { f.sound = x; }))),
       h('p.muted.small', 'Hinweis: Der Sirenen-Ton gehört in GTA zum Fahrzeug-Sound – wer ihn ändert, ändert auch den Motorsound. „Nicht ändern“ lässt den Sound, wie er ist (viele Server nutzen ein eigenes Sirenen-Script).'));
       if (!pts) lightBox.append(h('div.notice.warn', 'Ohne Blaulicht-Punkte leuchtet nichts. Setze sie unten per Klick in der 3D-Ansicht – die Einstellungen hier werden trotzdem gespeichert.'));
     }
@@ -1469,7 +1622,7 @@ const VehicleStudio = (() => {
       h('summary.muted.small', 'Erweitert'),
       h('label.mount-item', h('span.muted.small', `Sirenen-ID (0 = automatisch${info.sirenId ? `, jetzt ${info.sirenId}` : ''})`),
         h('input.num', { type: 'number', min: 0, max: 255, value: f.sirenId || 0, oninput: (e) => { f.sirenId = Number(e.target.value) || 0; } })),
-      h('p.muted.small', 'Jedes Blaulicht-Muster braucht auf dem Server eine eigene Nummer (1–255). 1–13 sind von GTA belegt; das Tool wählt automatisch eine freie ab 100. Nur ändern, wenn sich zwei Fahrzeuge auf deinem Server in die Quere kommen.')));
+      h('p.muted.small', 'Jedes Blaulicht-Muster braucht auf dem Server eine eigene Nummer (1–255). 0–20 benutzt GTA selbst; das Tool wählt automatisch eine freie ab 100. Nur ändern, wenn sich zwei Fahrzeuge auf deinem Server in die Quere kommen.')));
     wrap.append(lightBox);
 
     // ---- Extras
@@ -1495,8 +1648,11 @@ const VehicleStudio = (() => {
     wrap.append(h('div.row.gap-s.wrap', { style: { margin: '12px 0' } },
       h('button.btn.primary', {
         onclick: async () => {
+          const moves = Object.entries(f.siren.move).map(([name, pos]) => ({ name, pos }));
+          if (moves.length && !await call('vehicle:setPoints', { model: v.model, points: moves }, { busyText: 'Blaulicht-Punkte werden verschoben …' })) return;
+          if (moves.length) { f.siren.move = {}; previewChanged(); }
           const settings = {
-            kind: f.kind, lights: f.lights, colors: f.colors, pattern: f.pattern, wigwag: f.wigwag,
+            kind: f.kind, ...VehicleSirens.payload(info, f.siren, f.lights, f.sirenId),
             sirenSound: f.lights || f.sound === 'orig' ? f.sound : 'keep', sirenId: f.sirenId || 0,
             extrasMode: mi.extras.length ? f.extrasMode : 'keep', extrasOn: f.extrasOn,
           };
@@ -1506,7 +1662,7 @@ const VehicleStudio = (() => {
           delete S.equipForm[v.model];
           S.dirty = true;
           for (const w of r.warnings || []) toast(w, 'warn', 10000);
-          toast(r.changed.length ? `✓ Gespeichert (${r.changed.map(base).join(', ')})${r.sirenId ? ` · Sirenen-ID ${r.sirenId}` : ''}` : 'Keine Änderung nötig.');
+          toast(r.changed.length || moves.length ? `✓ Gespeichert (${[...r.changed.map(base), ...(moves.length ? ['Modell'] : [])].join(', ')})${r.sirenId ? ` · Sirenen-ID ${r.sirenId}` : ''}` : 'Keine Änderung nötig.');
           await reanalyze();
           updateStatus();
           redraw();
@@ -1568,6 +1724,7 @@ const VehicleStudio = (() => {
           const r = await call('vehicle:addSirens', { model: v.model, points: pick.points, mirror: pick.mirror }, { busyText: 'Blaulicht-Punkte werden eingebaut …' });
           if (!r) return;
           pick.points = []; pick.active = false;
+          await VehicleSirens.refit(v);
           await modelChanged(v, `✓ Blaulicht-Punkte angelegt: ${r.sirens.join(', ')}. Farben und Muster stellst du oben ein.`);
         },
       }, '✓ Punkte einbauen') : null,
@@ -1623,6 +1780,7 @@ const VehicleStudio = (() => {
   }
 
   /** Was die Licht-Ansicht (vehiclelamps.js) vom Vehicle Studio braucht. */
+  const logoCtx = { viewerPanel, carSpec, changed: async () => { S.dirty = true; S.texCache = {}; previewChanged(); updateStatus(); await render(true); } };
   const lampCtx = {
     viewer: (v) => viewerPanel(carSpec(v)), changed: (v, msg) => modelChanged(v, msg), convert: (v) => convertDialog(v),
     inBlender: (v) => S.blender[v.model] === 'open', session: () => S.model,

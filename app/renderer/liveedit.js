@@ -357,8 +357,17 @@ async function openEditor(spec) {
     const main = new Set(engine.prims.filter((p) => p.isMain && p.key).map((p) => p.key));
     return switchSkin(() => { skins.choosePart(id); return true; }, { from: 'Tuningteil', to: null, held: st.doc.layers.filter((l) => l.kind === 'paint' && !main.has(l.target)) });
   }
+  /** Folien-Platz anlegen; Bilder, die schon als Aufkleber auf dem Lack liegen, wandern in die neue Folie. */
+  async function newSlot() {
+    await switchSkin(async () => !!await skins.makeSlot(), { from: 'Aufkleber', to: 'Folie 1', held: [], files: true });
+    const lack = skins.slot && engine.prims.find((p) => p.livery && p.key && p.editable);
+    if (!lack) return;
+    spec.note = null;
+    for (const l of st.doc.layers) if (l.kind === 'sticker' && !l.target) { l.kind = 'paint'; l.target = lack.key; }
+    touch(); commit(); drawPanel(); buttons();
+  }
   function skinSection() {
-    if (!skins || !(skins.slot || skins.parts.length)) return null;
+    if (!skins || !(skins.slot || skins.canSlot || skins.parts.length)) return null;
     const cur = skins.items.find((x) => x.id === skins.current), out = [];
     const bare = engine.prims.some((p) => p.isMain && !p.child && p.gta.kind === 'paint' && !p.livery);   // Lack ohne Folien-Fläche
     if (skins.slot) {
@@ -371,6 +380,10 @@ async function openEditor(spec) {
       h('div.row.gap-s.wrap',
         h('button.btn.small', { onclick: () => newSkin(null), title: 'Leere Folie anlegen und gleich bearbeiten' }, '➕ Neue Folie'),
         cur ? h('button.btn.small', { onclick: () => newSkin(cur), title: 'Neue Folie, die genauso aussieht – das Original bleibt, wie es ist' }, `⧉ Kopie von ${cur.name}`) : null));
+    }
+    if (skins.canSlot) {
+      out.push(h('p.muted.small', { style: { margin: 0 } }, 'Dieses Auto hat noch keinen Platz für Folien. Bilder werden zu Aufklebern fest auf dem Lack.'),
+        h('button.btn.small', { title: 'Lack umstellen und Folie 1 anlegen – im Spiel auswählbar', onclick: newSlot }, '🎨 Folien-Platz anlegen'));
     }
     if (skins.parts.length) {
       out.push(h('label.live-field', { title: 'Dieses Auto bringt Folien als eigenes Tuningteil mit' }, h('span.live-label', 'Als Tuningteil'), h('select', { 'data-f': 'skinpart', onchange: (e) => choosePart(e.target.value) },

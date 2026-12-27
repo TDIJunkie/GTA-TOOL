@@ -704,3 +704,41 @@ pre.code {
   #tt-content .wheel-edit, #hs-content .wheel-edit { grid-template-columns: minmax(0, 1fr) 300px; gap: 10px; }
   #tt-side .isle-tabs, #hs-side .isle-tabs { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* Original aus GTA: Fahrzeugauswahl */
+.modal .row > .grow > input { width: 100%; }
+.gta-pick { display: flex; gap: 14px; height: min(52vh, 520px); }
+.gta-list { flex: 1.2; min-width: 0; overflow: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 6px; }
+.gta-side { flex: 1; min-width: 0; overflow: auto; }
+.gta-side h3 { margin: 0 0 4px; }
+.gta-row { display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px 12px; border: 1px solid transparent; border-radius: 10px; background: rgba(255, 255, 255, .03); color: inherit; font: inherit; cursor: pointer; }
+.gta-row:hover { background: rgba(255, 255, 255, .07); }
+.gta-row.on { border-color: var(--accent); background: rgba(255, 255, 255, .08); }
+.gta-mode { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; margin: 8px 0; border: 1px solid var(--line, rgba(255, 255, 255, .12)); border-radius: 10px; cursor: pointer; }
+.gta-mode.on { border-color: var(--accent); }
+.uv-legend { display: inline-flex; flex-wrap: wrap; gap: 10px; }
+.uv-legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+
+/* Logos entfernen: auf breiten Fenstern Liste neben dem 3D-Bild */
+.logo-work { display: grid; gap: 16px; align-items: start; }
+.logo-work > * { min-width: 0; }
+.logo-work .section { margin-top: 0; }
+.logo-tabs { margin-bottom: 12px; }
+@media (min-width: 1450px) { .logo-work { grid-template-columns: minmax(0, 1.6fr) minmax(340px, 1fr); } }
+.logo-print { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); }
+.logo-print p { margin: 4px 0 8px; }
+.siren-box .mount-item.wide { grid-column: span 2; }
+.siren-box > .notice { margin: 10px 0; }
+.siren-head { align-items: center; justify-content: space-between; margin-top: 14px; }
+.siren-head h4 { margin: 0; }
+.siren-list { display: grid; gap: 6px; margin-top: 8px; }
+.siren-row { display: grid; grid-template-columns: 34px minmax(110px, 1fr) minmax(120px, 1.1fr) minmax(120px, 1.1fr) auto auto; gap: 8px; align-items: center; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer; }
+.siren-row.active { border-color: var(--accent); }
+.siren-row.gone { grid-template-columns: 34px auto 1fr auto; opacity: .65; cursor: default; }
+.siren-row select { width: 100%; min-width: 0; }
+.siren-color { width: 34px; height: 28px; padding: 2px; border-radius: 8px; cursor: pointer; }
+.siren-seq { display: grid; grid-template-columns: repeat(16, 1fr); gap: 4px; margin: 8px 0 12px; }
+.siren-seq button { height: 22px; min-width: 0; padding: 0; border: 1px solid var(--line); border-radius: 5px; background: transparent; cursor: pointer; }
+.siren-seq button:nth-child(4n+1) { border-left-width: 2px; }
+.siren-seq button.on { background: var(--accent); border-color: var(--accent); }
+@media (max-width: 1000px) { .siren-row { grid-template-columns: 34px 1fr 1fr auto auto; } .siren-row select:nth-of-type(2) { grid-column: 3; } }

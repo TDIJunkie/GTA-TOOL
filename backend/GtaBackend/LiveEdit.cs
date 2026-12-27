@@ -33,7 +33,7 @@ public static class LiveEdit
 
     // ================================================================== Pixel lesen
 
-    static void SwapRb(byte[] px)
+    internal static void SwapRb(byte[] px)
     {
         for (int i = 0; i + 3 < px.Length; i += 4) (px[i], px[i + 2]) = (px[i + 2], px[i]);
     }
@@ -148,7 +148,7 @@ public static class LiveEdit
     }
 
     /// <summary>Neue Pixel in Format und Größe der alten Textur. null = nichts geändert.</summary>
-    static Texture Rebuild(Texture old, TexEdit e)
+    internal static Texture Rebuild(Texture old, TexEdit e)
     {
         int w = e.Width, h = e.Height;
         var px = File.ReadAllBytes(e.Raw);
@@ -177,6 +177,9 @@ public static class LiveEdit
             // DXT1 kennt nur „ganz oder gar nicht“ durchsichtig – weiche Kanten brauchen DXT5
             if (fmt == TextureFormat.D3DFMT_DXT1)
                 for (int k = 3; k < px.Length; k += 4) if (px[k] is > 8 and < 247) { fmt = TextureFormat.D3DFMT_DXT5; break; }
+            // A8 speichert nur Deckkraft (im Spiel immer schwarz) – sobald Farbe dazukommt, braucht es ein Farbformat
+            if (fmt == TextureFormat.D3DFMT_A8)
+                for (int k = 0; k < px.Length; k += 4) if (px[k + 3] > 8 && (px[k] > 8 || px[k + 1] > 8 || px[k + 2] > 8)) { fmt = TextureFormat.D3DFMT_DXT5; break; }
             if (e.Bleed) FillHiddenColor(px, w, h);
             var dds = Path.Combine(tmp, "neu.dds");
             WriteDds(dds, px, w, h);

@@ -63,6 +63,7 @@ function init() {
     if (!host || !host.isConnected || !shown) return;   // Ansicht nicht zu sehen: nichts rechnen
     if (animMixer && animAction && !animAction.paused) animStep(dt);
     if (mapActive) mapTick();
+    if (lamps && lamps.opts && lamps.opts.tick) lampTick();
     const moved = controls.update() || camMoved;
     camMoved = false;
     if (live && live.before) live.before();
@@ -1557,12 +1558,13 @@ function pickPoint(cb) {
   });
 }
 /** Zeigt Punkte (GTA-Koordinaten) als kleine Kugeln auf dem Hauptmodell. */
-function setPointMarkers(points, color = '#ffcc00') {
+function setPointMarkers(points, color = '#ffcc00', radius = 0) {
   if (pointMarkers) { pointMarkers.parent && pointMarkers.parent.remove(pointMarkers); disposeObject(pointMarkers); pointMarkers = null; }
   if (!main || !points || !points.length) { needsRender = true; return; }
   pointMarkers = new THREE.Group();
-  const geo = new THREE.SphereGeometry(0.035, 16, 12);
-  const mat = new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 });
+  // radius: echte Größe in Metern (durchscheinend), sonst kleiner Punkt
+  const geo = new THREE.SphereGeometry(radius || 0.035, radius ? 28 : 16, radius ? 20 : 12);
+  const mat = new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: radius ? 0.35 : 0.95 });
   for (const p of points) {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(p[0], p[2], -p[1]);
@@ -1572,6 +1574,37 @@ function setPointMarkers(points, color = '#ffcc00') {
   }
   main.add(pointMarkers);
   needsRender = true;
+}
+
+/** Dreiecke am Hauptmodell farbig hervorheben: [{ mesh: Float32Array (GTA-Koordinaten), color, faint }] */
+let markGroup = null;
+function setMarks(list) {
+  if (markGroup) { markGroup.removeFromParent(); disposeObject(markGroup); markGroup = null; }
+  needsRender = true;
+  if (!main || !list || !list.length) return;
+  markGroup = new THREE.Group();
+  for (const m of list) {
+    const p = new Float32Array(m.mesh.length);
+    for (let i = 0; i < p.length; i += 3) { p[i] = m.mesh[i]; p[i + 1] = m.mesh[i + 2]; p[i + 2] = -m.mesh[i + 1]; }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(p, 3));
+    // deckend, wo man es sieht – und schwach durch das Auto hindurch, damit kein Logo übersehen wird
+    for (const [depthTest, opacity] of [[true, m.faint ? 0.55 : 0.9], [false, m.faint ? 0.12 : 0.28]]) {
+      const x = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: m.color, transparent: true, opacity, depthTest, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }));
+      x.renderOrder = 998; x.userData.pointMarker = true; x.raycast = () => {}; markGroup.add(x);
+    }
+  }
+  main.add(markGroup);
+}
+/** Kamera von außen auf eine Stelle des Fahrzeugs richten (GTA-Koordinaten). */
+function lookAt(p, dist = 1.5) {
+  if (!main) return;
+  const at = main.localToWorld(new THREE.Vector3(p[0], p[2], -p[1])), box = new THREE.Box3().setFromObject(main), mid = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+  const dir = at.clone().sub(mid).divide(size); dir.y = 0;
+  if (Math.abs(dir.x) > Math.abs(dir.z)) dir.z *= 0.4; else dir.x *= 0.4;
+  if (dir.length() < 0.05) dir.set(0, 0, 1);
+  dir.normalize(); dir.y = 0.28;
+  camera.position.copy(at).addScaledVector(dir.normalize(), dist);
+  controls.target.copy(at); controls.minDistance = 0.15; controls.update(); needsRender = true;
 }
 
 // ---- Lichtpunkte am Fahrzeug: Kugeln zum Ziehen, Lichtkegel und Nachtansicht
@@ -1594,12 +1627,13 @@ function lampShow(opts) {
     node.position.copy(fromGta(p.pos));
     const on = p.name === opts.sel;
     const ball = new THREE.Mesh(new THREE.SphereGeometry(on ? 0.05 : 0.034, 18, 12),
-      new THREE.MeshBasicMaterial({ color: LAMP_COLORS[p.color] || 0xffffff, depthTest: false, transparent: true, opacity: on ? 1 : 0.8 }));
+      new THREE.MeshBasicMaterial({ color: p.hex || LAMP_COLORS[p.color] || 0xffffff, depthTest: false, transparent: true, opacity: on ? 1 : 0.8 }));
     ball.renderOrder = 999; node.add(ball);
     if (on) {
       const ring = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.008, 8, 32), new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true }));
       ring.renderOrder = 1000; ring.userData.face = true; node.add(ring);
     }
+    if (p.siren) sirenGlow(node, p, ball);
     if (p.beam) {
       const len = 1.3, half = Math.min(1.2, THREE.MathUtils.degToRad(b.cone) * 0.3);
       const geo = new THREE.ConeGeometry(Math.tan(half) * len, len, 32, 1, true);
@@ -1622,6 +1656,42 @@ function lampShow(opts) {
   main.add(g);
   lampNight(!!opts.night);
   needsRender = true;
+}
+/** Blaulicht: Leuchtschein und Kegel in Leuchtrichtung. */
+let glowTex = null;
+function sirenGlow(node, p, ball) {
+  if (!glowTex) {
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const x = c.getContext('2d'), r = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+    r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.16, 'rgba(255,255,255,.6)'); r.addColorStop(0.45, 'rgba(255,255,255,.18)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = r; x.fillRect(0, 0, 128, 128); glowTex = new THREE.CanvasTexture(c);
+  }
+  // Dunkles Blau leuchtet auf dem Bildschirm kaum – für den Schein etwas aufhellen
+  const col = new THREE.Color(p.hex), glow = col.clone().lerp(new THREE.Color('#ffffff'), 0.1), parts = [];
+  const add = (o, full) => { o.userData.full = full; o.renderOrder = 998; node.add(o); parts.push(o); };
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: glow, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false }));
+  s.scale.setScalar(Math.min(1.6, 0.25 + p.size * 0.55)); add(s, 1);
+  if (!p.round) {
+    const len = 0.55, geo = new THREE.ConeGeometry(0.16, len, 24, 1, true); geo.translate(0, -len / 2, 0); geo.rotateX(Math.PI / 2);
+    const at = geo.attributes.position, fade = new Float32Array(at.count * 4);
+    for (let i = 0; i < at.count; i++) fade.set([1, 1, 1, at.getZ(i) < -len / 2 ? 0 : 1], i * 4);
+    geo.setAttribute('color', new THREE.BufferAttribute(fade, 4));
+    add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: glow, vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false })), 0.55);
+  }
+  node.rotation.y = THREE.MathUtils.degToRad(p.dir || 0);
+  node.userData.siren = { parts, ball, spin: p.spin, dir: node.rotation.y, v: 1, full: ball.material.opacity };
+  for (const o of parts) o.material.opacity = o.userData.full;
+}
+/** Blinken: nur neu zeichnen, wenn sich ein Licht ändert (ohne neue Schatten). */
+function lampTick() {
+  const t = performance.now() / 1000;
+  for (const [name, node] of lamps.marks) {
+    const s = node.userData.siren;
+    if (!s) continue;
+    const v = lamps.opts.tick(name, t);
+    if (v !== s.v) { s.v = v; for (const o of s.parts) { o.material.opacity = o.userData.full * v; o.visible = v > 0; } s.ball.material.opacity = v ? s.full : 0.35; camMoved = true; }
+    if (s.spin && v) { node.rotation.y = s.dir + t * s.spin * 2; camMoved = true; }
+  }
 }
 function lampNight(on) {
   if (!dayLights) return;
@@ -1745,7 +1815,7 @@ const isleActive = () => !!isle;
 
 const api = { isleShow, isleHide, isleActive, lampShow, lampScreen, lampHide, lampMove, lampView, sceneEdit, sceneEditSet, sceneSelection: () => [...pl.ids], sceneNudge, sceneTurn, sceneDrop, sceneToWall, sceneView, sceneCut, sceneRange, sceneStack, sceneIds,  worldShow, worldAdd, worldSetObject, worldModeSet, worldSnap, worldSetValues, worldFocusObject, worldHide, worldOn, worldHas, worldPick, worldMark, worldView, mapPins, mapShow, mapHide, mapFocus, mapSetMarker, mapOn, mapIsActive, animLoadRig, animSetClip, animPlay, animSeek, animSpeed, animSetLoop, animSetFollow, animOn, animState, animHasRig, animFit, animDispose, renderNow: () => { controls.update(); if (live && live.before) live.before(); renderer.render(scene, camera); if (live && live.after) live.after(); },
   sceneLoad, sceneSelect, sceneFocus, sceneMode, sceneUpdate, sceneFilter, sceneSetCollision, sceneOn, sceneClear, fitObject: () => fitScene(),
-   setMainOffset, setMainUv, setGround, fitAll, mount, pickPoint, setPointMarkers, load, loadOverlay, clearOverlay, clear, loadObject, setExtras, setPaint, resetView, view, debugInfo };
+   setMainOffset, setMainUv, setGround, fitAll, mount, pickPoint, setPointMarkers, setMarks, lookAt, load, loadOverlay, clearOverlay, clear, loadObject, setExtras, setPaint, resetView, view, debugInfo };
 const always = new Set(['renderNow', 'resetView', 'view', 'debugInfo']);
 window.Viewer3D = Object.fromEntries(Object.entries(api).map(([k, f]) => [k, always.has(k) ? f : (...a) => (live ? undefined : f(...a))]));
 /** Platz im Fenster und Kamera merken; die zurückgegebene Funktion stellt beides wieder her (falls der Platz noch da ist). */

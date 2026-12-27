@@ -10,7 +10,7 @@ namespace GtaBackend;
 /// GTA erkennt die Folien an den Texturnamen  &lt;basis&gt;_1, &lt;basis&gt;_2 … (z. B. r34_sign_1).
 /// Die Folie liegt auf dem zweiten UV-Kanal (TexCoord1), falls vorhanden.
 /// </summary>
-public static class Livery
+public static partial class Livery
 {
     static uint H(string s) => JenkHash.GenHash(s.ToLowerInvariant());
     public static readonly uint LiverySampler = H("DiffuseSampler2");
@@ -23,7 +23,7 @@ public static class Livery
         public HashSet<ushort> ShaderIds = new();
     }
 
-    static List<Slot> FindSlots(YftFile yft, out DrawableBase drawable)
+    static List<Slot> FindSlots(YftFile yft, out DrawableBase drawable, bool any = false)
     {
         drawable = yft.Fragment?.Drawable;
         var slots = new List<Slot>();
@@ -38,6 +38,8 @@ public static class Livery
             for (int k = 0; k < ps.Length && k < hs.Length; k++)
             {
                 if ((uint)hs[k] != LiverySampler || ps[k].Data is not TextureBase tb || string.IsNullOrEmpty(tb.Name)) continue;
+                // Nur durchnummerierte Folien (…_sign_1) kann GTA umschalten – feste Aufdrucke (taxi_detail2) sind kein Folien-Platz
+                if (!any && !IsSlotName(tb.Name)) continue;
                 var m = Numbered.Match(tb.Name);
                 var bas = m.Success ? m.Groups[1].Value : tb.Name;
                 var slot = slots.FirstOrDefault(x => x.Base.Equals(bas, StringComparison.OrdinalIgnoreCase));
@@ -59,10 +61,12 @@ public static class Livery
     }
 
     /// <summary>Alle Folien des Fahrzeugs.</summary>
-    public static object Info(string yftFile, List<string> ytds)
+    public static object Info(string yftFile, List<string> ytds, string sessionDir = null, string model = null)
     {
         var yft = LoadYft(yftFile);
         var slots = FindSlots(yft, out _);
+        var tuning = sessionDir == null || model == null ? new() : TuningLiveries(sessionDir, model);
+        var (state, paints, fixedTex) = StateOf(yft, tuning.Count > 0);
         var list = new List<object>();
         string targetYtd = null;
         foreach (var slot in slots)
@@ -85,6 +89,9 @@ public static class Livery
                     try { empty = IsEmpty(t); } catch { }
                     list.Add(new
                     {
+                        kind = "sign",
+                        part = (string)null,
+                        label = (string)null,
                         name = t.Name,
                         number = m.Success ? int.Parse(m.Groups[2].Value) : 1,
                         @base = slot.Base,
@@ -98,12 +105,31 @@ public static class Livery
                 }
             }
         }
+        // Folien als Tuningteil: das Bild steckt im Hilfsmodell
+        int no = 0;
+        foreach (var (_, _, item, name, file) in tuning)
+        {
+            no++;
+            try
+            {
+                if (Session.IsEncrypted(Path.GetDirectoryName(file)!, Path.GetFileName(file))) continue;
+                var t = Textures.TexList(Textures.Open(file)).FirstOrDefault();
+                if (t == null) continue;
+                string thumb = null; bool? empty = null;
+                try { thumb = Textures.ThumbPublic(t, 256); empty = IsEmpty(t); } catch { }
+                list.Add(new { kind = "tuning", part = name, label = TuningLabel(sessionDir, item), name = t.Name, number = no, @base = "", ytd = file, width = (int)t.Width, height = (int)t.Height, format = Textures.FormatLabel(t.Format), thumb, empty });
+            }
+            catch (Exception ex) { Program.Log($"Folie {name}: {ex.Message}"); }
+        }
+        bool? flag = null;
+        if (sessionDir != null && model != null && VehicleItem(Docs(sessionDir, "CVehicleModelInfo__InitDataList"), "InitDatas", model, out _, out _) is { } veh) flag = FlagList(veh).Contains("FLAG_HAS_LIVERY");
         return new
         {
+            state, fixedTexture = fixedTex, flag, max = MaxSigns, tuning = tuning.Count,
             supported = slots.Count > 0,
             bases = slots.Select(s => s.Base).ToList(),
             targetYtd = targetYtd ?? ytds.FirstOrDefault(),
-            liveries = list.OrderBy(x => ((dynamic)x).number).ToList(),
+            liveries = list.OrderBy(x => ((dynamic)x).kind == "sign" ? 0 : 1).ThenBy(x => ((dynamic)x).number).ToList(),
         };
     }
 
@@ -112,7 +138,7 @@ public static class Livery
     {
         int mip = 0;
         while (mip < t.Levels - 1 && Math.Max(t.Width >> mip, t.Height >> mip) > 256) mip++;
-        var px = DDSIO.GetPixels(t, mip);
+        var px = Textures.Decode(t, mip);
         if (px == null) return null;
         int n = px.Length / 4, visible = 0;
         for (int i = 0; i < n; i += 3) if (px[i * 4 + 3] > 20) visible++;
@@ -126,6 +152,7 @@ public static class Livery
     {
         var yft = LoadYft(yftFile);
         var slots = FindSlots(yft, out var drawable);
+        if (slots.Count == 0) slots = FindSlots(yft, out drawable, true);
         if (slots.Count == 0) throw new UserError("Dieses Fahrzeug hat keinen Folien-Slot (Lack-Shader ohne Livery-Textur).");
         var ids = slots.SelectMany(s => s.ShaderIds).ToHashSet();
         if (size < 256) size = 2048;
@@ -137,7 +164,7 @@ public static class Livery
             {
                 var c = Textures.Open(bgYtd);
                 var t = Textures.TexList(c).FirstOrDefault(x => string.Equals(x.Name, bgName, StringComparison.OrdinalIgnoreCase));
-                var bg = t != null ? DDSIO.GetPixels(t, 0) : null;
+                var bg = t != null ? Textures.Decode(t, 0) : null;
                 if (bg != null) Blit(bg, t.Width, t.Height, px, size);
             }
             catch (Exception ex) { Program.Log($"Vorlage-Hintergrund: {ex.Message}"); }
@@ -156,11 +183,12 @@ public static class Livery
                 if ((vd.Info.Flags & (1u << ch)) == 0) continue;
                 var uv = new Vector2[vd.VertexCount];
                 for (int v = 0; v < uv.Length; v++) uv[v] = ReadUv(vd, v, ch);
+                bool normals = (vd.Info.Flags & (1u << 3)) != 0;
                 for (int t = 0; t + 2 < idx.Length; t += 3)
                 {
                     int a = idx[t], b = idx[t + 1], c = idx[t + 2];
                     if (a >= uv.Length || b >= uv.Length || c >= uv.Length) continue;
-                    FillTri(px, size, uv[a], uv[b], uv[c]);
+                    FillTri(px, size, uv[a], uv[b], uv[c], normals ? SideColor(Model3D.Read(vd, a, 3) + Model3D.Read(vd, b, 3) + Model3D.Read(vd, c, 3)) : null);
                     tris++;
                 }
                 for (int t = 0; t + 2 < idx.Length; t += 3)
@@ -206,8 +234,18 @@ public static class Livery
 
     static float Wrap(float f) { f -= MathF.Floor(f); return f; }
 
-    // Fläche hellgrau, halbtransparent
-    static void FillTri(byte[] px, int size, Vector2 a, Vector2 b, Vector2 c)
+    /// <summary>Farbe der Fahrzeugseite auf der Vorlage (B, G, R): links blau, rechts rot, oben grün, vorne gelb, hinten lila.</summary>
+    static (byte b, byte g, byte r)? SideColor(Vector4 n)
+    {
+        float x = Math.Abs(n.X), y = Math.Abs(n.Y), z = Math.Abs(n.Z);
+        if (x + y + z < 1e-4f) return null;
+        if (z >= x && z >= y) return n.Z > 0 ? ((byte)110, (byte)215, (byte)105) : null;
+        if (x >= y) return n.X < 0 ? ((byte)255, (byte)150, (byte)70) : ((byte)85, (byte)100, (byte)250);
+        return n.Y > 0 ? ((byte)60, (byte)210, (byte)250) : ((byte)245, (byte)115, (byte)195);
+    }
+
+    // Fläche halbtransparent: hellgrau oder in der Farbe der Fahrzeugseite
+    static void FillTri(byte[] px, int size, Vector2 a, Vector2 b, Vector2 c, (byte b, byte g, byte r)? tint = null)
     {
         // Dreiecke, die über die Kachelgrenze laufen, an der gemeinsamen Kachel ausrichten
         float ox = MathF.Floor(Math.Min(a.X, Math.Min(b.X, c.X))), oy = MathF.Floor(Math.Min(a.Y, Math.Min(b.Y, c.Y)));
@@ -230,7 +268,7 @@ public static class Livery
                 float w2 = (p0.X - fx) * (p1.Y - fy) - (p1.X - fx) * (p0.Y - fy);
                 bool inside = area > 0 ? (w0 >= 0 && w1 >= 0 && w2 >= 0) : (w0 <= 0 && w1 <= 0 && w2 <= 0);
                 if (!inside) continue;
-                Blend(px, size, x, y, 200, 200, 200, 60);
+                if (tint is { } q) Blend(px, size, x, y, q.r, q.g, q.b, 110); else Blend(px, size, x, y, 200, 200, 200, 60);
             }
     }
 
@@ -298,6 +336,8 @@ public static class Livery
     /// <summary>Neue Folie anlegen: leer (durchsichtig) oder als genaue Kopie einer vorhandenen (copyYtd/copyName).</summary>
     public static object Create(string ytd, string bas, int size, string backupDir, string copyYtd = null, string copyName = null)
     {
+        if (Textures.TexList(Textures.Open(ytd)).Count(t => t.Name != null && t.Name.StartsWith(bas + "_", StringComparison.OrdinalIgnoreCase)) >= MaxSigns)
+            throw new UserError($"Mehr als {MaxSigns} Folien kann GTA an einem Fahrzeug nicht auswählen.");
         if (!string.IsNullOrEmpty(copyName))
         {
             var from = Textures.TexList(Textures.Open(copyYtd)).FirstOrDefault(t => string.Equals(t.Name, copyName, StringComparison.OrdinalIgnoreCase))

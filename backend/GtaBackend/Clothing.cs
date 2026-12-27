@@ -484,7 +484,7 @@ public static class Clothing
             try
             {
                 var t = Textures.TexList(Textures.Open(bgYtd)).FirstOrDefault(x => !x.Name.EndsWith("_n") && !x.Name.EndsWith("_s"));
-                var bg = t != null ? DDSIO.GetPixels(t, 0) : null;
+                var bg = t != null ? Textures.Decode(t, 0) : null;
                 if (bg != null) Livery.BlitPublic(bg, t.Width, t.Height, px, size);
             }
             catch (Exception ex) { Program.Log($"UV-Hintergrund: {ex.Message}"); }

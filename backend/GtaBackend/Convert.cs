@@ -40,6 +40,13 @@ public static class VehicleConvert
 
     // ------------------------------------------------------------------ Hilfen
 
+    internal static void CheckNewName(string sessionDir, Vanilla.Index idx, string oldModel, string newModel)
+    {
+        if (idx.Vehicles.ContainsKey(newModel))
+            throw new UserError($"„{newModel}“ ist bereits ein GTA-Fahrzeug. Der neue Spawn-Name muss eindeutig sein (z. B. {oldModel}2 oder mein{oldModel}).");
+        CheckNewName(sessionDir, oldModel, newModel);
+    }
+
     static void CheckNewName(string sessionDir, string oldModel, string newModel)
     {
         if (!ValidName.IsMatch(newModel))
@@ -105,6 +112,52 @@ public static class VehicleConvert
         doc.Save(w);
     }
 
+    /// <summary>
+    /// vehicles.meta, carvariations.meta und (bei eigenem Handling-Namen) handling.meta aus den Original-Daten anlegen.
+    /// init = fertiger vehicles.meta-Eintrag. Gibt true zurück, wenn das Handling kopiert wurde.
+    /// </summary>
+    internal static bool WriteMetas(string sessionDir, Vanilla.Index idx, Vanilla.Entry van, XElement init, string model, string origin)
+    {
+        var dataDir = Path.Combine(sessionDir, "data", model);
+        bool copied = false;
+        var handlingId = GetVal(init, "handlingId");
+        if (handlingId != null && !handlingId.Equals(van.HandlingId, StringComparison.OrdinalIgnoreCase))
+        {
+            if (van.HandlingId != null && idx.Handling.TryGetValue(van.HandlingId, out var hxml))
+            {
+                var h = XElement.Parse(hxml);
+                SetVal(h, "handlingName", handlingId);
+                SaveXml(new XDocument(new XDeclaration("1.0", "UTF-8", null), new XElement("CHandlingDataMgr", new XElement("HandlingData", h))), Path.Combine(dataDir, "handling.meta"));
+                copied = true;
+            }
+            else SetVal(init, "handlingId", van.HandlingId ?? model.ToUpperInvariant());   // Original-Handling nicht gefunden → vorhandenes nutzen
+        }
+        var rels = new XElement("txdRelationships");
+        foreach (var p in van.TxdParents)
+            rels.Add(new XElement("Item", new XElement("parent", p), new XElement("child", GetVal(init, "txdName") ?? model)));
+        SaveXml(new XDocument(new XDeclaration("1.0", "UTF-8", null),
+            new XElement("CVehicleModelInfo__InitDataList",
+                new XElement("residentTxd", "vehshare"),
+                new XElement("residentAnims"),
+                new XElement("InitDatas", init),
+                rels)), Path.Combine(dataDir, "vehicles.meta"));
+        if (van.Variation != null)
+        {
+            var vari = NormalizeVariation(XElement.Parse(van.Variation));
+            SetVal(vari, "modelName", model);
+            SaveXml(new XDocument(new XDeclaration("1.0", "UTF-8", null),
+                new XElement("CVehicleModelInfoVariation", new XElement("variationData", vari))), Path.Combine(dataDir, "carvariations.meta"));
+        }
+        var index = Session.LoadIndex(sessionDir);
+        foreach (var f in Directory.GetFiles(dataDir))
+        {
+            var rel = Path.GetRelativePath(sessionDir, f).Replace('\\', '/');
+            if (!index.Any(e => e.File.Equals(rel, StringComparison.OrdinalIgnoreCase))) index.Add(new Session.IndexEntry { File = rel, Origin = origin, Source = model });
+        }
+        Session.SaveIndex(sessionDir, index);
+        return copied;
+    }
+
     // ------------------------------------------------------------------ Replace → Addon
 
     public static object ReplaceToAddon(string sessionDir, string cacheFile, string oldModel, string newModel,
@@ -115,17 +168,13 @@ public static class VehicleConvert
         var idx = Vanilla.Load(cacheFile) ?? throw new UserError("Die GTA-Fahrzeugdaten wurden noch nicht eingelesen.");
         if (!idx.Vehicles.TryGetValue(oldModel, out var van))
             throw new UserError($"„{oldModel}“ ist kein GTA-Originalfahrzeug. Bitte das Original-Fahrzeug auswählen, das dieses Replace ersetzt.");
-        if (idx.Vehicles.ContainsKey(newModel))
-            throw new UserError($"„{newModel}“ ist bereits ein GTA-Fahrzeug. Der neue Spawn-Name muss eindeutig sein (z. B. {oldModel}2 oder mein{oldModel}).");
-        CheckNewName(sessionDir, oldModel, newModel);
+        CheckNewName(sessionDir, idx, oldModel, newModel);
         if (!File.Exists(Path.Combine(sessionDir, "stream", oldModel + ".yft")))
             throw new UserError($"{oldModel}.yft wurde nicht gefunden.");
 
         var renamed = RenameFiles(sessionDir, oldModel, oldModel, newModel, backupDir);
         string gameName = LabelKey(newModel);
         string handlingId = ownHandling ? newModel.ToUpperInvariant() : van.HandlingId;
-
-        // vehicles.meta
         var init = XElement.Parse(van.InitData);
         SetVal(init, "modelName", newModel);
         SetVal(init, "txdName", newModel, "modelName");
@@ -133,62 +182,14 @@ public static class VehicleConvert
         SetVal(init, "gameName", gameName, "handlingId");
         // Motorsound des Originals behalten
         if (string.IsNullOrEmpty(GetVal(init, "audioNameHash"))) SetVal(init, "audioNameHash", oldModel.ToUpperInvariant(), "gameName");
-        string makeKey = GetVal(init, "vehicleMakeName");
         if (!string.IsNullOrWhiteSpace(makeName))
         {
-            makeKey = LabelKey(makeName);
+            var makeKey = LabelKey(makeName);
             SetVal(init, "vehicleMakeName", makeKey, "gameName");
             SetLabel(sessionDir, makeKey, makeName);
         }
-        var rels = new XElement("txdRelationships");
-        foreach (var p in van.TxdParents)
-            rels.Add(new XElement("Item", new XElement("parent", p), new XElement("child", newModel)));
-        var vehDoc = new XDocument(new XDeclaration("1.0", "UTF-8", null),
-            new XElement("CVehicleModelInfo__InitDataList",
-                new XElement("residentTxd", "vehshare"),
-                new XElement("residentAnims"),
-                new XElement("InitDatas", init),
-                rels));
-        var dataDir = Path.Combine(sessionDir, "data", newModel);
-        SaveXml(vehDoc, Path.Combine(dataDir, "vehicles.meta"));
-
-        // carvariations.meta
-        if (van.Variation != null)
-        {
-            var vari = NormalizeVariation(XElement.Parse(van.Variation));
-            SetVal(vari, "modelName", newModel);
-            SaveXml(new XDocument(new XDeclaration("1.0", "UTF-8", null),
-                new XElement("CVehicleModelInfoVariation", new XElement("variationData", vari))), Path.Combine(dataDir, "carvariations.meta"));
-        }
-
-        // handling.meta (eigene Kopie zum Anpassen)
-        bool handlingCopied = false;
-        if (ownHandling && van.HandlingId != null && idx.Handling.TryGetValue(van.HandlingId, out var hxml))
-        {
-            var h = XElement.Parse(hxml);
-            SetVal(h, "handlingName", handlingId);
-            SaveXml(new XDocument(new XDeclaration("1.0", "UTF-8", null),
-                new XElement("CHandlingDataMgr", new XElement("HandlingData", h))), Path.Combine(dataDir, "handling.meta"));
-            handlingCopied = true;
-        }
-        else if (ownHandling)
-        {
-            // Original-Handling nicht gefunden → vorhandenes nutzen
-            SetVal(init, "handlingId", van.HandlingId ?? oldModel.ToUpperInvariant());
-            SaveXml(vehDoc, Path.Combine(dataDir, "vehicles.meta"));
-        }
-
+        bool handlingCopied = WriteMetas(sessionDir, idx, van, init, newModel, "erzeugt (Replace → Addon)");
         SetLabel(sessionDir, gameName, string.IsNullOrWhiteSpace(displayName) ? newModel : displayName);
-
-        // index.json: Herkunft der neuen Metas
-        var index = Session.LoadIndex(sessionDir);
-        foreach (var f in Directory.GetFiles(dataDir))
-        {
-            var rel = Path.GetRelativePath(sessionDir, f).Replace('\\', '/');
-            if (!index.Any(e => e.File.Equals(rel, StringComparison.OrdinalIgnoreCase)))
-                index.Add(new Session.IndexEntry { File = rel, Origin = "erzeugt (Replace → Addon)", Source = newModel });
-        }
-        File.WriteAllText(Path.Combine(sessionDir, "index.json"), JsonSerializer.Serialize(index, Program.JsonOpts));
 
         var notes = new List<string>();
         var leftovers = Directory.GetFiles(Path.Combine(sessionDir, "stream"), oldModel + "_*")

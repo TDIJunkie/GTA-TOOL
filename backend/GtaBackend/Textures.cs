@@ -95,6 +95,14 @@ public static class Textures
         File.WriteAllBytes(c.File, bytes);
     }
 
+    /// <summary>Neue Texturdatei (.ytd) anlegen – mit den Texturen oder leer.</summary>
+    internal static void CreateYtd(string file, List<Texture> list = null)
+    {
+        var ytd = new YtdFile { TextureDict = new TextureDictionary() };
+        ytd.TextureDict.BuildFromTextureList(list ?? new List<Texture>());
+        File.WriteAllBytes(file, ytd.Save());
+    }
+
     static Texture Find(Container c, string name)
     {
         var t = TexList(c).FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
@@ -174,7 +182,7 @@ public static class Textures
         while (mip < t.Levels - 1 && Math.Max(t.Width >> mip, t.Height >> mip) > maxSize) mip++;
         int w = Math.Max(1, t.Width >> mip), h = Math.Max(1, t.Height >> mip);
         byte[] px = null;
-        if (!NeedsTexconv(t)) try { px = DDSIO.GetPixels(t, mip); } catch { }
+        if (!NeedsTexconv(t)) try { px = Decode(t, mip); } catch { }
         if (px != null && px.Length >= w * h * 4)
         {
             if (Math.Max(w, h) > maxSize) (px, w, h) = Downscale(px, w, h, maxSize);
@@ -196,6 +204,18 @@ public static class Textures
         finally { TryDelete(tmp); }
     }
 
+    /// <summary>
+    /// Pixel (BGRA) einer Mip-Stufe. A8-Texturen (nur Deckkraft, z. B. einfarbige Streifen-Folien) sind im Spiel schwarz mit Transparenz –
+    /// CodeWalker liefert sie als deckendes Graubild.
+    /// </summary>
+    internal static byte[] Decode(Texture t, int mip)
+    {
+        var px = DDSIO.GetPixels(t, mip);
+        if (px != null && t.Format == TextureFormat.D3DFMT_A8)
+            for (int i = 0; i + 3 < px.Length; i += 4) { px[i + 3] = px[i]; px[i] = px[i + 1] = px[i + 2] = 0; }
+        return px;
+    }
+
     /// <summary>Formate, die CodeWalker nicht richtig entpackt (BC5-Normal-Maps, BC7) – dann über texconv.</summary>
     internal static bool NeedsTexconv(Texture t) => t.Format == TextureFormat.D3DFMT_ATI2 || t.Format == TextureFormat.D3DFMT_BC7;
 
@@ -207,7 +227,7 @@ public static class Textures
         int w = Math.Max(1, t.Width >> mip), h = Math.Max(1, t.Height >> mip);
         if (!NeedsTexconv(t))
         {
-            try { var px = DDSIO.GetPixels(t, mip); if (px != null && px.Length >= w * h * 4) return (px, w, h); } catch { }
+            try { var px = Decode(t, mip); if (px != null && px.Length >= w * h * 4) return (px, w, h); } catch { }
         }
         var tmp = TempDir();
         try
@@ -376,7 +396,7 @@ public static class Textures
     internal static byte[] FullPixels(Texture t, string tmp)
     {
         int w = t.Width, h = t.Height;
-        if (!NeedsTexconv(t)) try { var px = DDSIO.GetPixels(t, 0); if (px != null && px.Length >= w * h * 4) return px; } catch { }
+        if (!NeedsTexconv(t)) try { var px = Decode(t, 0); if (px != null && px.Length >= w * h * 4) return px; } catch { }
         var dir = Path.Combine(tmp, "raw_" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(dir);
         var dds = Path.Combine(dir, "t.dds");

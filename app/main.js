@@ -1360,6 +1360,14 @@ function registerIpc() {
     if (!add || !sessionDir) newSessionDir();
     return call('session.open', { paths, sessionDir });
   });
+  // Original-Fahrzeuge direkt aus GTA
+  const gtaVehicleArgs = () => ({ gtaPath: settings.gtaPath || '', cacheFile: path.join(app.getPath('userData'), 'gta-fahrzeuge.json.gz'), vanillaCache: vanillaCache() });
+  handle('gtaVehicles:list', async ({ build }) => call('gtaVehicles.list', { ...gtaVehicleArgs(), build: !!build }));
+  handle('gtaVehicles:load', async ({ model, newModel, displayName, parts, add }) => {
+    if (!add || !sessionDir) newSessionDir();
+    const r = await call('gtaVehicles.load', { ...gtaVehicleArgs(), sessionDir, model, newModel: newModel || '', displayName: displayName || '', parts: !!parts, backupDir: backupDir() });
+    return { ...r, model: r.model2, name: r.model, model2: undefined };
+  });
   handle('session:analyze', async () => call('session.analyze', { sessionDir: sessions.vehicles }));
   handle('session:close', async () => { cleanupSession(); return true; });
 
@@ -1465,13 +1473,19 @@ function registerIpc() {
   const undoList = () => { try { return fs.readdirSync(undoRoot()).filter((d) => fs.existsSync(path.join(undoRoot(), d, 'stand.json'))).sort(); } catch { return []; } };
   const stamp = (f) => { try { const s = fs.statSync(f); return `${s.size}|${s.mtimeMs}`; } catch { return 'fehlt'; } };
   /** Dateien sichern, Aktion ausführen, bei Fehler alles zurückspielen. So lässt sich „Übernehmen“ zurücknehmen. */
-  async function withUndo(files, label, fn) {
+  const filesBelow = (dir) => { try { return fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)); } catch { return []; } };
+  /** Alles, was eine Folien-Aktion außer Modell und Texturen noch anfasst: Fahrzeugdaten, Namen, Dateiliste. */
+  const sessionMeta = () => [...filesBelow(path.join(sessionDir, 'data')), path.join(sessionDir, 'labels.json'), path.join(sessionDir, 'index.json')];
+  async function withUndo(files, label, fn, watch = []) {
+    const known = new Set(watch.flatMap(filesBelow));
     const all = [...new Set(files)], list = all.filter((f) => fs.existsSync(f)), missing = all.filter((f) => !list.includes(f));
     const dir = path.join(undoRoot(), `${Date.now()}`);
     fs.mkdirSync(dir, { recursive: true });
     const copies = list.map((file, i) => { const copy = path.join(dir, `${i}${path.extname(file)}`); fs.copyFileSync(file, copy); return { file, copy }; });
     let r;
-    try { r = await fn(); } catch (e) {
+    const fresh = () => watch.flatMap(filesBelow).filter((f) => !known.has(f) && !missing.includes(f) && !list.includes(f));   // dabei neu entstandene Dateien
+    try { r = await fn(); missing.push(...fresh()); } catch (e) {
+      missing.push(...fresh());
       for (const c of copies) { try { fs.copyFileSync(c.copy, c.file); } catch (x) { logLine(`[live] Zurückspielen: ${x.message}`); } }
       for (const f of missing) fs.rmSync(f, { force: true });
       fs.rm(dir, { recursive: true, force: true }, () => {});
@@ -1559,8 +1573,9 @@ function registerIpc() {
   }));
 
   // Einsatzfahrzeuge: Blaulicht & Extras
-  handle('vehicle:equipInfo', async ({ model }) => call('vehicle.equipInfo', { sessionDir, model }));
-  handle('vehicle:equipApply', async ({ model, settings }) => call('vehicle.equipApply', { sessionDir, model, settings, backupDir: backupDir() }));
+  handle('vehicle:equipInfo', async ({ model }) => call('vehicle.equipInfo', { ...gtaVehicleArgs(), sessionDir, model }));
+  handle('vehicle:sirenLibrary', async () => call('vehicle.sirenLibrary', gtaVehicleArgs()));
+  handle('vehicle:equipApply', async ({ model, settings: s }) => call('vehicle.equipApply', { ...gtaVehicleArgs(), sessionDir, model, settings: s, backupDir: backupDir() }));
   handle('vehicle:gtaProp', async ({ name }) => call('props.extract', { gtaPath: settings.gtaPath || '', cacheFile: propsCache(), name, cacheDir: propsDir() }));
   // Teile fest einbauen: Blender im Hintergrund (ohne Fenster) importiert die Teile an der gewählten Stelle als Extras
   // Modell-Änderungen laufen im Backend (C#/CodeWalker) – ohne Blender
@@ -1594,13 +1609,6 @@ function registerIpc() {
     notInBlender(model);
     return call('vehicle.removeExtra', { sessionDir, model, number, backupDir: backupDir() });
   });
-  handle('vehicle:sirenMarkers', async ({ model, colors }) => {
-    const outDir = path.join(sessionDir || TEMP_ROOT, 'vorschau');
-    const r = await call('vehicle.sirenMarkers', { sessionDir, model, colors: colors || 'blue', outDir });
-    const glbs = (r.files || []).map((f) => { const b = fs.readFileSync(f); fs.rm(f, { force: true }, () => {}); return b; });
-    return { glbs };
-  });
-
   // Motorsounds
   handle('audio:info', async () => call('audio.info', { sessionDir }));
   handle('audio:setName', async ({ model, name }) => call('audio.setName', { sessionDir, model, audioName: name, backupDir: backupDir() }));
@@ -1660,8 +1668,8 @@ function registerIpc() {
 
   // Folierungen (Liveries)
   const rel = (p) => path.relative(sessionDir, p).split(path.sep).join('/');
-  handle('livery:info', async ({ yft, ytds }) => {
-    const r = await call('livery.info', { yft: abs(yft), ytds: (ytds || []).map(abs) });
+  handle('livery:info', async ({ yft, ytds, model }) => {
+    const r = await call('livery.info', { yft: abs(yft), ytds: (ytds || []).map(abs), ...(model ? { sessionDir, model } : {}) });
     return { ...r, targetYtd: r.targetYtd ? rel(r.targetYtd) : null, liveries: r.liveries.map((l) => ({ ...l, ytd: rel(l.ytd) })) };
   });
   handle('livery:template', async ({ yft, size, bgYtd, bgName, mode }) => {
@@ -1684,6 +1692,44 @@ function registerIpc() {
   });
   handle('livery:add', async ({ ytd, base, images }) => call('livery.add', { ytd: abs(ytd), base, images, backupDir: backupDir() }));
   handle('livery:create', async ({ ytd, base, size }) => call('livery.create', { ytd: abs(ytd), base, size: size || 2048, backupDir: backupDir() }));
+  // Folien-Platz, Tuning-Folien und Kennzeichen – alles zurücknehmbar (Live-Editor: „Letzten Schritt zurücknehmen“)
+  const streamOf = (model) => ['.yft', '_hi.yft'].map((x) => path.join(sessionDir, 'stream', model + x));
+  const watched = () => ['stream', 'data'].map((d) => path.join(sessionDir, d));
+  handle('livery:makeSlot', async ({ model, ytds, mode, size }) => {
+    notBlocked([model]);
+    const y = (ytds || []).map(abs);
+    return withUndo([...streamOf(model), ...y, ...sessionMeta()], 'Folien-Platz', () => call('livery.makeSlot', {
+      sessionDir, vanillaCache: vanillaCache(), model, ytds: y, mode: mode || 'auto', size: size || 2048, backupDir: backupDir() }), watched());
+  });
+  handle('livery:enableFlag', async ({ model }) => withUndo(sessionMeta(), 'Folien-Kennzeichen', () => call('livery.enableFlag', { sessionDir, vanillaCache: vanillaCache(), model, backupDir: backupDir() }), watched()));
+  handle('livery:addTuning', async ({ model, image, copy, label, size }) => {
+    notBlocked([model]);
+    const r = await withUndo(sessionMeta(), 'Neue Tuning-Folie', () => call('livery.addTuning', { sessionDir, model, image: image || '', copy: copy || '', label: label || '', size: size || 2048, backupDir: backupDir() }), watched());
+    return { ...r, file: rel(r.file) };
+  });
+  handle('livery:removeTuning', async ({ model, name }) => {
+    notBlocked([model, name]);
+    return withUndo([...streamOf(name), path.join(sessionDir, 'stream', name + '.ytd'), ...sessionMeta()], 'Tuning-Folie gelöscht', () => call('livery.removeTuning', { sessionDir, model, name, backupDir: backupDir() }), watched());
+  });
+  // Logos entfernen
+  handle('logos:find', async ({ model }) => call('logos.find', { sessionDir, model }));
+  handle('logos:parts', async ({ files }) => ({ files: (await call('logos.parts', { sessionDir, files: files.map(abs) })).files.map(rel) }));
+  handle('logos:pick', async ({ model, point }) => call('logos.pick', { sessionDir, model, point }));
+  handle('logos:remove', async ({ model, items, parts }) => {
+    notBlocked([model]);
+    const p = (parts || []).map(abs);
+    return withUndo([...streamOf(model), ...p.flatMap((f) => [f, f.replace(/\.yft$/i, '_hi.yft')])], 'Logos entfernt', () => call('logos.remove', { sessionDir, model, items, parts: p, backupDir: backupDir() }));
+  });
+  handle('logos:clearPrint', async ({ model, name, ytds }) => {
+    notBlocked([model]);
+    const y = (ytds || []).map(abs);
+    return withUndo([...streamOf(model), ...y], 'Aufdruck entfernt', () => call('logos.clearPrint', { sessionDir, model, name, ytds: y, backupDir: backupDir() }));
+  });
+  handle('logos:smooth', async ({ model, point, radius, ytds }) => {
+    notBlocked([model]);
+    const y = (ytds || []).map(abs);
+    return withUndo([...streamOf(model), ...y], 'Logo geglättet', () => call('logos.smooth', { sessionDir, model, point, radius: radius + 1e-9, ytds: y, backupDir: backupDir() }));
+  });
   handle('livery:remove', async ({ ytd, base, name }) => call('livery.remove', { ytd: abs(ytd), base, name, backupDir: backupDir() }));
 
   // Modelle
