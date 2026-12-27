@@ -18,7 +18,7 @@ const TEXCONV = isPacked ? path.join(ROOT, 'tools', 'texconv.exe') : path.join(R
 const BRIDGE = path.join(ROOT, 'blender', 'gta_tool_bridge.py');
 const TEMP_ROOT = path.join(os.tmpdir(), 'GTATool');
 
-const startView = process.argv.includes('--vehicle-studio') ? 'vehicles' : process.argv.includes('--clothing-studio') ? 'clothing' : process.argv.includes('--mlo-studio') ? 'mlo' : process.argv.includes('--anim-studio') ? 'anim' : process.argv.includes('--prop-studio') ? 'prop' : process.argv.includes('--weapon-studio') ? 'weapon' : process.argv.includes('--animal-studio') ? 'animal' : process.argv.includes('--wheel-studio') ? 'wheel' : process.argv.includes('--island-studio') ? 'island' : process.argv.includes('--tattoo-studio') ? 'tattoo' : process.argv.includes('--hair-studio') ? 'hair' : 'start';
+const startView = process.argv.includes('--vehicle-studio') ? 'vehicles' : process.argv.includes('--clothing-studio') ? 'clothing' : process.argv.includes('--mlo-studio') ? 'mlo' : process.argv.includes('--anim-studio') ? 'anim' : process.argv.includes('--prop-studio') ? 'prop' : process.argv.includes('--weapon-studio') ? 'weapon' : process.argv.includes('--animal-studio') ? 'animal' : process.argv.includes('--wheel-studio') ? 'wheel' : process.argv.includes('--island-studio') ? 'island' : process.argv.includes('--tattoo-studio') ? 'tattoo' : process.argv.includes('--hair-studio') ? 'hair' : process.argv.includes('--check-studio') ? 'check' : 'start';
 const startFiles = process.argv.slice(1).filter((a) => !a.startsWith('--') && /\.(rpf|yft|ytd|meta)$/i.test(a) && fs.existsSync(a));
 
 let win = null;
@@ -470,6 +470,7 @@ function registerIpc() {
       liveimages: { title: 'Bild oder Logo wählen', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Bilder', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'tga', 'bmp', 'dds', 'tif', 'tiff'] }] },
       yft: { title: 'Modell wählen', properties: ['openFile'], filters: [{ name: 'GTA-Modell', extensions: ['yft'] }] },
       ytd: { title: 'Texturdatei wählen', properties: ['openFile'], filters: [{ name: 'GTA-Texturen', extensions: ['ytd'] }] },
+      resources: { title: 'Ordner „resources“ oder eine Resource wählen', properties: ['openDirectory'] },
       outdir: { title: 'Zielordner wählen', properties: ['openDirectory', 'createDirectory'] },
       ydr: { title: 'Modell wählen (.ydr)', properties: ['openFile'], filters: [{ name: 'GTA-Modell', extensions: ['ydr'] }] },
       partfile: { title: 'Teil wählen (.yft / .ydr)', properties: ['openFile', 'multiSelections'], filters: [{ name: 'GTA-Modell', extensions: ['yft', 'ydr'] }] },
@@ -479,11 +480,12 @@ function registerIpc() {
     }[kind];
     const importKinds = ['folder', 'archive', 'partfile', 'files', 'animfiles', 'propfiles', 'weaponfiles', 'animalfiles', 'wheelfiles', 'wheel3d', 'hairfiles', 'model3d', 'images', 'image', 'liveimages', 'yft', 'ytd', 'wav', 'ydr'];
     const isImport = importKinds.includes(kind);
-    const start = isImport ? settings.lastImportDir : kind === 'outdir' ? (settings.lastResourceDir || settings.lastExportDir) : null;
+    const start = isImport ? settings.lastImportDir : kind === 'outdir' ? (settings.lastResourceDir || settings.lastExportDir) : kind === 'resources' ? settings.lastCheckDir : null;
     if (start && fs.existsSync(start)) opts.defaultPath = start;
     const r = await dialog.showOpenDialog(win, opts);
     if (r.canceled || !r.filePaths.length) return [];
     if (isImport) rememberImport(r.filePaths);
+    if (kind === 'resources') { settings.lastCheckDir = r.filePaths[0]; saveSettings(); }
     if (kind === 'outdir') { settings.lastResourceDir = r.filePaths[0]; settings.lastExportDir = r.filePaths[0]; saveSettings(); }
     return r.filePaths;
   });
@@ -491,6 +493,35 @@ function registerIpc() {
   /** Wird bei jedem Export mitgegeben: damit prüft das Backend, dass keine Original-Karte von GTA im Paket landet. */
   const gameArgs = () => ({ gtaPath: settings.gtaPath || '', worldCache: path.join(app.getPath('userData'), 'gta-welt2.json'), propsCache: path.join(app.getPath('userData'), 'gta-objekte.json') });
   handle('studio:set', async ({ studio }) => { if (sessions[studio] !== undefined) activeStudio = studio; return activeStudio; });
+
+  // ------------------------------------------------ Server-Check
+  const cancelFile = () => path.join(TEMP_ROOT, 'check-abbrechen');
+  handle('check:scan', async ({ root }) => {
+    fs.mkdirSync(TEMP_ROOT, { recursive: true });
+    fs.rmSync(cancelFile(), { force: true });
+    return call('check.scan', { root, cancelFile: cancelFile(), vanillaCache: path.join(app.getPath('userData'), 'gta-fahrzeugdaten.json') });
+  });
+  handle('check:cancel', async () => { fs.writeFileSync(cancelFile(), ''); return true; });
+  handle('check:fix', async ({ what, ...args }) => {
+    if (!['shrink', 'remove', 'manifest', 'renumber'].includes(what)) throw new Error('Unbekannte Reparatur.');
+    return call(`check.${what}`, args);
+  });
+  handle('check:backups', async ({ root }) => call('check.backups', { root }));
+  handle('check:undo', async ({ dir }) => call('check.undo', { dir }));
+  handle('check:report', async ({ text }) => {
+    const r = await dialog.showSaveDialog(win, { title: 'Bericht speichern', defaultPath: path.join(app.getPath('documents'), 'server-check.txt'), filters: [{ name: 'Textdatei', extensions: ['txt'] }] });
+    if (r.canceled || !r.filePath) return null;
+    fs.writeFileSync(r.filePath, `\uFEFF${text}`);
+    return r.filePath;
+  });
+  /** Reparierte Resource zurück an ihren Platz auf dem Server. dir liegt im geladenen Ordner „local“, der „remoteDir“ entspricht. */
+  handle('check:upload', async ({ id, dir, local, remoteDir }) => {
+    const rel = path.relative(local, dir);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('Diese Resource wurde nicht vom Server geladen.');
+    const up = path.dirname(rel).split(path.sep).filter((x) => x && x !== '.');
+    const r = await sftp.upload(id, dir, path.posix.join(remoteDir, ...up));
+    return { ...r, name: path.basename(dir) };
+  });
 
   // ------------------------------------------------ MLO
   const propsCache = () => path.join(app.getPath('userData'), 'gta-objekte.json');

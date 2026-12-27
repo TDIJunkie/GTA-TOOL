@@ -23,6 +23,7 @@
       <button class="rail-item" data-goto="island" title="Inseln"><span class="rail-ico">🏝</span><span>Inseln</span></button>
       <button class="rail-item" data-goto="tattoo" title="Tattoos"><span class="rail-ico">🖋</span><span>Tattoos</span></button>
       <button class="rail-item" data-goto="hair" title="Haare"><span class="rail-ico">💇</span><span>Haare</span></button>
+      <button class="rail-item" data-goto="check" title="Server-Check"><span class="rail-ico">🩺</span><span>Server</span></button>
     </div>
     <button class="rail-item" data-action="update" title="Nach einer neuen Version des GTA Tools suchen"><span class="rail-ico">⟳</span><span>Update</span></button>
     <button class="rail-item" data-action="settings" title="Einstellungen"><span class="rail-ico">⚙</span><span>Optionen</span></button>
@@ -91,6 +92,11 @@
           <span class="tile-icon">💇</span>
           <span class="tile-title">Haare & Bärte</span>
           <span class="tile-text">Frisuren formen, Bärte und Augenbrauen malen</span>
+        </button>
+        <button class="tile" data-goto="check" data-studio="check">
+          <span class="tile-icon">🩺</span>
+          <span class="tile-title">Server-Check</span>
+          <span class="tile-text">Fehler auf deinem Server finden und reparieren</span>
         </button>
       </div>
     </main>
@@ -175,6 +181,52 @@
       <span id="tt-status-text" class="muted">Bereit.</span>
       <div class="spacer"></div>
       <button class="btn primary" id="tt-export" disabled>📦 Als FiveM-Resource exportieren</button>
+    </footer>
+  </section>
+
+  <!-- ============ SERVER-CHECK ============ -->
+  <section id="view-check" class="view hidden">
+    <header class="topbar">
+      <div class="brand"><span class="brand-ico">🩺</span>Server-Check</div>
+      <div class="spacer"></div>
+      <span id="keys-badge-13" class="badge">GTA-Schlüssel …</span>
+    </header>
+    <main id="sc-empty" class="vs-empty">
+      <div class="dropzone" id="sc-drop">
+        <div class="drop-icon">🩺</div>
+        <h2>Deinen Server prüfen</h2>
+        <p class="muted">Wähle den Ordner <b>resources</b> deines Servers oder ziehe ihn hierher. Eine einzelne Resource geht auch.<br>
+          Beim Prüfen wird nichts verändert. Reparieren kannst du danach mit einem Klick.</p>
+        <div class="row center gap wrap">
+          <button class="btn primary big" id="sc-pick">📁 Ordner wählen</button>
+          <button class="btn big" id="sc-sftp">🌐 Vom Server (SFTP)</button>
+        </div>
+      </div>
+    </main>
+    <main id="sc-run" class="vs-empty hidden">
+      <div class="dropzone sc-progress">
+        <div class="spinner"></div>
+        <p id="sc-run-text">Resources werden gesucht …</p>
+        <div class="bar"><div id="sc-run-bar"></div></div>
+        <button class="btn" id="sc-cancel">Abbrechen</button>
+      </div>
+    </main>
+    <main id="sc-main" class="vs-main hidden">
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <div class="row gap-s"><button class="btn small" id="sc-open">📁 Anderer Ordner</button></div>
+        </div>
+        <div class="tree" id="sc-tree"></div>
+      </aside>
+      <section class="content" id="sc-content"></section>
+    </main>
+    <footer class="statusbar">
+      <span id="sc-status-text" class="muted">Bereit.</span>
+      <div class="spacer"></div>
+      <button class="btn" id="sc-report" disabled>📄 Bericht speichern</button>
+      <button class="btn" id="sc-undo" disabled>↩ Rückgängig</button>
+      <button class="btn" id="sc-again" disabled>🔍 Neu prüfen</button>
+      <button class="btn primary hidden" id="sc-upload" disabled>⬆ Auf den Server hochladen</button>
     </footer>
   </section>
 
@@ -597,6 +649,7 @@
   <script src="sftp.js"></script>
   <script src="placement.js"></script>
   <script src="walkin.js"></script>
+  <script src="servercheck.js"></script>
   <script src="app.js"></script>
   <script type="module" src="viewer3d.js"></script>
   <script type="module" src="live3d.js"></script>

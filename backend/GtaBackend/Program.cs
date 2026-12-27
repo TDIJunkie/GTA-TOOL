@@ -280,6 +280,13 @@ public static class Program
         "prop.export" => ExportMerge.Run(p.Str("sessionDir"), p.Str("outDir"), p.Str("resourceName"), Game(p), (o, n) => PropPack.Export(p.Str("sessionDir"), o, n, p.Str("testCommand") != "false", p.Str("backupDir"))),
         "fivem.export" => ExportMerge.Run(p.Str("sessionDir"), p.Str("outDir"), p.Str("resourceName"), Game(p), (o, n) => FiveMExport.Export(p.Str("sessionDir"), o, n)),
         "session.original" => new { name = Session.FindOriginal(p.Str("sessionDir"))?.Name },
+        "check.scan" => ServerCheck.Scan(p.Str("root"), p.Str("deep") != "false", p.Str("cancelFile"), Game(p), p.Str("vanillaCache")),
+        "check.shrink" => ServerFix.Shrink(p.Str("root"), p.StrList("files"), double.TryParse(p.Str("target"), System.Globalization.CultureInfo.InvariantCulture, out var mb) ? mb : 16),
+        "check.remove" => ServerFix.Remove(p.Str("root"), p.StrList("files")),
+        "check.manifest" => ServerFix.Manifest(p.Str("root"), p.Str("res"), p.StrList("todo").Select(t => t.Split('\n')).Select(t => (t[0], t.Skip(1).ToList())).ToList()),
+        "check.renumber" => ServerFix.Renumber(p.Str("root"), p.Str("kind"), p.Str("id"), p.StrList("files")),
+        "check.backups" => ServerFix.Backups(p.Str("root")),
+        "check.undo" => ServerFix.Undo(p.Str("dir")),
         "file.export" => Session.ExportFile(p.Str("file"), p.Str("outDir")),
         "file.replace" => Session.ReplaceFile(p.Str("file"), p.Str("source"), p.Str("backupDir")),
         _ => throw new UserError($"Unbekannter Befehl: {method}")

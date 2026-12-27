@@ -23,6 +23,7 @@ Das GTA Tool ist ein Windows-Programm, mit dem du GTA-V-Inhalte öffnen, ansehen
 | 🏝 **Inseln** | **Eigene Insel erzeugen** aus Vorlagen und Reglern · Gelände, Strand, Fels und Bewuchs ändern · Platz frei auf der GTA-Karte wählen · Export mit Kollision und Test-Befehl `/insel` |
 | 🖋 **Tattoos** | **Eigene Tattoos zeichnen** oder aus Bildern, Schrift und 32 fertigen Motiven zusammensetzen · live auf Mann und Frau platzieren, Größe in cm · schwarz-grau, einfarbig, verblasst · alle GTA-Tattoos übernehmen, ändern oder ersetzen · Listen für Tattoo-Scripte, Test-Befehl `/tattoo` |
 | 💇 **Haare & Bärte** | **Frisuren in 3D formen**: Volumen, Länge, ziehen, andrücken, abschneiden · **Bärte, Augenbrauen und Haaransätze** direkt ins Gesicht malen oder aus GTA übernehmen · alle 64 Haarfarben mit Strähnen in der Vorschau · Texturen anpassen · neu oder als Ersatz, Test-Befehle `/frisur`, `/bart`, `/haarfarbe` |
+| 🩺 **Server-Check** | Den Ordner `resources` prüfen: **zu große Texturen, doppelte Dateien und Namen, kaputte Dateien**, doppelte Tuning- und Blaulicht-Nummern, Fehler in `fxmanifest.lua`, `server.cfg` und Meta-Dateien · vieles **mit einem Klick reparieren**, immer mit Sicherung und Rückgängig · auch per SFTP · Bericht als Textdatei |
 
 Jeder Export ist eine fertige Resource (`fxmanifest.lua`, `stream/`, `data/` …), die direkt auf dem Server gestartet werden kann (`ensure <name>`).
 
@@ -81,6 +82,7 @@ GTA Tool is a Windows application for opening, viewing, editing and exporting GT
 | 🏝 **Islands** | **Generate your own island** from presets and sliders · adjust terrain, beach, rock and vegetation · place it anywhere on the GTA map · export with collision and test command `/insel` |
 | 🖋 **Tattoos** | **Draw your own tattoos** or combine images, lettering and 32 ready-made motifs · place them live on male and female bodies, size in cm · black-grey, single colour, aged look · reuse, edit or replace any GTA tattoo · lists for tattoo scripts, test command `/tattoo` |
 | 💇 **Hair & beards** | **Sculpt hairstyles in 3D**: volume, length, pull, flatten, cut · paint **beards, eyebrows and hairlines** straight onto the face or start from a GTA one · preview all 64 hair colours with highlights · adjust textures · add new or replace, test commands `/frisur`, `/bart`, `/haarfarbe` |
+| 🩺 **Server check** | Scan your `resources` folder: **oversized textures, duplicate files and names, broken files**, duplicate mod kit and siren IDs, mistakes in `fxmanifest.lua`, `server.cfg` and meta files · **fix many of them with one click**, always with backup and undo · also via SFTP · report as text file |
 
 Every export is a complete resource (`fxmanifest.lua`, `stream/`, `data/` …) that can be started on a server right away (`ensure <name>`).
 

@@ -760,3 +760,15 @@ danach 3D-Editor im Tool, GLB/FBX-Import/Export (Sollumz-Ersatz), neues Prop/MLO
 - Die 64 Haarfarben sind Näherungswerte, es gibt in den Spieldateien keine lesbare Tabelle dafür.
 - Test-Befehle im Export: `/tattoo`, `/frisur`, `/bart`, `/haarfarbe`.
 - Getestet: alle 23 Schnellplätze bei Mann und Frau angesehen, Zeichnen, Ziehen, Rückgängig, Export, Wiederöffnen mit und ohne Notizen, Frisuren formen/schneiden/kopieren/ersetzen, Bart, Brauen und Haaransatz malen. **Im Spiel noch ungetestet**, vor allem: Einfärben neuer Haaransätze durch die Haarfarbe.
+
+### Stand 27.12.2026 (11) – Server-Check (Version 0.12.0)
+- Start: Kachel „Server-Check“ oder `--check-studio`. Keine Sitzung: gearbeitet wird direkt im gewählten Ordner. Prüfen liest nur.
+- [x] `ServerCheck.cs` (Suche), `ServerFix.cs` (Reparaturen, Sicherung, Rückgängig), `servercheck.js` (Oberfläche), Handler `check:*` in `main.js`.
+- Größe = Speicher im Spiel aus dem RSC7-Kopf, gerechnet wie im FiveM-Server (`ResourceStreamComponent.cpp`, meldet ab 16/32/48/64 MiB). Hinweis ab 16, Prüfen ab 32, Wichtig ab 48.
+- Resources werden wie bei FiveM gesucht: nur Ordner in [Klammern] werden weiter durchsucht. Aus der `server.cfg` werden nur ensure/start/stop/exec gelesen (dort stehen Schlüssel und Passwörter). Probleme in nicht gestarteten Resources sind nur Hinweise.
+- `_manifest.ymf` darf mehrfach vorkommen. Fehlendes `DLC_ITYP_REQUEST` wird nicht gemeldet, wenn eine `_manifest.ymf` da ist oder die Liste aus GTA stammt (gekaufte MLOs laufen so).
+- Verkleinern: unkomprimierte Texturen erst packen (DXT1/DXT5), dann die jeweils größte Textur halbieren, indem die erste Mip-Stufe wegfällt.
+- Neue Nummern: Tuning ab 2000, Blaulicht 40–255. `kitName` und `carvariations.meta` ändern sich mit.
+- Sicherung: `GTA-Tool-Sicherung/<Zeit>/` neben dem obersten Ordner „resources“, nie darin. Rückgängig immer von der neuesten Reparatur aus.
+- SFTP: Auswahl wird geladen, repariert und mit `sftp.upload` zurückgeschickt (nur Geändertes, Herausgenommenes wird auch dort gelöscht).
+- Getestet: DEV-Server (nur gelesen), nachgebauter Server mit eingebauten Fehlern, alle Reparaturen und Rückgängig (danach Byte für Byte gleich), SFTP gegen einen lokalen Testserver. **Verkleinerte Dateien im Spiel noch ungetestet.**

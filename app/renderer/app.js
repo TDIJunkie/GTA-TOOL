@@ -24,10 +24,11 @@ const App = {
     if (view === 'island') IslandStudio.show();
     if (view === 'tattoo') TattooStudio.show();
     if (view === 'hair') HairStudio.show();
+    if (view === 'check') ServerCheck.show();
   },
 
   renderKeys() {
-    for (const id of ['keys-badge', 'keys-badge-2', 'keys-badge-3', 'keys-badge-4', 'keys-badge-5', 'keys-badge-6', 'keys-badge-7', 'keys-badge-8', 'keys-badge-9', 'keys-badge-10', 'keys-badge-11', 'keys-badge-12']) {
+    for (const id of ['keys-badge', 'keys-badge-2', 'keys-badge-3', 'keys-badge-4', 'keys-badge-5', 'keys-badge-6', 'keys-badge-7', 'keys-badge-8', 'keys-badge-9', 'keys-badge-10', 'keys-badge-11', 'keys-badge-12', 'keys-badge-13']) {
       const b = document.getElementById(id);
       b.className = 'badge ' + (this.keys.loaded ? 'ok' : 'bad');
       b.textContent = this.keys.loaded ? '✓ GTA-Schlüssel geladen' : '⚠ GTA-Schlüssel fehlen';
@@ -40,7 +41,7 @@ const App = {
 
   setup: null,
 
-  STUDIOS: { vehicles: () => VehicleStudio, clothing: () => ClothingStudio, mlo: () => MloStudio, anim: () => AnimStudio, prop: () => PropStudio, weapon: () => WeaponStudio, animal: () => AnimalStudio, wheel: () => WheelStudio, island: () => IslandStudio, tattoo: () => TattooStudio, hair: () => HairStudio },
+  STUDIOS: { vehicles: () => VehicleStudio, clothing: () => ClothingStudio, mlo: () => MloStudio, anim: () => AnimStudio, prop: () => PropStudio, weapon: () => WeaponStudio, animal: () => AnimalStudio, wheel: () => WheelStudio, island: () => IslandStudio, tattoo: () => TattooStudio, hair: () => HairStudio, check: () => ServerCheck },
   anyDirty() { return Object.values(this.STUDIOS).some((s) => s().dirty); },
   /** Punkt in der Leiste bei Bereichen mit Änderungen, die noch nicht exportiert sind */
   markDirty() { for (const [k, s] of Object.entries(this.STUDIOS)) document.querySelector(`#rail [data-goto="${k}"]`).classList.toggle('dirty', !!s().dirty); },
@@ -248,6 +249,7 @@ window.addEventListener('drop', (e) => e.preventDefault());
   IslandStudio.init();
   TattooStudio.init();
   HairStudio.init();
+  ServerCheck.init();
   App.go(info ? info.startView : 'start');
   setInterval(() => { if (!document.hidden) App.markDirty(); }, 1000);
   if (info && info.startFiles && info.startFiles.length) {

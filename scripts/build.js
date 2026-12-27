@@ -17,15 +17,16 @@ if (!process.argv.includes('--links')) {
 }
 
 // Verknüpfungen: jedes Studio direkt starten (neue Studios auch in scripts/installer.nsh eintragen)
-const STUDIOS = { Vehicle: 'vehicle', Clothing: 'clothing', MLO: 'mlo', Animation: 'anim', Prop: 'prop', Weapon: 'weapon', Animal: 'animal', Wheel: 'wheel', Island: 'island', Tattoo: 'tattoo', Hair: 'hair' };
+const STUDIOS = { Vehicle: 'vehicle', Clothing: 'clothing', MLO: 'mlo', Animation: 'anim', Prop: 'prop', Weapon: 'weapon', Animal: 'animal', Wheel: 'wheel', Island: 'island', Tattoo: 'tattoo', Hair: 'hair', Check: 'check' };
+const label = (n) => (n === 'Check' ? 'Server-Check' : `${n} Studio`);
 const unpacked = path.join(root, 'dist', 'win-unpacked');
 const exe = path.join(unpacked, 'GTA Tool.exe');
 if (fs.existsSync(exe)) {
   const q = (s) => `'${s.replace(/'/g, "''")}'`;
   const ps = '$w=New-Object -ComObject WScript.Shell;' + Object.entries(STUDIOS).map(([name, arg]) =>
-    `$s=$w.CreateShortcut(${q(path.join(unpacked, `${name} Studio.lnk`))});$s.TargetPath=${q(exe)};$s.Arguments='--${arg}-studio';` +
-    `$s.WorkingDirectory=${q(unpacked)};$s.IconLocation=${q(exe + ',0')};$s.Description='GTA Tool – ${name} Studio';$s.Save();`).join('');
+    `$s=$w.CreateShortcut(${q(path.join(unpacked, `${label(name)}.lnk`))});$s.TargetPath=${q(exe)};$s.Arguments='--${arg}-studio';` +
+    `$s.WorkingDirectory=${q(unpacked)};$s.IconLocation=${q(exe + ',0')};$s.Description='GTA Tool – ${label(name)}';$s.Save();`).join('');
   execSync(`powershell -NoProfile -Command "${ps}"`, { stdio: 'inherit' });
   console.log('> Fertig:', exe);
-  console.log('> Direktstart:', Object.keys(STUDIOS).map((n) => `${n} Studio`).join(', '));
+  console.log('> Direktstart:', Object.keys(STUDIOS).map(label).join(', '));
 }

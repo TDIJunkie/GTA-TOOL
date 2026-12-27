@@ -32,6 +32,7 @@
 [data-studio=island], #rail [data-goto=island] { --accent: #f2d08a; }
 [data-studio=tattoo], #rail [data-goto=tattoo] { --accent: #e58a7a; }
 [data-studio=hair], #rail [data-goto=hair] { --accent: #d3a06a; }
+[data-studio=check], #rail [data-goto=check] { --accent: #6fd0b0; }
 /* abgeleitete Farben müssen dort neu gerechnet werden, wo --accent gesetzt wird */
 [data-studio], #rail [data-goto] {
   --accent-hover: color-mix(in srgb, var(--accent) 82%, #fff);
@@ -125,7 +126,7 @@ code { background: var(--panel-3); padding: 1px 6px; border-radius: 4px; font-si
 .rail-home { margin-bottom: 8px; min-height: 48px; }
 .rail-home.active { background: none; }
 .rail-item.dirty::after { content: ''; position: absolute; top: 7px; right: 14px; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
-@media (max-height: 700px) { .rail-item { min-height: 45px; padding: 4px 0; } }
+@media (max-height: 880px) { .rail-item { min-height: 46px; padding: 3px 0; gap: 3px; } }
 .badge.bad { color: var(--warn); border-color: #6a5124; cursor: pointer; }
 
 /* ---------- Start ---------- */
@@ -312,6 +313,22 @@ input[type=text]:focus, input[type=password]:focus, input[type=number]:not(.num)
 .pill { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 99px; background: var(--panel-3); color: var(--muted); }
 .pill.green { background: #17382f; color: #7fe3b9; }
 .pill.yellow { background: #3a2f1a; color: #f0cf91; }
+.pill.red { background: #43211c; color: #f7b0a4; }
+
+/* ---------- Server-Check ---------- */
+.sc-progress { width: min(520px, 100%); text-align: center; }
+.sc-progress .bar { margin: 14px 0 20px; }
+.sc-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.sc-cards .v { font-size: 22px; }
+.sc-cards .sc-err { color: #f7a193; }
+.sc-cards .sc-warn { color: #f0cf91; }
+.sc-row { align-items: flex-start; }
+.sc-row > .pill { flex: 0 0 62px; margin-top: 2px; text-align: center; }
+.sc-files { margin-top: 6px; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; }
+.sc-file { display: flex; align-items: center; gap: 8px; max-width: 100%; font-size: 12px; }
+.sc-file code { overflow-wrap: anywhere; }
+.sc-file .btn { padding: 1px 6px; }
+.sc-file > :not(code) { flex-shrink: 0; }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: #3a435e; border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; }
@@ -642,7 +659,7 @@ pre.code {
 .hs-pick .gta-list { overflow-y: auto; max-height: none; height: 100%; }
 .hs-pick .viewer { height: 100%; }
 .hs-tex { width: 100%; max-height: 220px; object-fit: contain; background: repeating-conic-gradient(#2a3040 0 25%, #202634 0 50%) 0 0/16px 16px; border-radius: 8px; margin-top: 8px; }
-@media (max-height: 760px) { #rail .rail-item { min-height: 0; height: auto; padding: 4px 2px 3px; gap: 1px; font-size: 10px; } #rail .rail-item svg { width: 17px; height: 17px; } }
+@media (max-height: 780px) { #rail .rail-item { min-height: 0; height: auto; padding: 3px 2px 2px; gap: 1px; font-size: 10px; } #rail .rail-item svg { width: 17px; height: 17px; } }
 @media (max-width: 1250px) {
   #view-tattoo .sidebar, #view-hair .sidebar { width: 190px; min-width: 0; flex-basis: 190px; }
   #view-tattoo .content, #view-hair .content { padding-left: 16px; padding-right: 16px; }

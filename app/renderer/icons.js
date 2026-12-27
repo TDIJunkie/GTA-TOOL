@@ -5,6 +5,7 @@
 const Icons = (() => {
   const SVG = {
     'scissors-line-dashed': '<path d="M5.42 9.42 8 12"/><circle cx="4" cy="8" r="2"/><path d="m14 6-8.58 8.58"/><circle cx="4" cy="16" r="2"/><path d="M10.8 14.8 14 18"/><path d="M16 12h-2"/><path d="M22 12h-2"/>',
+    'stethoscope': '<path d="M11 2v2"/><path d="M5 2v2"/><path d="M5 3H4a2 2 0 0 0-2 2v4a6 6 0 0 0 12 0V5a2 2 0 0 0-2-2h-1"/><path d="M8 15a6 6 0 0 0 12 0v-3"/><circle cx="20" cy="10" r="2"/>',
     'user-round': '<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
     'flower-2': '<path d="M12 5a3 3 0 1 1 3 3m-3-3a3 3 0 1 0-3 3m3-3v1M9 8a3 3 0 1 0 3 3M9 8h1m5 0a3 3 0 1 1-3 3m3-3h-1m-2 3v-1"/><circle cx="12" cy="8" r="2"/><path d="M12 10v12"/><path d="M12 22c4.2 0 7-1.667 7-5-4.2 0-7 1.667-7 5"/><path d="M12 22c-4.2 0-7-1.667-7-5 4.2 0 7 1.667 7 5"/>',
     'minus': '<path d="M5 12h14"/>',
@@ -154,7 +155,7 @@ const Icons = (() => {
     '👀': 'eye', '💈': 'scissors', '🪄': 'wand-sparkles', '🧴': 'droplets', '👄': 'smile', '🤏': 'grab', '🎈': 'expand',
     '🫳': 'shrink', '🏝': 'tree-palm', '🌴': 'tree-palm', '🌋': 'flame', '🌲': 'tree-pine', '🌵': 'trees', '🫒': 'leaf',
     '❄': 'snowflake', '🥖': 'egg', '♾': 'infinity', '🫧': 'cloud', '🏖': 'umbrella', '🌄': 'mountain', '〰': 'waves',
-    '🪓': 'axe', '🌱': 'sprout', '🏗': 'construction', '🧹': 'eraser', '✂': 'scissors', '🖋': 'pen-tool',
+    '🪓': 'axe', '🌱': 'sprout', '🏗': 'construction', '🧹': 'eraser', '✂': 'scissors', '🖋': 'pen-tool', '🩺': 'stethoscope',
     '💡': 'lightbulb', '💨': 'wind', '🌈': 'rainbow', '💺': 'armchair', '🌙': 'moon', '☀': 'sun', '🎨': 'palette',
     '📦': 'package', '📁': 'folder', '🧊': 'box', '🌐': 'globe', '📄': 'file', '🗑': 'trash-2', '🧱': 'brick-wall',
     '💾': 'save', '✨': 'sparkles', '⬇': 'download', '⬆': 'upload', '⚠': 'triangle-alert', '⟳': 'refresh-cw',

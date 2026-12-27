@@ -1,22 +1,18 @@
 ## Neu in dieser Version / What's new
 
 **🇩🇪**
-- 🖋 **Tattoos** (neu): eigene Tattoos zeichnen oder aus Bildern, Schrift und 32 fertigen Motiven zusammensetzen und direkt auf den Körper ziehen. GTA-Tattoos lassen sich übernehmen, ändern oder ersetzen.
-- 💇 **Haare & Bärte** (neu): Frisuren in 3D formen und schneiden, Bärte, Augenbrauen und Haaransätze direkt ins Gesicht malen, alle Haarfarben in der Vorschau.
-- 🏝 **Inseln** (neu): eigene Insel erzeugen, formen und frei auf der Karte platzieren. Auf der Minimap erscheint nur ein Symbol.
-- 💡 **Scheinwerfer & Lichter** (Fahrzeuge): Lichtpunkte, Auspuff, Neon und Sitze richtig setzen, Lichtfarbe und Reichweite einstellen (Farbe und Reichweite nur bei Addon-Fahrzeugen).
-- **Neues Design** mit Leiste links, dazu eine schnellere 3D-Ansicht.
+- 🩺 **Server-Check** (neu): Ordner `resources` auswählen und das Tool sucht nach Fehlern: zu große Texturen, doppelte Dateien und Namen, kaputte Dateien, doppelte Tuning- und Blaulicht-Nummern, Fehler in `fxmanifest.lua`, `server.cfg` und Meta-Dateien.
+- 🔧 Vieles lässt sich **mit einem Klick reparieren**, zum Beispiel zu große Texturen verkleinern. Vorher wird immer gesichert, und mit „Rückgängig“ holst du alles zurück.
+- 🌐 Geht auch **per SFTP**: vom Server laden, reparieren, nur das Geänderte wieder hochladen.
 
-*Alles ist im Tool geprüft, aber noch nicht im Spiel getestet. Bitte zuerst auf einem Testserver ausprobieren und Fehler unter „Issues“ melden. Zum Testen im Spiel: `/tattoo`, `/frisur`, `/bart`, `/haarfarbe` und `/insel`.*
+*Die Reparaturen sind im Tool geprüft, die reparierten Dateien aber noch nicht im Spiel. Bitte zuerst auf einem Testserver ausprobieren und Fehler unter „Issues“ melden. Verschlüsselte Dateien (Escrow) können nicht geprüft werden.*
 
 **🇬🇧**
-- 🖋 **Tattoos** (new): draw your own tattoos or combine images, lettering and 32 ready-made motifs, and drag them straight onto the body. GTA tattoos can be reused, edited or replaced.
-- 💇 **Hair & beards** (new): sculpt and cut hairstyles in 3D, paint beards, eyebrows and hairlines straight onto the face, preview all hair colours.
-- 🏝 **Islands** (new): generate and shape your own island and place it anywhere on the map. The minimap only shows an icon.
-- 💡 **Headlights & lights** (vehicles): reposition light points, exhaust, neon and seats, set light colour and range (colour and range for add-on vehicles only).
-- **New design** with a sidebar, plus a faster 3D view.
+- 🩺 **Server check** (new): pick your `resources` folder and the tool looks for problems: oversized textures, duplicate files and names, broken files, duplicate mod kit and siren IDs, mistakes in `fxmanifest.lua`, `server.cfg` and meta files.
+- 🔧 Many problems can be **fixed with one click**, for example shrinking oversized textures. A backup is always made first, and everything can be undone.
+- 🌐 Also works **via SFTP**: download from the server, fix, upload only what changed.
 
-*Everything was checked in the tool but not yet tested in the game. Please try it on a test server first and report problems under "Issues". Test commands: `/tattoo`, `/frisur` (hair), `/bart` (beard), `/haarfarbe` (hair colour) and `/insel` (island).*
+*The fixes were checked in the tool, but the repaired files have not been tested in the game yet. Please try them on a test server first and report problems under "Issues". Encrypted (escrow) files cannot be checked.*
 
 ---
 

@@ -22,6 +22,8 @@
   CreateShortCut "$SMPROGRAMS\GTA Tool - Tattoo Studio.lnk" "$INSTDIR\GTA Tool.exe" "--tattoo-studio" "$INSTDIR\GTA Tool.exe" 0
   CreateShortCut "$DESKTOP\GTA Tool - Hair Studio.lnk" "$INSTDIR\GTA Tool.exe" "--hair-studio" "$INSTDIR\GTA Tool.exe" 0
   CreateShortCut "$SMPROGRAMS\GTA Tool - Hair Studio.lnk" "$INSTDIR\GTA Tool.exe" "--hair-studio" "$INSTDIR\GTA Tool.exe" 0
+  CreateShortCut "$DESKTOP\GTA Tool - Server-Check.lnk" "$INSTDIR\GTA Tool.exe" "--check-studio" "$INSTDIR\GTA Tool.exe" 0
+  CreateShortCut "$SMPROGRAMS\GTA Tool - Server-Check.lnk" "$INSTDIR\GTA Tool.exe" "--check-studio" "$INSTDIR\GTA Tool.exe" 0
 !macroend
 
 !macro customUnInstall
@@ -31,6 +33,8 @@
   Delete "$SMPROGRAMS\GTA Tool - Tattoo Studio.lnk"
   Delete "$DESKTOP\GTA Tool - Hair Studio.lnk"
   Delete "$SMPROGRAMS\GTA Tool - Hair Studio.lnk"
+  Delete "$DESKTOP\GTA Tool - Server-Check.lnk"
+  Delete "$SMPROGRAMS\GTA Tool - Server-Check.lnk"
   Delete "$DESKTOP\GTA Tool - Weapon Studio.lnk"
   Delete "$SMPROGRAMS\GTA Tool - Weapon Studio.lnk"
   Delete "$DESKTOP\GTA Tool - Animal Studio.lnk"
