@@ -420,6 +420,40 @@ public static partial class WalkIn
         return res;
     }
 
+    /// <summary>
+    /// Sprossenfenster bestehen aus vielen kleinen Scheiben. Scheiben, die in derselben Ebene direkt nebeneinander oder übereinander
+    /// liegen, werden zu einem Fenster – sonst ginge nur jede zweite auf.
+    /// </summary>
+    static List<Opening> Panes(List<Opening> all)
+    {
+        const float Bar = 0.16f, MaxW = 3.2f, MaxH = 2.2f;
+        var res = all.Where(o => o.W >= 0.9f && o.H >= 0.6f).ToList();
+        var small = all.Where(o => o.W < 0.9f || o.H < 0.6f).Select(o => (o, area: o.W * o.H)).ToList();
+        for (bool again = true; again;)
+        {
+            again = false;
+            for (int i = 0; i < small.Count; i++)
+                for (int j = small.Count - 1; j > i; j--)
+                {
+                    var (a, b) = (small[i].o, small[j].o);
+                    var gap = b.P - a.P;
+                    if (Vector3.Dot(a.D, b.D) < 0.995f || Math.Abs(Vector3.Dot(gap, a.D)) > 0.08f) continue;
+                    var x = Vector3.Cross(-a.D, Vector3.UnitZ);
+                    float at = Vector3.Dot(gap, x), side = Math.Abs(at) - (a.W + b.W) / 2, up = Math.Max(gap.Z - a.H, -gap.Z - b.H);
+                    // nebeneinander auf gleicher Höhe oder übereinander an gleicher Stelle
+                    if (!(side <= Bar && up < -0.6f * Math.Min(a.H, b.H)) && !(up <= Bar && side < -0.6f * Math.Min(a.W, b.W))) continue;
+                    float u0 = Math.Min(-a.W / 2, at - b.W / 2), u1 = Math.Max(a.W / 2, at + b.W / 2), z0 = Math.Min(0, gap.Z), z1 = Math.Max(a.H, gap.Z + b.H);
+                    float area = small[i].area + small[j].area;
+                    if (u1 - u0 > MaxW || z1 - z0 > MaxH || area < (u1 - u0) * (z1 - z0) * 0.6f) continue;
+                    var mid = a.P + x * ((u0 + u1) / 2) + Vector3.UnitZ * z0;
+                    small[i] = (new Opening { Pos = new[] { mid.X, mid.Y, mid.Z }, Dir = a.Dir, W = u1 - u0, H = z1 - z0, Tex = a.Tex }, area);
+                    small.RemoveAt(j); again = true;
+                }
+        }
+        res.AddRange(small.Select(s => s.o));
+        return res;
+    }
+
     static object View(Opening o) => new { pos = o.Pos, dir = o.Dir, w = MathF.Round(o.W, 2), h = MathF.Round(o.H, 2), open = o.Open, auto = o.Auto, @double = o.Double };
 
     /// <summary>
@@ -482,6 +516,7 @@ public static partial class WalkIn
         }
         if (kind != "container" && doors != have) doors = Doubles(around, all, doors, kind == "haus");
         var windows = Painted(all, WindowTex, 0.3f, 3.2f, 0.25f, 1.6f).Where(d => Inside(d.o, 0.3f)).Select(d => d.o).ToList();
+        windows = Panes(windows);
         windows.RemoveAll(w => doors.Any(d => (new Vector2(d.P.X, d.P.Y) - new Vector2(w.P.X, w.P.Y)).Length() < d.W / 2 && w.P.Z < d.P.Z + d.H));
         Opening pick = null;
         if (dir != null)
@@ -544,13 +579,18 @@ public static partial class WalkIn
         public float Front { get; set; }
         public float Back { get; set; }
         public float Height { get; set; }
+        /// <summary>Drehung in Grad um den Ursprung des Tür-Raums (nur bei weiteren Räumen in schräg stehenden Flügeln).</summary>
+        public float Turn { get; set; }
     }
 
     const float Wall = 0.06f;
 
     /// <summary>Tür auf die Außenhaut setzen und den größten Raum suchen, der in die Hülle passt.</summary>
+    /// <summary>Etagen und Treppe, die von Hand eingerichtet sind und beim erneuten Messen bleiben sollen.</summary>
+    public class Kept { public List<RoomBox> Levels { get; set; } = new(); public StairBox Stairs { get; set; } public int Max { get; set; } }
+
     /// <summary>floors: gewünschte Etagen (0 = Vorschlag des Tools). room: von Hand geänderter Raum im Erdgeschoss (sonst null).</summary>
-    public static object Fit(Ctx c, Opening door, string doorType, string arch, int floors = 0, RoomBox room = null, List<Opening> windows = null)
+    public static object Fit(Ctx c, Opening door, string doorType, string arch, int floors = 0, RoomBox room = null, List<Opening> windows = null, Kept keep = null)
     {
         SizeToGtaDoor(c, door, doorType);
         Program.Progress("Innenraum wird eingemessen …");
@@ -581,7 +621,9 @@ public static partial class WalkIn
         }
         // Weitere Etagen: nur in geschlossenen Häusern
         var levels = new List<RoomBox>(); StairBox stairs = null; int most = 1;
-        if (house && !m.Rough && !m.NoRoof && !m.NoBack && m.Top > 4.4f && m.Room.Height <= 3.6f)
+        bool held = house && room != null && keep != null;
+        if (held && keep.Max > 0) most = keep.Max;
+        else if (house && !m.Rough && !m.NoRoof && !m.NoBack && m.Top > 4.4f && m.Room.Height <= 3.6f)
         {
             Program.Progress("Etagen werden gezählt …");
             float hw = m.Door.W / 2;
@@ -608,7 +650,7 @@ public static partial class WalkIn
             // Vorschlag: höchstens drei Etagen, und nur solche, die den Platz für die Treppe wert sind
             int want = floors > 0 ? Math.Min(floors, stack.Count + 1) : 1;
             if (floors <= 0) while (want < Math.Min(stack.Count + 1, 3) && Area(stack[want - 1]) > Math.Max(20, Area(m.Room) * 0.5f)) want++;
-            if (want > 1)
+            if (want > 1 && !held)
             {
                 levels = stack.Take(want - 1).ToList();
                 m.Room.Height = height;
@@ -616,6 +658,13 @@ public static partial class WalkIn
                 var toDoor = Matrix.Invert(m.Frame);
                 stairs = PlaceStairs(m.Room, levels[^1], height + Slab, hw, windows?.Select(w => Vector3.TransformCoordinate(w.P, toDoor)).Where(w => w.Z > -1 && w.Z < want * (height + Slab)).ToList());
             }
+        }
+        if (held)
+        {
+            // Von Hand eingerichtet: Etagen und Treppe bleiben, gemessen wird höchstens, wie viele Etagen möglich wären
+            levels = keep.Levels ?? new(); stairs = levels.Count > 0 ? keep.Stairs : null;
+            if (stairs == null) levels = new();
+            most = Math.Max(most, levels.Count + 1);
         }
         var core = stairs?.Rect(m.Room.Height + Slab);
         return new

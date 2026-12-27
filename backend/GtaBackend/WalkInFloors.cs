@@ -74,7 +74,6 @@ public static partial class WalkIn
                         best = (score, a, b, c, d); break;
                     }
         if (best.score == 0) return null;
-        static float Cm(float v) => MathF.Round(v, 2);
         var r = new RoomBox
         {
             Left = best.a == 0 ? below.Left : Cm(-X(best.a) - Wall), Right = best.b == nx - 1 ? below.Right : Cm(X(best.b) - Wall),
@@ -139,13 +138,16 @@ public static partial class WalkIn
         p.Levels = p.Levels.Take(p.Floors - 1).ToList();
         if (p.Room.Height > 3.6f) throw new UserError("Mit mehreren Etagen darf ein Raum höchstens 3,60 m hoch sein.");
         var below = p.Room;
-        foreach (var l in p.Levels)
+        // Mit weiteren Räumen darf eine Etage auch neben dem Hauptraum darunter liegen, nur das Treppenhaus muss überall hineinpassen
+        bool free = p.Extras is { Count: > 0 };
+        if (free) foreach (var l in p.Levels) l.Height = p.Room.Height;
+        else foreach (var l in p.Levels)
         {
             l.Left = Math.Min(l.Left, below.Left); l.Right = Math.Min(l.Right, below.Right); l.Front = Math.Max(l.Front, below.Front); l.Back = Math.Min(l.Back, below.Back); l.Height = p.Room.Height;
             below = l;
         }
         var (x0, x1, y0, y1) = p.Stairs.Rect(Pitch(p), -0.02f);
-        if (x0 < -below.Left || x1 > below.Right || y0 < below.Front || y1 > below.Back) throw new UserError("Die Treppe passt nicht in die oberste Etage. Bitte weniger Etagen nehmen oder den Raum größer machen.");
+        if (Levels(p).Any(l => x0 < -l.Left || x1 > l.Right || y0 < l.Front || y1 > l.Back)) throw new UserError("Die Treppe passt nicht in jede Etage. Bitte weniger Etagen nehmen oder den Raum mit der Treppe größer machen.");
     }
 
     // ================================================================== Treppe bauen

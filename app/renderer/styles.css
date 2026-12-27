@@ -565,12 +565,50 @@ pre.code {
 /* Wohnwagen begehbar machen */
 .modal.walk { width: min(1180px, 100%); }
 .walk-grid.split { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 14px; }
-.walk-panel { max-height: 500px; overflow: auto; padding-right: 6px; }
+.walk-panel { max-height: 520px; overflow: hidden auto; padding-right: 6px; }
+.walk-panel .btn { white-space: normal; text-align: left; }
 .walk-panel:empty { display: none; }
 .walk-panel h4 { margin: 14px 0 6px; }
 .walk-panel .pos-row { margin-bottom: 7px; }
 .walk-panel select { min-width: 0; width: 100%; }
 .walk-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; }
+
+.walk-stage { position: relative; min-width: 0; }
+.walk-planbox { position: absolute; inset: 0; background: #0d1119; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.walk-planbar { position: absolute; left: 10px; top: 10px; right: 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; z-index: 1; pointer-events: none; }
+.walk-planbar > * { pointer-events: auto; }
+.walk-planbar .btn { background: var(--panel-2); }
+.walk-seg button { white-space: nowrap; }
+.walk-help { margin: 0 0 10px; padding-left: 18px; line-height: 1.55; }
+.walk-panel input.num { width: 100%; min-width: 0; }
+.walk-plan { width: 100%; height: 100%; display: block; cursor: crosshair; user-select: none; touch-action: none; }
+.walk-plan .house { fill: #263044; }
+.walk-plan .body { fill: color-mix(in srgb, #35b6ff 24%, transparent); stroke: #35b6ff; stroke-width: 2; cursor: move; }
+.walk-plan .main .body { fill: color-mix(in srgb, #c45cff 26%, transparent); stroke: #c45cff; cursor: pointer; }
+.walk-plan .sel .body { fill: color-mix(in srgb, var(--accent) 30%, transparent); stroke: var(--accent); stroke-width: 3; }
+.walk-plan .label { pointer-events: none; }
+.walk-plan text { fill: var(--text); text-anchor: middle; font-family: var(--font); font-size: 11px; pointer-events: none; }
+.walk-plan .sub, .walk-plan .scale text { fill: var(--muted); }
+.walk-plan .edge { stroke: transparent; stroke-width: 12; }
+.walk-plan .edge:hover { stroke: color-mix(in srgb, #fff 30%, transparent); }
+.walk-plan .edge.ew, .walk-plan .grip.ew { cursor: ew-resize; }
+.walk-plan .edge.ns, .walk-plan .grip.ns { cursor: ns-resize; }
+.walk-plan .grip { fill: #fff; stroke: var(--accent); stroke-width: 2; }
+.walk-plan .new { fill: color-mix(in srgb, var(--accent) 25%, transparent); stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; }
+.walk-plan .link { cursor: pointer; }
+.walk-plan .link .hit { stroke: transparent; stroke-width: 14; }
+.walk-plan .link .bar { stroke-width: 5; }
+.walk-plan .link .dot { stroke: #0d1119; stroke-width: 1.5; }
+.walk-plan .offen .bar { stroke: #45d19a; } .walk-plan .offen .dot, .walk-plan .offen .gap { fill: #45d19a; }
+.walk-plan .durchgang .bar { stroke: #f3e05a; } .walk-plan .durchgang .dot, .walk-plan .durchgang .gap { fill: #f3e05a; }
+.walk-plan .tuer .bar { stroke: #ffb02e; } .walk-plan .tuer .dot, .walk-plan .tuer .gap { fill: #ffb02e; }
+.walk-plan .tuer .leaf { stroke: #ffb02e; stroke-width: 2.5; }
+.walk-plan .wand .bar { stroke: #8792ab; stroke-width: 3; } .walk-plan .wand .dot, .walk-plan .wand .gap { fill: #8792ab; }
+.walk-plan .link.sel .dot, .walk-plan .link:hover .dot { stroke: #fff; stroke-width: 3; }
+.walk-plan .stairs { pointer-events: none; } .walk-plan .stairs rect { fill: color-mix(in srgb, #ffd23f 22%, transparent); stroke: #ffd23f; stroke-width: 1.5; }
+.walk-plan .window { stroke: #8fd3ff; stroke-width: 4; pointer-events: none; }
+.walk-plan .front line { stroke: #34e07a; stroke-width: 6; } .walk-plan .front text { fill: #34e07a; }
+.walk-plan .scale line { stroke: var(--muted); stroke-width: 2; } .walk-plan .scale text { text-anchor: start; }
 
 /* ---------- Animal Studio ---------- */
 .animal-new { display: grid; grid-template-columns: 220px 1fr; gap: 16px; }

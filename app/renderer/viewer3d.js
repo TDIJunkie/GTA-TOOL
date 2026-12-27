@@ -1511,7 +1511,14 @@ function worldMark(m) {
     // Erdgeschoss, darüber die weiteren Etagen (0,30 m Decke dazwischen) und das Treppenhaus
     const pitch = m.room.height + 0.3, all = [m.room, ...(m.levels || [])];
     all.forEach((r, k) => place(box(-r.left, r.right, r.front, r.back, k * pitch, k * pitch + m.room.height, 0xc026ff, all.length > 1 ? 0.08 : 0.13, true), m.door));
-    if (m.stairs && all.length > 1) { const [x0, x1, y0, y1] = m.stairs.rect; place(box(x0, x1, y0, y1, 0, (all.length - 1) * pitch + 1, 0xffd23f, 0.22, true), m.door); }
+    if (m.stairs && m.stairs.rect && all.length > 1) { const [x0, x1, y0, y1] = m.stairs.rect; place(box(x0, x1, y0, y1, 0, (all.length - 1) * pitch + 1, 0xffd23f, 0.22, true), m.door); }
+    // Weitere Räume, in schräg stehenden Flügeln um die Haustür gedreht
+    for (const x of m.extras || []) {
+      const g = new THREE.Group(), b = box(-x.left, x.right, x.front, x.back, x.level * pitch, x.level * pitch + x.height, 0x35b6ff, 0.09, true);
+      b.rotation.y = ((x.turn || 0) * Math.PI) / 180;
+      g.add(b);
+      place(g, m.door);
+    }
   }
   scene.add(worldMarks);
 }

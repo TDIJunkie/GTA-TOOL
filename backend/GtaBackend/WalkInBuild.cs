@@ -31,6 +31,8 @@ public static partial class WalkIn
         public List<RoomBox> Levels { get; set; } = new();  // Etagen über dem Erdgeschoss
         public StairBox Stairs { get; set; }
         public List<string> Furniture { get; set; } = new();  // Einrichtung je Etage, leer = keine
+        public List<Extra> Extras { get; set; } = new();      // weitere Räume (WalkInRooms.cs)
+        public List<Link> Links { get; set; } = new();        // Verbindungen zwischen den Räumen
     }
 
     const string PlanDir = "begehbar";
@@ -56,9 +58,10 @@ public static partial class WalkIn
     class Side
     {
         public Vector3 Out;
-        public Matrix ToDoor, FromDoor;
+        public Matrix ToRoom, ToDoor, FromDoor;      // ToRoom: in die (evtl. gedrehten) Achsen des Raums
         public float U0, U1, Wall, Far;
         public int Level;            // Etage, 0 = unten
+        public Cell C;               // zu diesem Raum gehört die Wand
         public float Z0, Z1;         // Boden und Decke
         public List<Hole> Holes = new();
     }
@@ -68,6 +71,9 @@ public static partial class WalkIn
         public Side S;
         public float U0, U1, Z0, Z1, Skin;
         public bool Door;
+        public bool Pass, Open, Far;      // Öffnung zum Nachbarraum · ohne Türrahmen, über die ganze Breite · gehört zur Wand gegenüber (die Laibung baut die andere Seite)
+        public float S0, S1;         // Durchgang: Tiefe an beiden Enden (Wand des Nachbarraums)
+        public Link L;
         public Cut C;
         public Matrix FromWorld;      // Welt → Wand-Raum
         public float MidU => (U0 + U1) / 2;
@@ -80,8 +86,9 @@ public static partial class WalkIn
         {
             Vector3 y = -o, x = Vector3.Cross(y, Vector3.UnitZ);
             var m = new Matrix(x.X, x.Y, x.Z, 0, y.X, y.Y, y.Z, 0, 0, 0, 1, 0, 0, 0, 0, 1);
-            var s = new Side { Out = o, ToDoor = m, FromDoor = Matrix.Invert(m) };
-            Vector3 a = Vector3.TransformCoordinate(new Vector3(-r.Left, r.Front, 0), s.FromDoor), b = Vector3.TransformCoordinate(new Vector3(r.Right, r.Back, 0), s.FromDoor);
+            var turn = TurnOf(r); var back = Matrix.Invert(m);
+            var s = new Side { Out = Vector3.TransformNormal(o, turn), ToRoom = m, ToDoor = m * turn, FromDoor = Matrix.Invert(m * turn) };
+            Vector3 a = Vector3.TransformCoordinate(new Vector3(-r.Left, r.Front, 0), back), b = Vector3.TransformCoordinate(new Vector3(r.Right, r.Back, 0), back);
             s.Z1 = r.Height;
             s.U0 = Math.Min(a.X, b.X); s.U1 = Math.Max(a.X, b.X); s.Wall = Math.Min(a.Y, b.Y); s.Far = Math.Max(a.Y, b.Y);
             res.Add(s);
@@ -95,7 +102,8 @@ public static partial class WalkIn
         var frame = Frame(p.Door.P, p.Door.D);
         var toDoor = Matrix.Invert(frame);
         float pitch = Pitch(p);
-        var sides = Levels(p).SelectMany((l, k) => Sides(l).Select(s => { s.Level = k; s.Z0 = k * pitch; s.Z1 = s.Z0 + p.Room.Height; return s; })).ToList();
+        var sides = Cells(p).SelectMany(k => Sides(k.Box).Select(s => { s.C = k; s.Level = k.Level; s.Z0 = k.Z0; s.Z1 = k.Z0 + k.Height; return s; })).ToList();
+        float reach = FarOf(p);
         var soups = new Dictionary<Vector3, List<Tri>>();
         var core = p.Stairs?.Rect(pitch, CoreWall + 0.05f);
         var hull = ents.Where(e => !e.Big && !Loose(e, p)).ToList();
@@ -106,6 +114,23 @@ public static partial class WalkIn
             s.Holes.Add(h);
         }
         Add(sides[0], new Hole { Door = true, U0 = -p.Door.W / 2, U1 = p.Door.W / 2, Z0 = 0, Z1 = p.Door.H, Skin = 0 });
+        // Durchgänge: Die Wand von A bekommt die ganze Laibung bis zur Wand von B, dort ist nur das Loch
+        foreach (var l in p.Links ?? new())
+        {
+            Side a = sides.Where(x => x.C.Id == l.A).ElementAtOrDefault(l.Sa), b = sides.Where(x => x.C.Id == l.B).ElementAtOrDefault(l.Sb);
+            if (l.Kind == "wand" || a == null || b == null || l.U1 - l.U0 < 0.1f) continue;
+            float high = Math.Min(l.H, Math.Min(a.Z1 - a.Z0, b.Z1 - b.Z0));
+            foreach (var h in new[]
+            {
+                new Hole { S = a, U0 = Math.Max(l.U0, a.U0), U1 = Math.Min(l.U1, a.U1), Skin = a.Wall - Math.Max(l.G0, l.G1), S0 = a.Wall - l.G0, S1 = a.Wall - l.G1 },
+                new Hole { S = b, U0 = Math.Max(l.V0, b.U0), U1 = Math.Min(l.V1, b.U1), Skin = b.Wall, S0 = b.Wall, S1 = b.Wall, Far = true },
+            })
+            {
+                h.Pass = true; h.Open = l.Kind == "offen"; h.L = l; h.Z0 = h.S.Z0; h.Z1 = h.S.Z0 + high;
+                Add(h.S, h);
+                h.C.Min.Y = h.Skin - 0.01f;
+            }
+        }
         int skipped = 0, many = 0;
         // Je Etage höchstens so viele (jedes Fenster ist ein eigenes Portal), die größten zuerst
         int most = p.Floors > 4 ? 6 : 12;
@@ -116,24 +141,32 @@ public static partial class WalkIn
             int level = p.Floors > 1 ? (int)MathF.Floor(mid.Z / pitch) : 0;
             if (level < 0 || level >= Math.Max(1, p.Floors)) continue;      // liegt über den Etagen oder im Keller
             var s = sides.Where(x => x.Level == level).OrderByDescending(x => Vector3.Dot(x.Out, n)).First();
+            if (p.Extras is { Count: > 0 })
+            {
+                // Mehrere Räume: die Wand, die gleich hinter dem Fenster liegt
+                var foot = Vector3.TransformCoordinate(w.P, toDoor);
+                s = sides.Where(x => x.Level == level && Vector3.Dot(x.Out, n) >= 0.97f).Select(x => (x, q: Vector3.TransformCoordinate(foot, x.FromDoor)))
+                    .Where(k => k.q.X > k.x.U0 && k.q.X < k.x.U1 && k.x.Wall - k.q.Y is > -0.3f and < 1.6f).OrderBy(k => Math.Abs(k.x.Wall - k.q.Y)).Select(k => k.x).FirstOrDefault();
+                if (s == null) { skipped++; continue; }
+            }
             if (Vector3.Dot(s.Out, n) < 0.97f) { skipped++; continue; }
             var at = Vector3.TransformCoordinate(Vector3.TransformCoordinate(w.P, toDoor), s.FromDoor);
             float u0 = Math.Max(at.X - w.W / 2, s.U0 + 0.04f), u1 = Math.Min(at.X + w.W / 2, s.U1 - 0.04f), z0 = Math.Max(at.Z, s.Z0 + 0.1f), z1 = Math.Min(at.Z + w.H, s.Z1 - 0.05f);
             if (u1 - u0 < 0.2f || z1 - z0 < 0.2f || s.Holes.Any(h => u0 < h.U1 + 0.05f && u1 > h.U0 - 0.05f && z0 < h.Z1 + 0.05f && z1 > h.Z0 - 0.05f)) { skipped++; continue; }
-            if (core is { } k)
+            if (core is { } k && s.C.Main)
             {
                 // Dahinter steht die Treppe
                 Vector3 a = Vector3.TransformCoordinate(new Vector3(u0, s.Wall, 0), s.ToDoor), b = Vector3.TransformCoordinate(new Vector3(u1, s.Wall + 0.5f, 0), s.ToDoor);
                 if (Math.Max(a.X, b.X) > k.x0 && Math.Min(a.X, b.X) < k.x1 && Math.Max(a.Y, b.Y) > k.y0 && Math.Min(a.Y, b.Y) < k.y1) { skipped++; continue; }
             }
-            if (sides.Where(x => x.Level == level).Sum(x => x.Holes.Count(h => !h.Door)) >= most) { many++; continue; }
-            if (!soups.TryGetValue(s.Out, out var soup)) soups[s.Out] = soup = Soup(hull, toDoor * s.FromDoor, Reach_, up: p.Floors * pitch + 2);
+            if (sides.Where(x => x.Level == level).Sum(x => x.Holes.Count(h => !h.Door && !h.Pass)) >= most) { many++; continue; }
+            if (!soups.TryGetValue(s.Out, out var soup)) soups[s.Out] = soup = Soup(hull, toDoor * s.FromDoor, reach, up: p.Floors * pitch + 3);
             float skin = Pick(Steps(u0 + 0.05f, u1 - 0.05f, 0.2f).SelectMany(u => Steps(z0 + 0.05f, z1 - 0.05f, 0.2f).Select(z => Cast(soup, new Vector3(u, at.Y - 0.35f, z), Vector3.UnitY, 1, Facing.Against, out _) + at.Y - 0.35f)).ToList(), 0.1f);
             if (!float.IsFinite(skin) || skin > s.Wall - 0.01f || skin < s.Wall - 1.5f) {      // zu weit weg: das gäbe einen langen Schacht
                 skipped++; continue; }
             Add(s, new Hole { U0 = u0, U1 = u1, Z0 = z0, Z1 = z1, Skin = skin });
         }
-        if (skipped > 0) warnings.Add($"{skipped} Fenster liegen schräg, am Rand, weit vor der Raumwand, über der Tür oder hinter der Treppe und bleiben zu.");
+        if (skipped > 0) warnings.Add(p.Extras is { Count: > 0 } ? $"{(skipped == 1 ? "Ein Fenster liegt" : $"{skipped} Fenster liegen")} nicht an einer Raumwand (oder über einer Tür oder hinter der Treppe) und {(skipped == 1 ? "bleibt" : "bleiben")} zu." : $"{skipped} Fenster liegen schräg, am Rand, weit vor der Raumwand, über der Tür oder hinter der Treppe und bleiben zu.");
         if (many > 0) warnings.Add($"{many} kleinere Fenster bleiben zu – mehr als {most} je Etage würden das Spiel ausbremsen.");
         return sides;
     }
@@ -218,20 +251,21 @@ public static partial class WalkIn
             var frame = Frame(p.Door.P, p.Door.D);
             var toDoor = Matrix.Invert(frame);
             var r = p.Room;
-            float pitch = Pitch(p), tall = (p.Floors - 1) * pitch + r.Height;
-            var mid = Vector3.TransformCoordinate(new Vector3((r.Right - r.Left) / 2, (r.Front + r.Back) / 2, tall / 2), frame);
-            var ents = Near(c, mid, new Vector2(r.Left + r.Right, r.Back).Length() / 2 + 1.5f, tall / 2 + 1.5f, tall / 2 + 1.5f);
+            var all = Extent(p);
+            float pitch = Pitch(p), tall = all.top;
+            var mid = Vector3.TransformCoordinate(new Vector3((all.x0 + all.x1) / 2, (all.y0 + all.y1) / 2, tall / 2), frame);
+            var ents = Near(c, mid, new Vector2(all.x1 - all.x0, all.y1 - Math.Min(all.y0, 0)).Length() / 2 + 1.5f, tall / 2 + 1.5f, tall / 2 + 1.5f);
             var sides = Openings(p, ents, res.Warnings);
             // Je Etage ein Raum; bis auf die oberste reicht er durch die Decke hindurch
-            var roomCuts = Levels(p).Select((l, k) => new Cut { FromWorld = toDoor, Min = new Vector3(-l.Left, l.Front, k * pitch), Max = new Vector3(l.Right, l.Back, k == p.Floors - 1 ? k * pitch + r.Height : (k + 1) * pitch), Room = true }).ToList();
+            var roomCuts = Cells(p).Select(k => new Cut { FromWorld = toDoor * Matrix.Invert(TurnOf(k.Box)), Min = new Vector3(-k.Box.Left, k.Box.Front, k.Z0), Max = new Vector3(k.Box.Right, k.Box.Back, !k.Main || k.Level == p.Floors - 1 ? k.Z0 + k.Height : k.Z0 + pitch), Room = true }).ToList();
             var cuts = sides.SelectMany(s => s.Holes).Select(h => h.C).Concat(roomCuts).ToList();
             // Gleich hinter Tür und Fenstern darf nichts vom Original stehen bleiben (schräge Innenflächen, Schürzen …)
             cuts.AddRange(sides.SelectMany(s => s.Holes).Select(h => new Cut { FromWorld = h.FromWorld, Min = new Vector3(h.U0, h.C.Max.Y, h.Z0), Max = new Vector3(h.U1, h.C.Max.Y + 0.6f, h.Z1) }).ToList());
             colCuts.AddRange(cuts.Where(k => !k.Room).Select(k => new Cut { FromWorld = k.FromWorld, Min = k.Min - new Vector3(0.02f, 0.05f, 0), Max = k.Max + new Vector3(0.02f, 0, 0.02f) }));
-            colCuts.AddRange(roomCuts.Select(k => new Cut { FromWorld = toDoor, Min = k.Min, Max = k.Max }));
+            colCuts.AddRange(roomCuts.Select(k => new Cut { FromWorld = k.FromWorld, Min = k.Min, Max = k.Max }));
             colCuts.Add(InFront(sides[0].Holes[0].C));
             res.Sides[p] = sides; res.Pieces[p] = new(); res.Items[p] = new();
-            res.Skin[p] = Soup(ents.Where(e => !e.Big && !Loose(e, p)), toDoor, Reach_, up: tall + 2);
+            res.Skin[p] = Soup(ents.Where(e => !e.Big && !Loose(e, p)), toDoor, FarOf(p), up: tall + 2);
             var main = ents.Where(e => e.Name.Equals(p.Arch, StringComparison.OrdinalIgnoreCase)).ToList();
             res.Lod[p] = main.Select(e => e.D.lodDist).DefaultIfEmpty(0).Max();
             foreach (var e in ents)
@@ -482,7 +516,7 @@ public static partial class WalkIn
         var y = new YtypFile(); y.Load(ytyp);
         var x = XDocument.Parse(MetaXml.GetXml(y, out _));
         var list = x.Root.Element("archetypes");
-        var own = new System.Text.RegularExpressions.Regex($"^{System.Text.RegularExpressions.Regex.Escape(plan)}_(a\\d+|e\\d+|door2?|stufen)$");
+        var own = new System.Text.RegularExpressions.Regex($"^{System.Text.RegularExpressions.Regex.Escape(plan)}_(a\\d+|e\\d+|r\\d+|door2?|stufen)$");
         list.Elements("Item").Where(i => own.IsMatch((string)i.Element("name") ?? "")).Remove();
         list.Add(items.Select(i => new XElement(i)));
         var doc = new XmlDocument(); doc.LoadXml(x.ToString());
@@ -518,6 +552,7 @@ public static partial class WalkIn
             foreach (var leaf in new[] { "_door.ydr", "_door2.ydr" }) if (!inside.files.ContainsKey(plan.Name + leaf)) Drop(sessionDir, plan.Name + leaf, backupDir);
             if (!inside.files.ContainsKey(plan.Name + "_stufen.ydr")) Drop(sessionDir, plan.Name + "_stufen.ydr", backupDir);
             for (int k = 2; k <= MaxFloors; k++) if (!inside.files.ContainsKey($"{plan.Name}_e{k}.ydr")) Drop(sessionDir, $"{plan.Name}_e{k}.ydr", backupDir);
+            for (int k = 1; k <= MaxExtras; k++) if (!inside.files.ContainsKey($"{plan.Name}_r{k}.ydr")) Drop(sessionDir, $"{plan.Name}_r{k}.ydr", backupDir);
             WriteOutside(sessionDir, plans, o, st, backupDir, plan, inside.items);
             Directory.CreateDirectory(Dir(sessionDir));
             File.WriteAllText(Path.Combine(Dir(sessionDir), plan.Name + ".plan.json"), JsonSerializer.Serialize(plan, Json));
@@ -531,19 +566,22 @@ public static partial class WalkIn
     static int Furnish_(Ctx c, string sessionDir, Plan plan, Plan before, string backupDir, List<string> warnings)
     {
         static string Of(Plan p, int i) => p?.Furniture != null && i < p.Furniture.Count ? p.Furniture[i] ?? "" : "";
-        static string Shape(Plan p) => JsonSerializer.Serialize(new { p.Room, p.Door, p.Levels, p.Stairs });
+        static string Shape(Plan p) => JsonSerializer.Serialize(new { p.Room, p.Door, p.Levels, p.Stairs, x = p.Extras?.Count > 0 ? Cells(p).Where(k => k.X != null).Select(k => new { k.No, k.Id, k.Box.Left, k.Box.Right, k.Box.Front, k.Box.Back, k.Box.Turn, k.Height }) : null, l = p.Extras?.Count > 0 ? p.Links?.Select(l => new { l.Kind, l.Pts }) : null });
         bool moved = before != null && Shape(before) != Shape(plan);
-        int n = 0, floors = 1 + (plan.Levels?.Count ?? 0);
+        int n = 0;
+        var cells = Cells(plan); int floors = cells.Count;
+        // Möbel eines gelöschten Raums nicht in den Nachbarraum mitnehmen
+        bool lost = before?.Extras?.Any(x => !string.IsNullOrEmpty(x.Furniture) && !(plan.Extras ?? new()).Any(y => y.Id == x.Id)) == true;
         for (int i = 0; i < floors; i++)
         {
-            string now = Of(plan, i), was = Of(before, i);
-            if (now == was && (now == "" || !moved)) continue;
+            string now = cells[i].X is { } own ? own.Furniture ?? "" : Of(plan, i), was = cells[i].X != null ? before?.Extras?.FirstOrDefault(x => x.Id == cells[i].Id)?.Furniture ?? "" : Of(before, i);
+            if (now == was && (now == "" ? !lost : !moved)) continue;
             string key = $"stream/{plan.Name}.ytyp|{plan.Name}";
             try { n += Furnish.Place(sessionDir, key, i + 1, now, 2, 1 + i, c.Props, backupDir).added; }
             catch (Exception ex)
             {
                 if (ex is not UserError) Program.Log($"Einrichtung: {ex}");
-                warnings.Add((floors > 1 ? $"Einrichtung in Etage {i + 1}: " : "Einrichtung: ") + (ex is UserError ? ex.Message : "Das hat nicht geklappt. Bitte im MLO Studio unter „Einrichten“ noch einmal versuchen."));
+                warnings.Add((floors > 1 ? $"Einrichtung in „{cells[i].X?.Name ?? cells[i].Name}“: " : "Einrichtung: ") + (ex is UserError ? ex.Message : "Das hat nicht geklappt. Bitte im MLO Studio unter „Einrichten“ noch einmal versuchen."));
                 if (was != "") Furnish.Place(sessionDir, key, i + 1, "", 2, 1, c.Props, backupDir);      // die alte passt nicht mehr zum neuen Raum
             }
         }
@@ -562,7 +600,7 @@ public static partial class WalkIn
             var st = LoadState(sessionDir);
             var o = CutOutside(c, sessionDir, plans, st, tmp);
             WriteOutside(sessionDir, plans, o, st, backupDir, null, null);
-            foreach (var f in new[] { ".ytyp", MloPack.MapSuffix + ".ymap", OwnMap.Suffix + ".ymap", "_shell.ydr", ".ybn", MloPack.ExtraSuffix + ".ybn", "_door.ydr", "_door2.ydr", "_stufen.ydr" }.Concat(Enumerable.Range(2, MaxFloors - 1).Select(k => $"_e{k}.ydr"))) Drop(sessionDir, name + f, backupDir);
+            foreach (var f in new[] { ".ytyp", MloPack.MapSuffix + ".ymap", OwnMap.Suffix + ".ymap", "_shell.ydr", ".ybn", MloPack.ExtraSuffix + ".ybn", "_door.ydr", "_door2.ydr", "_stufen.ydr" }.Concat(Enumerable.Range(2, MaxFloors - 1).Select(k => $"_e{k}.ydr")).Concat(Enumerable.Range(1, MaxExtras).Select(k => $"_r{k}.ydr"))) Drop(sessionDir, name + f, backupDir);
             File.Delete(Path.Combine(Dir(sessionDir), name + ".plan.json"));
             return new { ok = true, warnings = o.Warnings.Distinct().ToList() };
         }
@@ -617,7 +655,7 @@ public static partial class WalkIn
     /// <summary>Tür, Stufen und obere Etagen eines anderen Plans bleiben, wie sie sind.</summary>
     static IEnumerable<XElement> OwnItems(byte[] ytyp, string plan)
     {
-        var own = new[] { "_door", "_door2", "_stufen" }.Concat(Enumerable.Range(2, MaxFloors - 1).Select(k => $"_e{k}")).Select(x => plan + x).ToHashSet();
+        var own = new[] { "_door", "_door2", "_stufen" }.Concat(Enumerable.Range(2, MaxFloors - 1).Select(k => $"_e{k}")).Concat(Enumerable.Range(1, MaxExtras).Select(k => $"_r{k}")).Select(x => plan + x).ToHashSet();
         foreach (var n in own) JenkIndex.Ensure(n);
         var y = new YtypFile(); y.Load(ytyp);
         return XDocument.Parse(MetaXml.GetXml(y, out _)).Root.Element("archetypes").Elements("Item").Where(i => own.Contains((string)i.Element("name") ?? "")).ToList();
@@ -632,6 +670,7 @@ public static partial class WalkIn
         if (p.Door.H > r.Height) throw new UserError($"Die Tür ({p.Door.H:0.00} m) ist höher als der Raum ({r.Height:0.00} m).");
         r.Left = Math.Max(r.Left, p.Door.W / 2 + 0.02f); r.Right = Math.Max(r.Right, p.Door.W / 2 + 0.02f); r.Front = Math.Max(r.Front, 0.03f);
         CheckFloors(p);
+        CheckRooms(c, p);
     }
 
     static (string name, Vector3 min, Vector3 size)? GtaDoor(Ctx c, string type)

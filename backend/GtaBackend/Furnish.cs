@@ -211,11 +211,19 @@ public static class Furnish
         if ((mx.X - mn.X) * (mx.Y - mn.Y) > 4000) throw new UserError("Dieser Raum ist zu groß zum Einrichten.");
         var sp = new Space();
         var raw = new List<(Vector3 a, Vector3 b, Vector3 c)>();
+        // Begehbar gemachte Gebäude mit mehreren Räumen: genauer Umriss, sonst zählt bei schrägen Räumen die Terrasse nebenan mit
+        var own = WalkIn.OutlineOf(sessionDir, Mlo.ArchName(m._BaseArchetypeDef.name), room);
+        var back = own is { } mine ? Matrix.Invert(mine.toRoom) : Matrix.Identity;
         void Take(Vector3 a, Vector3 b, Vector3 c)
         {
             Vector3 lo = Vector3.Min(a, Vector3.Min(b, c)), hi = Vector3.Max(a, Vector3.Max(b, c));
             if (hi.X < mn.X - 0.4f || lo.X > mx.X + 0.4f || hi.Y < mn.Y - 0.4f || lo.Y > mx.Y + 0.4f || hi.Z < mn.Z - 0.6f || lo.Z > mx.Z + 0.3f) return;
-            raw.Add((a, b, c));
+            if (own is not { } area) { raw.Add((a, b, c)); return; }
+            const float Rim = 0.08f;
+            var p = new List<Vector3> { a, b, c }.Select(v => Vector3.TransformCoordinate(v, area.toRoom)).ToList();
+            p = Clip(Clip(Clip(Clip(p, 0, -area.box.Left - Rim, true), 0, area.box.Right + Rim, false), 1, area.box.Front - Rim, true), 1, area.box.Back + Rim, false);
+            p = p.Select(v => Vector3.TransformCoordinate(v, back)).ToList();
+            for (int i = 2; i < p.Count; i++) raw.Add((p[0], p[i - 1], p[i]));
         }
 
         // ---- Kollision des Pakets (im Raum des Interiors oder in Weltkoordinaten)
@@ -279,7 +287,7 @@ public static class Furnish
             float max = bins.Values.Max(b => b.area);
             return max < 1.5f ? float.NaN : bins.Where(b => b.Value.area > max * 0.5f).OrderBy(b => b.Key).Last().Value.z;
         }
-        float z0 = FloorOf(false);
+        float z0 = own is { } exact && raw.Count > 0 ? exact.floor : FloorOf(false);
         if (float.IsNaN(z0)) z0 = FloorOf(true);
         if (float.IsNaN(z0))
         {

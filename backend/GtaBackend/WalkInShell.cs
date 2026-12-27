@@ -81,13 +81,15 @@ public static partial class WalkIn
         var skin = o.Skin[p];
         var origin = new Vector3((r.Right - r.Left) / 2, (r.Front + r.Back) / 2, 0);     // Tür-Raum → Interior: nur verschieben
         Vector3 ToMlo(Vector3 v, Side s) => (s == null ? v : Vector3.TransformCoordinate(v, s.ToDoor)) - origin;
-        Vector3 Turn(Vector3 v, Side s) => Vector3.TransformNormal(v, s.ToDoor);
-        var wall = WallKinds.GetValueOrDefault(p.Walls ?? "", WallKinds["tapete"]);
-        var floor = FloorKinds.GetValueOrDefault(p.Floor ?? "", FloorKinds["lino"]);
+        // Beim Bauen eines Raums: in seinen eigenen Achsen (ein gedrehter Raum wird erst zum Schluss gedreht)
+        Vector3 ToRoom(Vector3 v, Side s) => Vector3.TransformCoordinate(v, s.ToRoom) - origin;
+        Vector3 Turn(Vector3 v, Side s) => Vector3.TransformNormal(v, s.ToRoom);
+        Matrix spin = Matrix.Identity;
+        Vector3 Spun(Vector3 v) => Vector3.TransformCoordinate(v + origin, spin) - origin;
         var ceil = CeilingKinds.GetValueOrDefault(p.Ceiling ?? "", CeilingKinds["putz"]);
-        var levels = Levels(p);
+        var cells = Cells(p);
         float pitch = Pitch(p);
-        int floors = levels.Count;
+        int floors = p.Floors;
         var core = p.Stairs?.Rect(pitch);
         float lod = Math.Clamp(o.Lod[p] + 20, 100, 500);
 
@@ -95,8 +97,8 @@ public static partial class WalkIn
         void Solid(Vector3 a, Vector3 z, int sound, int room, bool stairs = false)
         {
             if (z.X - a.X < 0.01f || z.Y - a.Y < 0.01f || z.Z - a.Z < 0.01f) return;
-            var m = (a + z) / 2 - origin; var s = z - a;
-            parts.Add(new Collision.Part { Type = "box", Center = new[] { m.X, m.Y, m.Z }, Rot = new[] { 0f, 0, 0, 1 }, Size = new[] { s.X, s.Y, s.Z }, Material = sound, Stairs = stairs, Room = room });
+            var m = Spun((a + z) / 2 - origin); var s = z - a; var q = Quaternion.RotationMatrix(spin);
+            parts.Add(new Collision.Part { Type = "box", Center = new[] { m.X, m.Y, m.Z }, Rot = new[] { q.X, q.Y, q.Z, q.W }, Size = new[] { s.X, s.Y, s.Z }, Material = sound, Stairs = stairs, Room = room });
         }
         // Liegende Platte; hole = Öffnung für die Treppe
         void Plate(Vector3 a, Vector3 z, int sound, int room, bool hole)
@@ -108,24 +110,34 @@ public static partial class WalkIn
         var extras = new List<object>();
         var rooms = new List<(string name, float[] min, float[] max)>();
 
-        for (int k = 0; k < floors; k++)
+        foreach (var cell in cells)
         {
-            var lv = levels[k];
-            var mine = sides.Where(s => s.Level == k).ToList();
-            float z0 = k * pitch, z1 = z0 + r.Height;
+            var lv = cell.Box;
+            int k = cell.Level, no = cell.No;
+            var mine = sides.Where(s => s.C.Id == cell.Id).ToList();
+            float z0 = cell.Z0, z1 = z0 + cell.Height;
+            spin = TurnOf(lv);
+            var wall = WallKinds.GetValueOrDefault(string.IsNullOrEmpty(cell.Walls) ? p.Walls ?? "" : cell.Walls, WallKinds["tapete"]);
+            var floor = FloorKinds.GetValueOrDefault(string.IsNullOrEmpty(cell.Floor) ? p.Floor ?? "" : cell.Floor, FloorKinds["lino"]);
             Vector3 mn = new Vector3(-lv.Left, lv.Front, z0) - origin, mx = new Vector3(lv.Right, lv.Back, z1) - origin;
-            bool below = k > 0, above = k < floors - 1;      // Treppe nach unten / oben
-            (float x0, float x1, float y0, float y1)? hole = core is { } q0 ? (q0.x0 - origin.X, q0.x1 - origin.X, q0.y0 - origin.Y, q0.y1 - origin.Y) : null;
+            bool first = no == 1, below = cell.Main && k > 0, above = cell.Main && k < floors - 1;      // Treppe nach unten / oben
+            (float x0, float x1, float y0, float y1)? hole = cell.Main && core is { } q0 ? (q0.x0 - origin.X, q0.x1 - origin.X, q0.y0 - origin.Y, q0.y1 - origin.Y) : null;
 
             // ---- Hülle innen
-            var holesAt = mine.SelectMany(s => s.Holes.Select(h => (h, at: ToMlo(new Vector3(h.MidU, s.Wall, (h.Z0 + h.Z1) / 2), s)))).ToList();
+            var holesAt = mine.SelectMany(s => s.Holes.Where(h => !h.Pass).Select(h => (h, at: ToRoom(new Vector3(h.MidU, s.Wall, (h.Z0 + h.Z1) / 2), s)))).ToList();
             var b = new Builder
             {
                 Shade = (v, n) =>
                 {
                     // Ecken etwas dunkler, in der Nähe von Tür und Fenstern mehr Tageslicht
                     float edge = 1;
-                    foreach (var d in new[] { v.X - mn.X, mx.X - v.X, v.Y - mn.Y, mx.Y - v.Y, v.Z - mn.Z, mx.Z - v.Z }) if (d > 0.01f) edge *= 0.55f + 0.45f * Math.Clamp(d / 0.45f, 0, 1);
+                    foreach (var d in new[] { v.Z - mn.Z, mx.Z - v.Z }) if (d > 0.01f) edge *= 0.55f + 0.45f * Math.Clamp(d / 0.45f, 0, 1);
+                    foreach (var s in mine)
+                    {
+                        var q = Vector3.TransformCoordinate(v + origin, Matrix.Invert(s.ToRoom)); float d = q.Y - s.Wall;
+                        // Wo es offen in den Nachbarraum geht, ist keine Ecke
+                        if (d > 0.01f && !s.Holes.Any(h => h.Open && q.X > h.U0 - 0.01f && q.X < h.U1 + 0.01f)) edge *= 0.55f + 0.45f * Math.Clamp(d / 0.45f, 0, 1);
+                    }
                     float day = 14 + holesAt.Sum(h => 90 * (h.h.U1 - h.h.U0) * (h.h.Z1 - h.h.Z0) / (1 + (v - h.at).LengthSquared() * 1.6f));
                     return new Vector2(Math.Clamp(day * edge, 3, 200), 165 * edge);
                 },
@@ -139,12 +151,12 @@ public static partial class WalkIn
                     {
                         float u = (us[i] + us[i + 1]) / 2, z = (zs[j] + zs[j + 1]) / 2;
                         if (s.Holes.Any(h => u > h.U0 && u < h.U1 && z > h.Z0 && z < h.Z1)) continue;
-                        Vector3 V(float a, float d) => ToMlo(new Vector3(a, s.Wall, d), s);
+                        Vector3 V(float a, float d) => ToRoom(new Vector3(a, s.Wall, d), s);
                         b.Quad(wall, V(us[i], zs[j]), V(us[i + 1], zs[j]), V(us[i + 1], zs[j + 1]), V(us[i], zs[j + 1]), Turn(Vector3.UnitY, s), Turn(-Vector3.UnitX, s), -Vector3.UnitZ);
                     }
                 if (s.Holes.Count == 0) continue;
                 var near = Soup2(skin.Where(t => t.Mn.Z < z1 + 0.5f && t.Mx.Z > z0 - 0.5f), s);
-                foreach (var h in s.Holes) Reveal(b, h, s, h.Door ? floor : Frames, near, (v) => ToMlo(v, s), (v) => Turn(v, s));
+                foreach (var h in s.Holes.Where(h => !h.Far)) Reveal(b, h, s, h.Door || h.Pass ? floor : Frames, h.Open ? wall : Frames, h.Open ? ceil : Frames, near, (v) => ToRoom(v, s), (v) => Turn(v, s));
             }
             // Boden und Decke, mit Öffnung für die Treppe
             var cutX = hole is { } hx ? new[] { mn.X, mx.X, hx.x0, hx.x1 } : new[] { mn.X, mx.X }; var cutY = hole is { } hy ? new[] { mn.Y, mx.Y, hy.y0, hy.y1 } : new[] { mn.Y, mx.Y };
@@ -157,8 +169,8 @@ public static partial class WalkIn
                     foreach (var (z, n, f, gone) in new[] { (mn.Z, Vector3.UnitZ, floor, below && open), (mx.Z, -Vector3.UnitZ, ceil, above && open) })
                         if (!gone) b.Quad(f, new Vector3(gx[i], gy[j], z), new Vector3(gx[i + 1], gy[j], z), new Vector3(gx[i + 1], gy[j + 1], z), new Vector3(gx[i], gy[j + 1], z), n, Vector3.UnitX, Vector3.UnitY);
                 }
-            if (p.Stairs != null)
-                Staircase(b, p.Stairs, origin, pitch, r.Height, k, floors, wall, lv, (a, z, sound, stairs) => Solid(a, z, sound, k + 1, stairs), parts.Add);
+            if (p.Stairs != null && cell.Main)
+                Staircase(b, p.Stairs, origin, pitch, r.Height, k, floors, wall, lv, (a, z, sound, stairs) => Solid(a, z, sound, no, stairs), parts.Add);
             // Lampen an der Decke, je etwa 4 m eine; breite Räume bekommen mehrere Reihen
             var lamps = new List<Vector3>();
             if (p.Light)
@@ -192,23 +204,28 @@ public static partial class WalkIn
                 }
                 b.Shade = shade;
             }
-            Program.Progress(floors > 1 ? $"Etage {k + 1} wird geschrieben …" : "Innenraum-Modell wird geschrieben …");
-            var model = p.Name + (below ? $"_e{k + 1}" : "_shell");
-            var bytes = ModelBytes(c, model, b, lamps, Path.Combine(export, "t" + model[p.Name.Length..]), Math.Max(4.5f, r.Height + 1.8f));
-            if (below)
+            Program.Progress(cells.Count > 1 ? $"Raum {no} von {cells.Count} wird geschrieben …" : "Innenraum-Modell wird geschrieben …");
+            if (lv.Turn != 0)
+            {
+                foreach (var part in b.Parts) for (int i = 0; i < part.V.Count; i++) part.V[i] = (Spun(part.V[i].p), Vector3.TransformNormal(part.V[i].n, spin), part.V[i].uv, part.V[i].col);
+                for (int i = 0; i < lamps.Count; i++) lamps[i] = Spun(lamps[i]);
+            }
+            var model = p.Name + cell.Model;
+            var bytes = ModelBytes(c, model, b, lamps, Path.Combine(export, "t" + model[p.Name.Length..]), Math.Max(4.5f, cell.Height + 1.8f));
+            if (!first)
             {
                 files[model + ".ydr"] = bytes;
                 var y = new YdrFile(); y.Load(bytes);
                 items.Add(NewItem(model, y.Drawable.BoundingBoxMin, y.Drawable.BoundingBoxMax, null, false, 0, 0, Math.Max(200, lod)));
-                extras.Add(new { archetype = model, position = new[] { 0f, 0, 0 }, room = k + 1 });
+                extras.Add(new { archetype = model, position = new[] { 0f, 0, 0 }, room = no });
             }
             else File.WriteAllBytes(Path.Combine(export, model + ".ydr"), bytes);
 
             // ---- Kollision: Boden, Decke, Wände um die Öffnungen herum
             const float t = 0.05f;
-            Plate(new Vector3(-lv.Left - t, lv.Front - (below ? t : 0), z0 - 0.1f), new Vector3(lv.Right + t, lv.Back + t, z0), floor.Sound, k + 1, below);
-            if (!below) Solid(new Vector3(-p.Door.W / 2 - 0.02f, 0, -0.1f), new Vector3(p.Door.W / 2 + 0.02f, r.Front, 0), floor.Sound, 1);
-            Plate(new Vector3(-lv.Left - t, lv.Front - t, z1), new Vector3(lv.Right + t, lv.Back + t, z1 + 0.1f), ceil.Sound, k + 1, above);
+            Plate(new Vector3(-lv.Left - t, lv.Front - (below ? t : 0), z0 - 0.1f), new Vector3(lv.Right + t, lv.Back + t, z0), floor.Sound, no, below);
+            if (first) Solid(new Vector3(-p.Door.W / 2 - 0.02f, 0, -0.1f), new Vector3(p.Door.W / 2 + 0.02f, r.Front, 0), floor.Sound, 1);
+            Plate(new Vector3(-lv.Left - t, lv.Front - t, z1), new Vector3(lv.Right + t, lv.Back + t, z1 + 0.1f), ceil.Sound, no, above);
             foreach (var s in mine)
             {
                 var us = s.Holes.SelectMany(h => new[] { h.U0 - 0.02f, h.U1 + 0.02f }).Append(s.U0 - t).Append(s.U1 + t).OrderBy(x => x).ToList();
@@ -216,27 +233,49 @@ public static partial class WalkIn
                 {
                     float u = (us[i] + us[i + 1]) / 2;
                     var over = s.Holes.Where(h => u > h.U0 - 0.02f && u < h.U1 + 0.02f).OrderBy(h => h.Z0).ToList();
-                    float z = z0 - 0.05f, deep = s.Holes.Count > 0 ? Math.Clamp(s.Wall - s.Holes.Min(h => h.Skin) - 0.01f, 0.03f, 0.25f) : t;
+                    float z = z0 - 0.05f, deep = s.Holes.Any(h => !h.Pass) ? Math.Clamp(s.Wall - s.Holes.Where(h => !h.Pass).Min(h => h.Skin) - 0.01f, 0.03f, 0.25f) : t;
                     void Slab(float from, float to)
                     {
                         if (to - from < 0.01f) return;
-                        Vector3 a = Vector3.TransformCoordinate(new Vector3(us[i], s.Wall - deep, from), s.ToDoor), e = Vector3.TransformCoordinate(new Vector3(us[i + 1], s.Wall, to), s.ToDoor);
-                        Solid(Vector3.Min(a, e), Vector3.Max(a, e), wall.Sound, k + 1);
+                        Vector3 a = Vector3.TransformCoordinate(new Vector3(us[i], s.Wall - deep, from), s.ToRoom), e = Vector3.TransformCoordinate(new Vector3(us[i + 1], s.Wall, to), s.ToRoom);
+                        Solid(Vector3.Min(a, e), Vector3.Max(a, e), wall.Sound, no);
                     }
-                    foreach (var h in over) { Slab(z, h.Z0 - (h.Door ? 0.05f : 0)); z = h.Z1 + 0.01f; }
+                    foreach (var h in over) { Slab(z, h.Z0 - (h.Door || h.Pass ? 0.05f : 0)); z = h.Z1 + 0.01f; }
                     Slab(z, z1 + 0.05f);
                 }
-                // Fensterscheiben: Kugeln gehen durch, Leute nicht
-                foreach (var h in s.Holes.Where(h => !h.Door))
+                // Boden und Decke in der Zwischenwand
+                foreach (var h in s.Holes.Where(h => h.Pass && !h.Far))
                 {
-                    Vector3 a = Vector3.TransformCoordinate(new Vector3(h.U0, h.Skin + 0.01f, h.Z0), s.ToDoor), e = Vector3.TransformCoordinate(new Vector3(h.U1, h.Skin + 0.03f, h.Z1), s.ToDoor);
+                    void Bar(float u0, float u1, float y, float from, float to, int sound)
+                    {
+                        Vector3 a = Vector3.TransformCoordinate(new Vector3(u0, y, from), s.ToRoom), e = Vector3.TransformCoordinate(new Vector3(u1, s.Wall, to), s.ToRoom);
+                        Solid(Vector3.Min(a, e), Vector3.Max(a, e), sound, no);
+                    }
+                    // Schräg angesetzte Räume: in schmalen Streifen, damit nichts in den Nachbarraum ragt
+                    int n = Math.Abs(h.S0 - h.S1) < 0.02f ? 1 : (int)MathF.Ceiling((h.U1 - h.U0) / 0.25f);
+                    for (int i = 0; i < n; i++)
+                    {
+                        float a = (float)i / n, e = (float)(i + 1) / n, ya = h.S0 + (h.S1 - h.S0) * a, ye = h.S0 + (h.S1 - h.S0) * e, u0 = h.U0 + (h.U1 - h.U0) * a, u1 = h.U0 + (h.U1 - h.U0) * e;
+                        Bar(u0, u1, Math.Min(ya, ye), z0 - 0.1f, z0, floor.Sound);
+                        Bar(u0, u1, Math.Max(ya, ye), h.Z1, Math.Max(h.Z1, z1) + 0.1f, ceil.Sound);
+                    }
+                    Bar(h.U0 - 0.06f, h.U0, h.S0, z0 - 0.05f, h.Z1 + 0.05f, wall.Sound); Bar(h.U1, h.U1 + 0.06f, h.S1, z0 - 0.05f, h.Z1 + 0.05f, wall.Sound);
+                }
+                // Fensterscheiben: Kugeln gehen durch, Leute nicht
+                foreach (var h in s.Holes.Where(h => !h.Door && !h.Pass))
+                {
+                    Vector3 a = Vector3.TransformCoordinate(new Vector3(h.U0, h.Skin + 0.01f, h.Z0), s.ToRoom), e = Vector3.TransformCoordinate(new Vector3(h.U1, h.Skin + 0.03f, h.Z1), s.ToRoom);
                     int have = parts.Count;
-                    Solid(Vector3.Min(a, e), Vector3.Max(a, e), 112, k + 1);
+                    Solid(Vector3.Min(a, e), Vector3.Max(a, e), 112, no);
                     if (parts.Count > have) parts[^1].Shoot = true;
                 }
             }
-            rooms.Add((below ? $"etage{k + 1}" : "raum", new[] { mn.X, below ? mn.Y : Math.Min(mn.Y, -origin.Y), z0 - 0.05f }, new[] { mx.X, mx.Y, above ? z0 + pitch - 0.1f : z1 + 0.05f }));
+            var corner = Corners(lv).Select(v => v - new Vector2(origin.X, origin.Y)).ToList();
+            float ry = corner.Min(v => v.Y);
+            rooms.Add((cell.Name, new[] { corner.Min(v => v.X), first ? Math.Min(ry, -origin.Y) : ry, z0 - 0.05f }, new[] { corner.Max(v => v.X), corner.Max(v => v.Y), above ? z0 + pitch - 0.1f : z1 + 0.05f }));
         }
+
+        spin = Matrix.Identity;
 
         // ---- Tür
         var doors = new List<object>();
@@ -292,12 +331,30 @@ public static partial class WalkIn
         Collision.ApplyInterior(Path.Combine(export, p.Name + ".ybn"), parts, rooms.Select((x, i) => new Collision.Room { Index = i + 1, Min = x.min, Max = x.max }).ToList(), null);
 
         // ---- Raum und Portale (Ecken: unten, oben, oben, unten – die Richtung legt MloCreate wie bei GTA fest)
-        var portals = sides.SelectMany(s => s.Holes).OrderByDescending(h => h.Door).Select((h, i) =>
+        var portals = sides.SelectMany(s => s.Holes).Where(h => !h.Pass).OrderByDescending(h => h.Door).Select((h, i) =>
         {
             float y = h.Skin - (h.Door ? 0.03f : 0.01f), m = 0.02f;
             float[] K(float u, float z) { var v = ToMlo(new Vector3(u, y, z), h.S); return new[] { v.X, v.Y, v.Z }; }
-            return new { name = h.Door ? "tuer" : $"fenster{i}", corners = new[] { K(h.U0 - m, h.Z0 - m), K(h.U0 - m, h.Z1 + m), K(h.U1 + m, h.Z1 + m), K(h.U1 + m, h.Z0 - m) }, from = h.S.Level + 1, to = 0 };
+            return new { name = h.Door ? "tuer" : $"fenster{i}", corners = new[] { K(h.U0 - m, h.Z0 - m), K(h.U0 - m, h.Z1 + m), K(h.U1 + m, h.Z1 + m), K(h.U1 + m, h.Z0 - m) }, from = h.S.C.No, to = 0 };
         }).ToList();
+        // Zwischen zwei Räumen steht das Portal mitten in der Zwischenwand, eine Tür hängt daran
+        foreach (var g in sides.SelectMany(s => s.Holes).Where(h => h.Pass).GroupBy(h => h.L))
+        {
+            var h = g.First(x => !x.Far); int other = g.First(x => x.Far).S.C.No;
+            // Bei schrägen Übergängen parallel zur Wand, dort wo auch die Tür hängt
+            float leaf = h.S.Wall - Math.Min(Gap, Math.Min(h.S.Wall - h.S0, h.S.Wall - h.S1)) / 2;
+            float[] K(float u, float z) { var v = ToMlo(new Vector3(u, leaf, z), h.S); return new[] { v.X, v.Y, v.Z }; }
+            int at = portals.Count;
+            portals.Add(new { name = $"durchgang{at}", corners = new[] { K(h.U0, h.Z0 - 0.02f), K(h.U0, h.Z1 + 0.02f), K(h.U1, h.Z1 + 0.02f), K(h.U1, h.Z0 - 0.02f) }, from = h.S.C.No, to = other });
+            if (g.Key.Kind != "tuer") continue;
+            foreach (var d in GtaLeaves(c, string.IsNullOrEmpty(g.Key.Door) ? InnerDoor : g.Key.Door, false, g.Key.HingeRight))
+            {
+                var turn = d.Turn ? Matrix.RotationZ(MathF.PI) : Matrix.Identity;
+                var pos = ToMlo(new Vector3(h.MidU, leaf, h.Z0 + (h.Z1 - h.Z0) / 2) - Vector3.TransformCoordinate(d.Min + d.Size / 2, turn), h.S);
+                var q = Quaternion.RotationMatrix(turn * h.S.ToDoor);
+                doors.Add(new { archetype = d.Name, position = new[] { pos.X, pos.Y, pos.Z }, rotation = new[] { q.X, q.Y, q.Z, q.W }, room = h.S.C.No, portal = at });
+            }
+        }
         // Zwischen zwei Etagen liegt das Portal waagerecht in der Öffnung der Treppe, Richtung nach oben (so macht es GTA auch)
         if (core is { } st)
             for (int k = 1; k < floors; k++)
@@ -322,10 +379,11 @@ public static partial class WalkIn
     }).ToList();
 
     /// <summary>Laibung: Verkleidung von der Außenhaut bis zur Innenwand. Der äußere Rand folgt der (evtl. gewellten) Außenhaut.</summary>
-    static void Reveal(Builder b, Hole h, Side s, Finish sill, List<Tri> soup, Func<Vector3, Vector3> place, Func<Vector3, Vector3> turn)
+    static void Reveal(Builder b, Hole h, Side s, Finish sill, Finish jamb, Finish head, List<Tri> soup, Func<Vector3, Vector3> place, Func<Vector3, Vector3> turn)
     {
         float Skin(float u, float z)
         {
+            if (h.Pass) return h.S0 + (h.S1 - h.S0) * Math.Clamp((u - h.U0) / (h.U1 - h.U0), 0, 1);
             float y = Cast(soup, new Vector3(u, h.Skin - 0.3f, z), Vector3.UnitY, 0.3f + s.Wall - h.Skin, Facing.Against, out _);
             return Math.Clamp(float.IsFinite(y) ? h.Skin - 0.3f + y : h.Skin, h.Skin - 0.12f, s.Wall - 0.005f);
         }
@@ -342,11 +400,11 @@ public static partial class WalkIn
             for (int i = 0; i < n; i++)
                 b.Quad(f, place(Edge(i, true)), place(Edge(i + 1, true)), place(Edge(i + 1, false)), place(Edge(i, false)), turn(normal), turn(Vector3.UnitY), turn(along));
         }
-        Strip(new Vector2(h.U0, h.Z0), new Vector2(h.U0, h.Z1), new Vector2(-1, 0), Vector3.UnitX, Frames);
-        Strip(new Vector2(h.U1, h.Z0), new Vector2(h.U1, h.Z1), new Vector2(1, 0), -Vector3.UnitX, Frames);
-        Strip(new Vector2(h.U0, h.Z1), new Vector2(h.U1, h.Z1), new Vector2(0, 1), -Vector3.UnitZ, Frames);
-        Strip(new Vector2(h.U0, h.Z0), new Vector2(h.U1, h.Z0), new Vector2(0, h.Door ? 0 : -1), Vector3.UnitZ, sill);
-        if (h.Door) return;
+        Strip(new Vector2(h.U0, h.Z0), new Vector2(h.U0, h.Z1), new Vector2(-1, 0), Vector3.UnitX, jamb);
+        Strip(new Vector2(h.U1, h.Z0), new Vector2(h.U1, h.Z1), new Vector2(1, 0), -Vector3.UnitX, jamb);
+        Strip(new Vector2(h.U0, h.Z1), new Vector2(h.U1, h.Z1), new Vector2(0, 1), -Vector3.UnitZ, head);
+        Strip(new Vector2(h.U0, h.Z0), new Vector2(h.U1, h.Z0), new Vector2(0, h.Door || h.Pass ? 0 : -1), Vector3.UnitZ, sill);
+        if (h.Door || h.Pass) return;
         // Scheibe, von beiden Seiten sichtbar
         var glass = new Finish("glas", 1, 1, 112);
         foreach (var n in new[] { Vector3.UnitY, -Vector3.UnitY })

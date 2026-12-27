@@ -750,7 +750,8 @@ function registerIpc() {
   handle('walkin:spots', async () => call('walkin.spots', { worldCache: worldCache() }));
   handle('walkin:doors', async () => call('mlo.doorList', { propsCache: propsCache() }));
   handle('walkin:look', async ({ name, pos, dir, doors }) => call('walkin.look', { ...walkArgs(), name, pos, dir: dir || null, doors: doors || null }));
-  handle('walkin:fit', async ({ door, doorType, arch, floors, room, windows }) => call('walkin.fit', { ...walkArgs(), door, doorType: doorType || 'original', arch: arch || null, floors: Number(floors) || 0, room: room || null, windows: windows || null }));
+  handle('walkin:fit', async ({ door, doorType, arch, floors, room, windows, keep }) => call('walkin.fit', { ...walkArgs(), door, doorType: doorType || 'original', arch: arch || null, floors: Number(floors) || 0, room: room || null, windows: windows || null, keep: keep || null }));
+  handle('walkin:shape', async ({ plan, mode, auto, add, snap, sides }) => call('walkin.shape', { ...walkArgs(), plan, mode: mode || 'offen', auto: !!auto, add: Number.isInteger(add) ? add : -1, snap: snap || null, sides: sides || null }));
   handle('walkin:list', async () => (sessions.mlo ? call('walkin.list', { sessionDir: sessions.mlo }) : { plans: [] }));
   handle('walkin:build', async ({ plan }) => {
     const n = String((plan && plan.name) || '').trim().toLowerCase();

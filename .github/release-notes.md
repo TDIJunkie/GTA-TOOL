@@ -1,18 +1,20 @@
 ## Neu in dieser Version / What's new
 
 **🇩🇪**
-- 🩺 **Server-Check** (neu): Ordner `resources` auswählen und das Tool sucht nach Fehlern: zu große Texturen, doppelte Dateien und Namen, kaputte Dateien, doppelte Tuning- und Blaulicht-Nummern, Fehler in `fxmanifest.lua`, `server.cfg` und Meta-Dateien.
-- 🔧 Vieles lässt sich **mit einem Klick reparieren**, zum Beispiel zu große Texturen verkleinern. Vorher wird immer gesichert, und mit „Rückgängig“ holst du alles zurück.
-- 🌐 Geht auch **per SFTP**: vom Server laden, reparieren, nur das Geänderte wieder hochladen.
+- 🏠 **Gebäude begehbar machen: jetzt ganze Häuser.** Das Tool erkennt verwinkelte Häuser und schräg stehende Flügel und legt in jedem Teil passende Räume an, auch in den oberen Etagen.
+- 📐 **Grundriss mit der Maus bearbeiten:** Räume größer oder kleiner ziehen, neue aufziehen, teilen, drehen und löschen. Kanten rasten an der Hauswand ein, „Rückgängig“ ist dabei.
+- 🚪 Zwischen zwei Räumen wählst du **offen, Durchgang, Tür oder Wand**. Boden, Wände und Möbel gehen für jeden Raum einzeln.
+- 🪟 Sprossenfenster werden als ein ganzes Fenster geöffnet statt als viele kleine Löcher.
 
-*Die Reparaturen sind im Tool geprüft, die reparierten Dateien aber noch nicht im Spiel. Bitte zuerst auf einem Testserver ausprobieren und Fehler unter „Issues“ melden. Verschlüsselte Dateien (Escrow) können nicht geprüft werden.*
+*Alles ist im Tool geprüft, aber noch nicht im Spiel. Bitte zuerst auf einem Testserver ausprobieren und Fehler unter „Issues“ melden.*
 
 **🇬🇧**
-- 🩺 **Server check** (new): pick your `resources` folder and the tool looks for problems: oversized textures, duplicate files and names, broken files, duplicate mod kit and siren IDs, mistakes in `fxmanifest.lua`, `server.cfg` and meta files.
-- 🔧 Many problems can be **fixed with one click**, for example shrinking oversized textures. A backup is always made first, and everything can be undone.
-- 🌐 Also works **via SFTP**: download from the server, fix, upload only what changed.
+- 🏠 **Make buildings enterable: now whole houses.** The tool recognises houses with several, even angled wings and creates matching rooms in every part, including the upper floors.
+- 📐 **Edit the floor plan with the mouse:** resize, draw, split, rotate and delete rooms. Edges snap to the walls of the house, and there is an undo button.
+- 🚪 Between two rooms you choose **open, passage, door or wall**. Floor, walls and furniture can be set for each room.
+- 🪟 Windows with many small panes now open as one window instead of many small holes.
 
-*The fixes were checked in the tool, but the repaired files have not been tested in the game yet. Please try them on a test server first and report problems under "Issues". Encrypted (escrow) files cannot be checked.*
+*Everything was checked in the tool, but not in the game yet. Please try it on a test server first and report problems under "Issues".*
 
 ---
 

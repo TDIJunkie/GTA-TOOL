@@ -618,7 +618,7 @@ danach 3D-Editor im Tool, GLB/FBX-Import/Export (Sollumz-Ersatz), neues Prop/MLO
     Außenteile) und die geöffnete Karten-Kollision (.ybn). Original-Karten (.ymap) werden seit dem Umbau vom 26.12.2026 nicht mehr geschrieben, siehe unten.
   - Pläne liegen in `<Sitzung>/begehbar`, unveränderte Karten-Dateien in `begehbar/basis`. Alle Pläne eines Pakets werden immer zusammen neu gebaut.
     Nach dem Schließen lässt sich ein exportiertes Paket normal weiterbearbeiten, Tür und Raum aber nicht mehr verschieben.
-  - Grenzen: große Kartenstücke (Gelände, Straßen, Häuserblöcke) lassen sich nicht aufschneiden; Raum ist immer ein Quader mit waagerechtem Boden.
+  - Grenzen: große Kartenstücke (Gelände, Straßen, Häuserblöcke) lassen sich nicht aufschneiden; jeder Raum ist ein Quader mit waagerechtem Boden (seit 0.13.0 gehen mehrere Räume, auch gedreht).
 - [x] **Portale nach draußen** zeigen jetzt wie bei GTA aus dem Raum hinaus (1 530 von 1 656 Original-Portalen), gilt auch für „Neues Interior“.
 - [x] **Export**: selbst erstellte Interiors bekommen `data_file 'DLC_ITYP_REQUEST' 'stream/<name>.ytyp'` im fxmanifest.
 - [x] Vorschau im MLO Studio zeigt auch Texturen, die nur in GTA liegen (`mlo.gtaYtds`, nur zum Ansehen).
@@ -772,3 +772,14 @@ danach 3D-Editor im Tool, GLB/FBX-Import/Export (Sollumz-Ersatz), neues Prop/MLO
 - Sicherung: `GTA-Tool-Sicherung/<Zeit>/` neben dem obersten Ordner „resources“, nie darin. Rückgängig immer von der neuesten Reparatur aus.
 - SFTP: Auswahl wird geladen, repariert und mit `sftp.upload` zurückgeschickt (nur Geändertes, Herausgenommenes wird auch dort gelöscht).
 - Getestet: DEV-Server (nur gelesen), nachgebauter Server mit eingebauten Fehlern, alle Reparaturen und Rückgängig (danach Byte für Byte gleich), SFTP gegen einen lokalen Testserver. **Verkleinerte Dateien im Spiel noch ungetestet.**
+
+### Stand 27.12.2026 (12) – Ganze Häuser mit mehreren Räumen (Version 0.13.0)
+- Wunsch Nutzer: verwinkelte Häuser richtig berechnen, Form anpassen, mehrere Räume.
+- [x] Backend: `WalkInRooms.cs` (Grundriss messen, Räume suchen, Kanten einrasten, Verbindungen), Befehl `walkin.shape`. Oberfläche: `walkplan.js` (Grundriss als SVG), Räume und Verbindungen in `walkin.js`.
+- Räume: je Etage ein Hauptraum (`e0`, `e1` … mit Haustür und Treppe) und bis zu 12 weitere (`Extra`, `r1` …, Datei `<name>_r1.ydr`). `Turn` dreht einen Raum in Grad um den Nullpunkt der Haustür.
+- Verbindungen (`Link`): offen, durchgang, tuer, wand. Räume bis 1 m Abstand werden verbunden, schräge Übergänge als Keil. Standard-Zimmertür ist `v_ilev_ra_door3`.
+- Der Grundriss ist ein Raster von 0,3 m. Räume mit weniger als 2,1 m Höhe werden nicht vorgeschlagen, ab vier Etagen nur im Erdgeschoss.
+- `walkin.fit` mit `keep` lässt Etagen und Treppe von Hand eingerichteter Häuser stehen. `stairs.rect` steht nur in der Antwort, nicht im gespeicherten Plan.
+- Sprossenfenster: `Panes` in `WalkIn.cs` fasst kleine Scheiben zu einem Fenster zusammen.
+- Einrichtung: `OutlineOf` gibt `Furnish` den genauen Umriss. Vorher zählte bei schmalen, schrägen Räumen die Terrasse nebenan als Boden.
+- Getestet: über 100 Häuser vermessen, vier mit Möbeln gebaut und die Lage aller Möbel nachgerechnet, Innenräume und Kollision angesehen, Ablauf in der App (ändern, bauen, wieder öffnen, exportieren, zumachen). Gebäude mit nur einem Raum ergeben dieselben Dateien wie Version 0.12.0. **Im Spiel noch ungetestet.**
