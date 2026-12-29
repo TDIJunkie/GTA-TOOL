@@ -750,6 +750,216 @@ public static partial class VehicleEdit
         return new { applied, warnings, attached };
     }
 
+    // ------------------------------------------------------------------ Tuningteile
+
+    /// <summary>Alles nach dem sichtbaren Modell ist bei GTAs Tuningteilen immer gleich: eine leere Physik mit einer Gruppe.</summary>
+    const string TuningPhysics = """
+<BoneTransforms unk="0">
+<Item>
+1 0 0 0
+0 1 0 0
+0 0 1 0
+</Item>
+</BoneTransforms>
+<Physics>
+<LOD1>
+<Unknown14 value="0" />
+<Unknown18 value="0" />
+<Unknown1C value="0" />
+<PositionOffset x="0" y="0" z="0" />
+<Unknown40 x="0" y="0" z="0" />
+<Unknown50 x="0" y="0" z="0" />
+<DampingLinearC x="0.02" y="0.02" z="0.02" />
+<DampingLinearV x="0.02" y="0.02" z="0.02" />
+<DampingLinearV2 x="0.01" y="0.01" z="0.01" />
+<DampingAngularC x="0.02" y="0.02" z="0.02" />
+<DampingAngularV x="0.02" y="0.02" z="0.02" />
+<DampingAngularV2 x="0.01" y="0.01" z="0.01" />
+<Archetype>
+<Name>{NAME}</Name>
+<Mass value="1" />
+<MassInv value="1" />
+<Unknown48 value="1" />
+<Unknown4C value="150" />
+<Unknown50 value="6.2831855" />
+<Unknown54 value="1" />
+<InertiaTensor x="0" y="0" z="0" />
+<InertiaTensorInv x="3.4028235E+38" y="3.4028235E+38" z="3.4028235E+38" />
+<Bounds type="Composite">
+<BoxMin x="0" y="0" z="0" />
+<BoxMax x="0" y="0" z="0" />
+<BoxCenter x="0" y="0" z="0" />
+<SphereCenter x="0" y="0" z="0" />
+<SphereRadius value="{RADIUS}" />
+<Margin value="0" />
+<Volume value="1" />
+<Inertia x="1" y="1" z="1" />
+<MaterialIndex value="0" />
+<MaterialColourIndex value="0" />
+<ProceduralID value="0" />
+<RoomID value="0" />
+<PedDensity value="0" />
+<UnkFlags value="0" />
+<PolyFlags value="0" />
+<UnkType value="2" />
+<Children>
+<Item type="None" />
+</Children>
+</Bounds>
+</Archetype>
+<Transforms>
+<Item>
+1 0 0 0
+0 1 0 0
+0 0 1 0
+0 0 0 0
+</Item>
+</Transforms>
+<Groups>
+<Item>
+<Name>{NAME}</Name>
+<ParentIndex value="255" />
+<GlassWindowIndex value="0" />
+<GlassFlags value="0" />
+<Strength value="0" />
+<ForceTransmissionScaleUp value="0.2" />
+<ForceTransmissionScaleDown value="0.2" />
+<JointStiffness value="0" />
+<MinSoftAngle1 value="1" />
+<MaxSoftAngle1 value="-1" />
+<MaxSoftAngle2 value="1" />
+<MaxSoftAngle3 value="1" />
+<RotationSpeed value="0" />
+<RotationStrength value="0" />
+<RestoringStrength value="0" />
+<RestoringMaxTorque value="0" />
+<LatchStrength value="0" />
+<Mass value="1" />
+<MinDamageForce value="0" />
+<DamageHealth value="0" />
+<UnkFloat5C value="0" />
+<UnkFloat60 value="1" />
+<UnkFloat64 value="1" />
+<UnkFloat68 value="1" />
+<UnkFloat6C value="1" />
+<UnkFloat70 value="1" />
+<UnkFloat74 value="1" />
+<UnkFloat78 value="1" />
+<UnkFloatA8 value="1" />
+</Item>
+</Groups>
+<Children>
+<Item>
+<GroupIndex value="0" />
+<BoneTag value="0" />
+<PristineMass value="1" />
+<DamagedMass value="1" />
+<UnkFloat value="0" />
+<UnkVec x="0" y="0" z="0" w="0" />
+<InertiaTensor x="0" y="0" z="0" w="0" />
+<Drawable>
+<Name />
+<Matrix>
+1 0 0
+0 1 0
+0 0 1
+0 0 0
+</Matrix>
+<BoundingSphereCenter x="0" y="0" z="0" />
+<BoundingSphereRadius value="0" />
+<BoundingBoxMin x="0" y="0" z="0" />
+<BoundingBoxMax x="0" y="0" z="0" />
+<LodDistHigh value="0" />
+<LodDistMed value="0" />
+<LodDistLow value="0" />
+<LodDistVlow value="0" />
+<FlagsHigh value="0" />
+<FlagsMed value="0" />
+<FlagsLow value="0" />
+<FlagsVlow value="0" />
+</Drawable>
+</Item>
+</Children>
+</LOD1>
+</Physics>
+<Lights />
+""";
+
+    /// <summary>
+    /// Ein Modell (.ydr/.yft) als Tuningteil bauen, aufgebaut wie die Originale: ein Bone, starr, Punkte relativ zum Bone des Autos.
+    /// Texturen, die nicht zum Auto gehören, werden eingebettet – das Teil bringt also alles mit.
+    /// </summary>
+    internal static byte[] TuningPart(string file, List<string> ytds, float[] posA, float[] rotA, Matrix toBone, string name, string workDir, List<string> warnings)
+    {
+        var (pd, pbones, dir) = LoadPart(file, workDir);
+        var q = rotA is { Length: 4 } r ? new Quaternion(r[0], r[1], r[2], r[3]) : Quaternion.Identity;
+        if (q.LengthSquared() < 1e-8f) q = Quaternion.Identity; else q.Normalize();
+        var place = Matrix.RotationQuaternion(q) * Matrix.Translation(posA is { Length: 3 } p ? new Vector3(p[0], p[1], p[2]) : Vector3.Zero);
+        var src = (pd.Element("DrawableModelsHigh") ?? pd.Element("DrawableModelsMedium"))?.Elements("Item").ToList() ?? new List<XElement>();
+        if (src.Count == 0) throw new UserError($"{Path.GetFileName(file)} enthält kein sichtbares Modell.");
+        var mn = new Vector3(float.MaxValue); var mx = new Vector3(float.MinValue); var high = new XElement("DrawableModelsHigh");
+        foreach (var sm in src)
+        {
+            int b = GetInt(sm, "BoneIndex");
+            var m = (GetInt(sm, "HasSkin") == 0 && b < pbones.Count ? pbones[b].Abs : Matrix.Identity) * place * toBone;
+            var nm = new XElement(sm);
+            foreach (var g in nm.Element("Geometries")?.Elements("Item").ToList() ?? new List<XElement>())
+            {
+                var vb = g.Element("VertexBuffer"); var names = LayoutNames(vb); var verts = ReadVerts(vb);
+                int ip = names.IndexOf("Position"), inr = names.IndexOf("Normal"), it = names.IndexOf("Tangent"); if (ip < 0) { g.Remove(); continue; }
+                var gmn = new Vector3(float.MaxValue); var gmx = new Vector3(float.MinValue);
+                foreach (var v in verts)
+                {
+                    var np = Vector3.TransformCoordinate(Comp3(v[ip]), m); v[ip] = Str3(np, v[ip]); gmn = Vector3.Min(gmn, np); gmx = Vector3.Max(gmx, np);
+                    foreach (var k in new[] { inr, it }) if (k >= 0 && k < v.Length && v[k].Length >= 3) { var nn = Vector3.TransformNormal(Comp3(v[k]), m); if (nn.LengthSquared() > 1e-12f) nn.Normalize(); v[k] = Str3(nn, v[k]); }
+                }
+                // Tuningteile sind starr: Bone-Gewichte weglassen
+                var drop = new[] { names.IndexOf("BlendWeights"), names.IndexOf("BlendIndices") }.Where(k => k >= 0).ToHashSet();
+                if (drop.Count > 0) { verts = verts.Select(v => v.Where((_, k) => !drop.Contains(k)).ToArray()).ToList(); vb.Element("Layout").Elements().Where(e => e.Name.LocalName is "BlendWeights" or "BlendIndices").ToList().ForEach(e => e.Remove()); }
+                WriteVerts(vb, verts); g.Element("BoneIDs")?.Remove();
+                XElement Box(string n, Vector3 v) => new(n, new XAttribute("x", F(v.X)), new XAttribute("y", F(v.Y)), new XAttribute("z", F(v.Z)), new XAttribute("w", F(v.X)));
+                g.Element("BoundingBoxMin")?.ReplaceWith(Box("BoundingBoxMin", gmn)); g.Element("BoundingBoxMax")?.ReplaceWith(Box("BoundingBoxMax", gmx));
+                mn = Vector3.Min(mn, gmn); mx = Vector3.Max(mx, gmx);
+            }
+            foreach (var (n, v) in new[] { ("RenderMask", 255), ("Flags", 0), ("HasSkin", 0), ("BoneIndex", 0), ("Unknown1", 0) }) SetVal(nm, n, v);
+            if (nm.Element("Geometries")?.HasElements == true) high.Add(nm);
+        }
+        if (mn.X > mx.X) throw new UserError($"{Path.GetFileName(file)} hat keine Punkte.");
+        var center = (mn + mx) / 2; float radius = Vector3.Distance(mx, center);
+        var sg = new XElement(pd.Element("ShaderGroup") ?? throw new UserError($"{Path.GetFileName(file)} hat keine Materialien."));
+        EmbedTextures(sg, ytds, dir, warnings);
+        var one = XElement.Parse("<Skeleton><Unknown1C value=\"0\" /><Unknown50 value=\"3283568608\" /><Unknown54 value=\"3954038922\" /><Unknown58 value=\"3624623659\" /><Bones><Item><Name>x</Name><Tag value=\"0\" /><Index value=\"0\" /><ParentIndex value=\"-1\" /><SiblingIndex value=\"-1\" /><Flags>RotX, RotY, RotZ, TransX, TransY, TransZ</Flags><Translation x=\"0\" y=\"0\" z=\"0\" /><Rotation x=\"0\" y=\"0\" z=\"0\" w=\"1\" /><Scale x=\"1\" y=\"1\" z=\"1\" /><TransformUnk x=\"0\" y=\"4\" z=\"-3\" w=\"0\" /></Item></Bones></Skeleton>");
+        one.Descendants("Name").First().Value = name;
+        var frag = new XElement("Fragment", new XElement("Name", "pack:/" + name), V3("BoundingSphereCenter", center), Val("BoundingSphereRadius", radius), Val("UnknownB0", 0), Val("UnknownB8", 0), Val("UnknownBC", 0),
+            Val("UnknownC0", 65280), Val("UnknownC4", 1), Val("UnknownCC", 0), Val("GravityFactor", 1), Val("BuoyancyFactor", 1),
+            new XElement("Drawable", new XElement("Name", "skel"), new XElement("Matrix", "\n1 0 0\n0 1 0\n0 0 1\n0 0 0\n"), V3("BoundingSphereCenter", center), Val("BoundingSphereRadius", radius), V3("BoundingBoxMin", mn), V3("BoundingBoxMax", mx),
+                Val("LodDistHigh", 9998), Val("LodDistMed", 9998), Val("LodDistLow", 9998), Val("LodDistVlow", 9998), Val("FlagsHigh", 1), Val("FlagsMed", 0), Val("FlagsLow", 0), Val("FlagsVlow", 0), sg, one, high));
+        foreach (var e in XElement.Parse("<x>" + TuningPhysics.Replace("{NAME}", name).Replace("{RADIUS}", F(radius)) + "</x>").Elements()) frag.Add(e);
+        var yft = XmlYft.GetYft(new XDocument(frag).ToString(), dir);
+        if (yft.Fragment?.Drawable?.DrawableModels?.High == null) throw new UserError($"{Path.GetFileName(file)} konnte nicht umgewandelt werden.");
+        Lods.Apply(yft.Fragment.Drawable, "part");
+        var bytes = yft.Save();
+        var test = new YftFile(); test.Load(bytes);
+        if (test.Fragment?.Drawable?.DrawableModels?.High?.Length != high.Elements().Count()) throw new UserError($"{Path.GetFileName(file)} konnte nicht sicher gespeichert werden.");
+        return bytes;
+    }
+
+    /// <summary>Texturen aus den .ytd-Dateien des Teils einbetten, soweit seine Materialien sie benutzen.</summary>
+    static void EmbedTextures(XElement shaderGroup, List<string> ytds, string dir, List<string> warnings)
+    {
+        var have = shaderGroup.Element("TextureDictionary")?.Elements("Item").Select(t => ((string)t.Element("Name") ?? "").ToLowerInvariant()).ToHashSet() ?? new HashSet<string>();
+        var need = shaderGroup.Descendants("Parameters").Elements("Item").Where(i => (string)i.Attribute("type") == "Texture").Select(i => ((string)i.Element("Name") ?? "").Trim().ToLowerInvariant()).Where(n => n.Length > 0 && !have.Contains(n)).ToHashSet();
+        var found = new List<Texture>();
+        foreach (var f in ytds.Where(File.Exists))
+            try { foreach (var t in Textures.TexList(Textures.Open(f))) if (t?.Name != null && need.Remove(t.Name.ToLowerInvariant())) found.Add(t); }
+            catch (Exception ex) { warnings.Add($"Texturen aus {Path.GetFileName(f)} konnten nicht übernommen werden: {ex.Message}"); }
+        if (found.Count == 0) return;
+        var td = new TextureDictionary(); td.BuildFromTextureList(found);
+        var sb = new StringBuilder(); td.WriteXml(sb, 0, dir);
+        var into = shaderGroup.Element("TextureDictionary"); if (into == null) shaderGroup.AddFirst(into = new XElement("TextureDictionary"));
+        foreach (var e in XElement.Parse("<x>" + sb + "</x>").Elements()) into.Add(e);
+    }
+
     /// <summary>Physik-Gruppe, Kind und Kollisionsbox für ein Extra – ohne eigene Kollision lässt es sich im Spiel nicht schalten.</summary>
     static void AddPhysics(Doc d, string boneName, Vector3 bonePos, Vector3 mn, Vector3 mx)
     {

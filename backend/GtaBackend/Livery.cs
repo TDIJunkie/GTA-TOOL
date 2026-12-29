@@ -125,6 +125,7 @@ public static partial class Livery
         if (sessionDir != null && model != null && VehicleItem(Docs(sessionDir, "CVehicleModelInfo__InitDataList"), "InitDatas", model, out _, out _) is { } veh) flag = FlagList(veh).Contains("FLAG_HAS_LIVERY");
         return new
         {
+            spawn = sessionDir == null || model == null ? null : SpawnOf(sessionDir, model),
             state, fixedTexture = fixedTex, flag, max = MaxSigns, tuning = tuning.Count,
             supported = slots.Count > 0,
             bases = slots.Select(s => s.Base).ToList(),
@@ -134,7 +135,7 @@ public static partial class Livery
     }
 
     /// <summary>true, wenn die Folie (fast) komplett durchsichtig ist – typischer Platzhalter für „keine Folie“.</summary>
-    static bool? IsEmpty(Texture t)
+    internal static bool? IsEmpty(Texture t)
     {
         int mip = 0;
         while (mip < t.Levels - 1 && Math.Max(t.Width >> mip, t.Height >> mip) > 256) mip++;

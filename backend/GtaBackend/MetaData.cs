@@ -49,7 +49,15 @@ public class MetaData
         // manche Packs haben Müll vor dem XML-Kopf
         var i = text.IndexOf('<');
         if (i > 0) text = text[i..];
-        return XDocument.Parse(text);
+        try { return XDocument.Parse(text); }
+        catch (System.Xml.XmlException)
+        {
+            // … oder dahinter, oft ein doppeltes </CHandlingDataMgr>. GTA liest nur bis zum Ende des ersten Blocks
+            var root = System.Text.RegularExpressions.Regex.Match(text, @"<([A-Za-z_][\w.\-]*)").Groups[1].Value;
+            var end = root == "" ? -1 : text.IndexOf($"</{root}>", StringComparison.Ordinal);
+            if (end < 0 || (end += root.Length + 3) >= text.TrimEnd().Length) throw;
+            return XDocument.Parse(text[..end]);
+        }
     }
 
     public static string MetaKind(string file)
@@ -92,6 +100,8 @@ public class MetaData
 
         foreach (var kv in VehicleConvert.LoadLabels(sessionDir))
             md.Labels[JenkHash.GenHash(kv.Key.ToLowerInvariant())] = kv.Value;
+        foreach (var kv in VehicleConvert.ScriptLabels(sessionDir))
+            md.Labels.TryAdd(JenkHash.GenHash(kv.Key.ToLowerInvariant()), kv.Value);
 
         if (Directory.Exists(langDir))
         {

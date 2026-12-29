@@ -91,7 +91,7 @@ public static class Animals
     static readonly HashSet<string> notFound = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Animations-Datei aus GTA (neueste Fassung). null = gibt es dort nicht.</summary>
-    static string EnsureDict(string gtaPath, string cacheDir, string dict)
+    internal static string EnsureDict(string gtaPath, string cacheDir, string dict)
     {
         if (string.IsNullOrWhiteSpace(dict) || dict.Equals("null", StringComparison.OrdinalIgnoreCase) || !Regex.IsMatch(dict, @"^[\w@.\-]+$")) return null;
         dict = dict.ToLowerInvariant();
@@ -170,10 +170,10 @@ public static class Animals
     static IEnumerable<string> DataFiles(string s) => Directory.Exists(Path.Combine(s, "data")) ? Directory.GetFiles(Path.Combine(s, "data"), "*", SearchOption.AllDirectories) : Array.Empty<string>();
 
     static XDocument TryXml(string f) { try { return MetaData.LoadXml(f); } catch { return null; } }
-    static bool IsPedMeta(XDocument d) => d?.Root?.Name.LocalName == "CPedModelInfo__InitDataList";
+    internal static bool IsPedMeta(XDocument d) => d?.Root?.Name.LocalName == "CPedModelInfo__InitDataList";
     static bool IsClipSets(XDocument d) => d?.Root?.Name.LocalName == "fwClipSetManager";
 
-    static IEnumerable<(string file, XDocument doc)> Metas(string s, Func<XDocument, bool> want)
+    internal static IEnumerable<(string file, XDocument doc)> Metas(string s, Func<XDocument, bool> want)
     {
         foreach (var f in DataFiles(s).Where(f => f.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)))
         {
@@ -182,7 +182,7 @@ public static class Animals
         }
     }
 
-    static (string file, XDocument doc, XElement item) FindMeta(string s, string name)
+    internal static (string file, XDocument doc, XElement item) FindMeta(string s, string name)
     {
         foreach (var (f, d) in Metas(s, IsPedMeta))
             foreach (var it in d.Descendants("Item"))
@@ -287,7 +287,7 @@ public static class Animals
         a.Kind = tpl?.Kind ?? "quad";
         var type = item == null ? "animal" : VehicleConvert.GetVal(item, "Pedtype") ?? "";
         // Der Schimpanse gilt in GTA selbst als Person
-        if (a.Kind != "ape" && !type.Equals("animal", StringComparison.OrdinalIgnoreCase)) a.Problems.Add($"Laut peds.meta ist das kein Tier, sondern „{type}“ (Person).");
+        if (a.Kind != "ape" && !type.Equals("animal", StringComparison.OrdinalIgnoreCase)) a.Problems.Add($"Laut peds.meta ist das kein Tier, sondern „{type}“ (Person). Dafür gibt es das Ped Studio (Figuren).");
         a.Label = note?.Label ?? gta?.Label ?? name;
         a.Scale = note?.Scale ?? 1;
 

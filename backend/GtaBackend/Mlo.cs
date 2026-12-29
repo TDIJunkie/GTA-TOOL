@@ -542,7 +542,7 @@ public static class Mlo
 
     // ------------------------------------------------------------------ FiveM-Export
 
-    public static object Export(string sessionDir, string outDir, string resourceName)
+    public static object Export(string sessionDir, string outDir, string resourceName, string what = "Interior (MLO)")
     {
         resourceName = ExportMerge.ResName(resourceName);
         var res = Path.Combine(outDir, resourceName);
@@ -567,7 +567,7 @@ public static class Mlo
         fx.AppendLine("game 'gta5'");
         fx.AppendLine();
         fx.AppendLine("author 'GTA Tool'");
-        fx.AppendLine($"description '{resourceName} – Interior (MLO), erstellt mit dem GTA Tool'");
+        fx.AppendLine($"description '{resourceName} – {what}, erstellt mit dem GTA Tool'");
         fx.AppendLine("version '1.0.0'");
         fx.AppendLine();
         fx.AppendLine("this_is_a_map 'yes'");

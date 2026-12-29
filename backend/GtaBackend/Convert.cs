@@ -27,6 +27,52 @@ public static class VehicleConvert
         return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     }
 
+    static readonly System.Text.RegularExpressions.Regex TextEntry = new(@"AddTextEntry\s*\(\s*['""]([^'""]+)['""]\s*,\s*(?:'((?:\\.|[^'\\])*)'|""((?:\\.|[^""\\])*)"")");
+
+    /// <summary>Namen, die Skripte der geöffneten Resource anmelden (AddTextEntry).</summary>
+    public static Dictionary<string, string> ScriptLabels(string sessionDir)
+    {
+        var res = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); var orig = Path.Combine(sessionDir, "original");
+        if (!Directory.Exists(orig)) return res;
+        // Die Datei des Tools zuletzt: Ihre Namen gelten auch im Spiel
+        foreach (var f in Directory.EnumerateFiles(orig, "*.lua", SearchOption.AllDirectories).OrderBy(f => Path.GetFileName(f).Equals(NamesFile, StringComparison.OrdinalIgnoreCase) ? 1 : 0))
+            try
+            {
+                if (new FileInfo(f).Length > 4 * 1048576) continue;
+                foreach (System.Text.RegularExpressions.Match m in TextEntry.Matches(File.ReadAllText(f)))
+                    res[m.Groups[1].Value] = System.Text.RegularExpressions.Regex.Replace(m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value, @"\\(.)", "$1");
+            }
+            catch (Exception ex) { Program.Log($"Namen {Path.GetFileName(f)}: {ex.Message}"); }
+        return res;
+    }
+
+    public const string NamesFile = "gta_tool_namen.lua";
+
+    /// <summary>
+    /// Bleibt eine geöffnete Resource erhalten, wird ihr eigenes Namens-Skript nicht angefasst. Im Tool vergebene Namen kommen deshalb in eine
+    /// zusätzliche Datei, die danach geladen wird. Ergebnis: Eintrag für die fxmanifest.lua oder null.
+    /// </summary>
+    public static string WriteNames(string sessionDir, string res)
+    {
+        var orig = Session.FindOriginal(sessionDir); var own = LoadLabels(sessionDir);
+        if (orig == null || own.Count == 0) return null;
+        var old = Directory.EnumerateFiles(orig.Dir, NamesFile, SearchOption.AllDirectories).FirstOrDefault();
+        var rel = "client/" + NamesFile;
+        WriteNamesFile(Path.Combine(res, "client", NamesFile), old, own);
+        return rel;
+    }
+
+    /// <summary>Namens-Skript schreiben. old = bisherige Fassung, deren Namen erhalten bleiben (oder null).</summary>
+    internal static void WriteNamesFile(string file, string old, Dictionary<string, string> own)
+    {
+        var all = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (old != null) foreach (System.Text.RegularExpressions.Match m in TextEntry.Matches(File.ReadAllText(old))) all[m.Groups[1].Value] = System.Text.RegularExpressions.Regex.Replace(m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value, @"\\(.)", "$1");
+        foreach (var (k, v) in own) all[k] = v;
+        static string Q(string s) => s.Replace("\\", "\\\\").Replace("'", "\\'").Replace("\r", "").Replace("\n", " ");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, "-- Vom GTA Tool: im Tool vergebene Namen\nCitizen.CreateThread(function()\n" + string.Concat(all.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => $"    AddTextEntry('{Q(x.Key)}', '{Q(x.Value)}')\n")) + "end)\n", new System.Text.UTF8Encoding(false));
+    }
+
     public static void SetLabel(string sessionDir, string key, string text)
     {
         if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(text)) return;

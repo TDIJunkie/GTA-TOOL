@@ -85,14 +85,30 @@ const ClothingStudio = (() => {
 
   async function open(paths, add) {
     if (!add && S.model && S.dirty && !await UI.confirm('Neu öffnen?', 'Nicht exportierte Änderungen gehen verloren. Fortfahren?', 'Öffnen', { danger: true })) return;
-    const m = await call('clothing:open', { paths, add }, { busyText: 'Kleidung wird gelesen …' });
+    let m = await call('clothing:open', { paths, add }, { busyText: 'Kleidung wird gelesen …' });
     if (!m) return;
-    if (!m.items.length) { toast('In den Dateien wurde keine Freemode-Kleidung gefunden (Namen wie jbib_000_u.ydd).', 'warn', 9000); if (!add) return; }
+    if (m.choose) {
+      const had = new Set(m.loaded), dir = m.dir;
+      const keep = await PackPick.choose({
+        add, groupLabel: 'Alle Kategorien', words: { title: 'Was möchtest du laden?', one: 'ein Kleidungsstück', many: 'Kleidungsstücke', search: 'Suchen, z. B. Jacke, 012 oder Sammlung …' },
+        items: m.items.map((it) => ({
+          id: it.id, name: itemTitle(it), icon: it.prop ? '🎩' : '👕', group: `${genderName(it.gender)}: ${it.label}`, find: base(it.file), loaded: had.has(it.id),
+          sub: `${genderName(it.gender)} · ${it.replace ? 'Replace' : `Sammlung ${it.coll}`} · ${it.textures.length} Textur${it.textures.length === 1 ? '' : 'en'}`,
+          spec: it.encrypted ? null : { file: `${dir}/${it.file}`, ytds: it.textures.slice(0, 1).map((t) => `${dir}/${t.file}`), variant: true },
+        })),
+      });
+      if (!keep) { await call('pack:cancel'); if (S.model) render(true); return; }
+      m = await call('clothing:take', { keep: keep === 'all' ? null : keep, add }, { busyText: 'Kleidung wird geladen …' });
+      if (!m) return;
+      for (const n of m.notes || []) toast(n, 'warn', 12000);
+      if (add && m.taken) S.sel = { type: 'item', id: m.taken[0] };
+    }
+    if (!m.items.length || m.nothing) { toast('In den Dateien wurde keine Freemode-Kleidung gefunden (Namen wie jbib_000_u.ydd).', 'warn', 9000); if (!add || m.nothing) return; }
     S.model = m;
     if (!add) { S.dirty = false; S.sel = null; S.variant = {}; }
     changed();
     if (!S.sel) S.sel = m.items.length ? { type: 'item', id: m.items[0].id } : { type: 'overview' };
-    toast(`${m.items.length} Kleidungsstück(e) geladen.`);
+    toast(`${m.items.length} ${m.items.length === 1 ? 'Kleidungsstück' : 'Kleidungsstücke'} geladen.`);
     renderAll();
   }
 
@@ -127,7 +143,7 @@ const ClothingStudio = (() => {
 
   function updateStatus() {
     if (!S.model) { $('cs-status-text').textContent = 'Öffne Kleidung oder wähle ein Teil aus der GTA-Kleidung.'; return; }
-    $('cs-status-text').textContent = `${S.model.items.length} Kleidungsstücke · ${S.model.addonCount} Addon · ${S.model.replaceCount} Replace${S.dirty ? ' · ● Änderungen nicht exportiert' : ''}`;
+    $('cs-status-text').textContent = `${S.model.items.length} ${S.model.items.length === 1 ? 'Kleidungsstück' : 'Kleidungsstücke'} · ${S.model.addonCount} Addon · ${S.model.replaceCount} Replace${S.dirty ? ' · ● Änderungen nicht exportiert' : ''}`;
   }
 
   function select(sel) { S.sel = sel; S.offset = { x: 0, y: 0, z: 0, s: 1 }; S.uvShift = { x: 0, y: 0, s: 1 }; renderTree(); render(); }
@@ -214,7 +230,7 @@ const ClothingStudio = (() => {
       h('label.check.small', h('input', { type: 'checkbox', checked: S.showBody || null, onchange: (e) => { S.showBody = e.target.checked; render(true); } }), ' Körper anzeigen'));
     wrap.append(chooser);
     const viewer = h('div.viewer.tall', h('div.viewer-status', '3D wird erstellt …'),
-      h('div.viewer-bar', h('button.btn.small', { onclick: () => window.Viewer3D && window.Viewer3D.fitAll() }, '⟲ Ansicht'),
+      h('div.viewer-bar', h('button.btn.small', { onclick: () => window.Viewer3D && window.Viewer3D.fitAll() }, '⟲ Ansicht'), IconShot.button(() => iconItems(it, variantFile)),
         h('span.viewer-hint', 'Linke Maustaste: drehen · Rechte: verschieben · Mausrad: zoomen')));
     viewer._item = it; viewer._variant = variantFile;
     wrap.append(viewer);
@@ -227,6 +243,10 @@ const ClothingStudio = (() => {
     wrap.append(h('div.actions',
       action('🎨', 'Live-Editor', 'Bilder, Logos & Texte direkt auf die Kleidung ziehen', () => liveItem(it), !variantFile),
       action('🧊', 'In Blender bearbeiten', 'Mit Skelett und Körper als Referenz', () => openBlender(it, variantFile), it.gender === '?' || bState === 'open'),
+      action('🪜', 'Detailstufen', 'Einfachere Fassungen für die Entfernung erzeugen', () => {
+        const all = S.model.items.filter((x) => !x.encrypted);
+        Lods.open({ items: all.map((x) => ({ label: itemTitle(x), file: x.file, ytds: x.textures.slice(0, 1).map((t) => t.file), kind: 'cloth' })), index: all.indexOf(it), dir: [0.5, 0.15, 1], onClose: (did) => { if (did) { S.dirty = true; changed(); } render(true); } });
+      }),
       action('⚧', it.gender === 'f' ? 'Für Männer umwandeln' : 'Für Frauen umwandeln', 'Passt das Teil an den anderen Körper an', () => convertGender(it), it.gender === '?'),
       !it.replace
         ? action('🔁', 'In Replace umwandeln', 'Ersetzt ein GTA-Kleidungsstück', () => toReplaceDialog(it), it.gender === '?')
@@ -452,6 +472,29 @@ const ClothingStudio = (() => {
       onApplied: () => { S.dirty = true; changed(); S.texCache = {}; updateStatus(); },
       onClose: () => { if (App.view === 'clothing') { S.lastViewItem = null; render(true); } },
     });
+  }
+
+  /** Bilder für den Kleiderladen: jedes Teil in jeder Farbvariante. Das Bild zeigt nur das Kleidungsstück, der Körper ist wählbar. */
+  function iconItems(it, variantFile) {
+    const items = [];
+    for (const x of S.model.items) {
+      if (x.encrypted) continue;
+      const info = x.gender !== '?' && S.body && S.body[x.gender === 'f' ? 'mp_f_freemode_01' : 'mp_m_freemode_01'];
+      const attach = x.prop && info ? { attach: info.skeleton, bone: PROP_BONES[x.comp] || 'SKEL_Head' } : {};
+      const extras = info ? info.parts.filter((p) => p.comp !== x.comp).map((p) => ({ file: p.model, ytds: p.ytd ? [p.ytd] : [] })) : [];
+      for (const t of x.textures.length ? x.textures : [null]) {
+        items.push({
+          name: [x.gender === '?' ? null : x.gender, x.comp, String(x.index).padStart(3, '0'), t && t.letter].filter(Boolean).join('_'),
+          label: `${itemTitle(x)}${t && x.textures.length > 1 ? ` · Variante ${t.letter.toUpperCase()}` : ''}${x.gender === '?' ? '' : ` · ${genderName(x.gender)}`}`,
+          main: { file: x.file, ytds: t ? [t.file] : [], variant: true, ...attach }, extras, _file: t ? t.file : x.file,
+        });
+      }
+    }
+    return {
+      items, index: items.findIndex((x) => x._file === (variantFile || it.file)), dir: [0, 0.06, 1], body: ' Körper mit zeigen',
+      views: [['Von vorn', [0, 0.06, 1]], ['Schräg', [0.6, 0.12, 1]], ['Seite', [1, 0.06, 0]], ['Von hinten', [0, 0.06, -1]]],
+      onClose: () => { S.lastViewItem = null; if (App.view === 'clothing') render(true); },
+    };
   }
 
   async function attachViewer(el) {
@@ -735,5 +778,5 @@ const ClothingStudio = (() => {
     p_head: 'Hut / Helm', p_eyes: 'Brille', p_ears: 'Ohrring', p_lwrist: 'Uhr', p_rwrist: 'Armband',
   };
 
-  return { init, show, open, get dirty() { return S.dirty; } };
+  return { init, show, open, get dirty() { return S.dirty; }, _state: S };
 })();

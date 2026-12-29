@@ -1,13 +1,15 @@
 'use strict';
 // GTA Tool – Hauptprozess (Fenster, Dialoge, Backend, Blender, Dateiüberwachung)
 
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, safeStorage, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { spawn } = require('child_process');
 const detect = require('./detect');
 const sftp = require('./sftp');
+const report = require('./report');
+const serverpack = require('./serverpack');
 
 const isPacked = app.isPackaged;
 const ROOT = isPacked ? process.resourcesPath : path.join(__dirname, '..');
@@ -18,7 +20,7 @@ const TEXCONV = isPacked ? path.join(ROOT, 'tools', 'texconv.exe') : path.join(R
 const BRIDGE = path.join(ROOT, 'blender', 'gta_tool_bridge.py');
 const TEMP_ROOT = path.join(os.tmpdir(), 'GTATool');
 
-const startView = process.argv.includes('--vehicle-studio') ? 'vehicles' : process.argv.includes('--clothing-studio') ? 'clothing' : process.argv.includes('--mlo-studio') ? 'mlo' : process.argv.includes('--anim-studio') ? 'anim' : process.argv.includes('--prop-studio') ? 'prop' : process.argv.includes('--weapon-studio') ? 'weapon' : process.argv.includes('--animal-studio') ? 'animal' : process.argv.includes('--wheel-studio') ? 'wheel' : process.argv.includes('--island-studio') ? 'island' : process.argv.includes('--tattoo-studio') ? 'tattoo' : process.argv.includes('--hair-studio') ? 'hair' : process.argv.includes('--check-studio') ? 'check' : 'start';
+const startView = process.argv.includes('--vehicle-studio') ? 'vehicles' : process.argv.includes('--clothing-studio') ? 'clothing' : process.argv.includes('--mlo-studio') ? 'mlo' : process.argv.includes('--anim-studio') ? 'anim' : process.argv.includes('--prop-studio') ? 'prop' : process.argv.includes('--weapon-studio') ? 'weapon' : process.argv.includes('--animal-studio') ? 'animal' : process.argv.includes('--wheel-studio') ? 'wheel' : process.argv.includes('--island-studio') ? 'island' : process.argv.includes('--tattoo-studio') ? 'tattoo' : process.argv.includes('--hair-studio') ? 'hair' : process.argv.includes('--map-studio') ? 'map' : process.argv.includes('--ped-studio') ? 'ped' : process.argv.includes('--check-studio') ? 'check' : 'start';
 const startFiles = process.argv.slice(1).filter((a) => !a.startsWith('--') && /\.(rpf|yft|ytd|meta)$/i.test(a) && fs.existsSync(a));
 
 let win = null;
@@ -254,7 +256,8 @@ function startBackend() {
       if (msg.error) p.reject(new Error(msg.error)); else p.resolve(msg.result);
     }
   });
-  backend.stderr.on('data', (d) => logLine('[backend] ' + d.toString()));
+  backend.stderr.setEncoding('utf8');
+  backend.stderr.on('data', (d) => logLine('[backend] ' + d));
   backend.on('exit', (code) => {
     logLine(`[backend] beendet (${code})`);
     failPending('Das Backend wurde unerwartet beendet. Bitte die Aktion wiederholen.');
@@ -300,7 +303,7 @@ async function loadKeys() {
 // ------------------------------------------------------------------ Sitzung (kein Projekt!)
 
 // Jede Oberfläche (Fahrzeuge, Kleidung) hat ihre eigene Sitzung; „sessionDir“ zeigt auf die aktive.
-const sessions = { vehicles: null, clothing: null, mlo: null, anim: null, prop: null, weapon: null, animal: null, wheel: null, island: null, tattoo: null, hair: null };
+const sessions = { vehicles: null, clothing: null, mlo: null, anim: null, prop: null, weapon: null, animal: null, wheel: null, island: null, tattoo: null, hair: null, map: null, ped: null };
 let activeStudio = 'vehicles';
 Object.defineProperty(globalThis, 'sessionDir', {
   get: () => sessions[activeStudio],
@@ -314,7 +317,44 @@ function newSessionDir() {
   fs.mkdirSync(sessionDir, { recursive: true });
   return sessionDir;
 }
+
+// Packs werden erst in einen Auswahl-Ordner gelesen. So lässt sich nur ein Teil übernehmen, und bei „Abbrechen“ bleibt alles Offene, wie es ist.
+let stage = null;   // { dir, warnings }
+function dropStage() {
+  if (stage) { try { fs.rmSync(stage.dir, { recursive: true, force: true }); } catch { /* gesperrt */ } }
+  stage = null;
+}
+async function stageOpen(paths) {
+  dropStage();
+  const dir = path.join(TEMP_ROOT, `sitzung-${new Date().toISOString().replace(/[:.]/g, '-')}-pack`);
+  fs.mkdirSync(dir, { recursive: true });
+  stage = { dir, warnings: [] };
+  try {
+    const r = await call('session.open', { paths, sessionDir: dir });
+    stage.warnings = r.warnings || [];
+    return r;
+  } catch (e) { dropStage(); throw e; }
+}
+/** Auswahl übernehmen. keep: Liste der gewünschten Teile oder null = alles. add: zur offenen Sitzung dazulegen. */
+async function stageTake(method, keep, add) {
+  if (!stage) throw new Error('Das Pack ist nicht mehr geöffnet. Bitte noch einmal öffnen.');
+  const notes = [];
+  let warnings = stage.warnings;
+  if (keep) {
+    const r = await call(method, { sessionDir: stage.dir, keep });
+    const gone = r.removed.map((f) => path.basename(f).toLowerCase());
+    warnings = warnings.filter((w) => !gone.some((g) => w.toLowerCase().startsWith(g)));
+    if (r.scripts.length) notes.push(`Zusätzliche Skripte aus dem Pack werden bei einer Auswahl nicht mitgenommen: ${r.scripts.slice(0, 5).join(', ')}${r.scripts.length > 5 ? ' …' : ''}. Brauchst du sie, lade das ganze Pack.`);
+  }
+  if (add && sessionDir) {
+    const r = await call('pack.merge', { from: stage.dir, sessionDir });
+    warnings = [...warnings, ...r.warnings];
+    dropStage();
+  } else { cleanupSession(); sessionDir = stage.dir; stage = null; }
+  return { warnings, notes };
+}
 function cleanupAllSessions() {
+  dropStage();
   stopAllWatchers();
   for (const k of Object.keys(sessions)) {
     if (sessions[k]) { try { fs.rmSync(sessions[k], { recursive: true, force: true }); } catch { /* gesperrt */ } }
@@ -464,6 +504,8 @@ function registerIpc() {
       wheel3d: { title: '3D-Modell der Felge wählen', properties: ['openFile'], filters: [{ name: '3D-Modell', extensions: ['glb', 'fbx', 'obj', 'stl'] }] },
       animalfiles: { title: 'Tier öffnen', properties: ['openFile', 'multiSelections'], filters: [{ name: 'GTA-Tiere', extensions: ['yft', 'ydd', 'ytd', 'ymt', 'ycd', 'meta', 'xml', 'rpf', 'zip', 'rar', '7z'] }, { name: 'Alle Dateien', extensions: ['*'] }] },
       hairfiles: { title: 'Frisuren oder Bärte öffnen', properties: ['openFile', 'multiSelections'], filters: [{ name: 'GTA-Haare', extensions: ['ydd', 'ytd', 'xml', 'rpf', 'zip', 'rar', '7z'] }, { name: 'Alle Dateien', extensions: ['*'] }] },
+      pedfiles: { title: 'Figur öffnen', properties: ['openFile', 'multiSelections'], filters: [{ name: 'GTA-Figuren', extensions: ['yft', 'ydd', 'ytd', 'ymt', 'ycd', 'meta', 'xml', 'rpf', 'zip', 'rar', '7z'] }, { name: 'Alle Dateien', extensions: ['*'] }] },
+      mapfiles: { title: 'Karte öffnen', properties: ['openFile', 'multiSelections'], filters: [{ name: 'GTA-Karten', extensions: ['ymap', 'ydr', 'ytd', 'ytyp', 'ybn', 'lua', 'rpf', 'zip', 'rar', '7z'] }] },
       model3d: { title: '3D-Modell wählen', properties: ['openFile'], filters: [{ name: '3D-Modelle (.glb, .gltf, .fbx, .obj, .stl, .blend)', extensions: ['glb', 'gltf', 'fbx', 'obj', 'stl', 'blend'] }] },
       images: { title: 'Bild wählen', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Bilder', extensions: ['png', 'jpg', 'jpeg', 'tga', 'bmp', 'dds', 'tif', 'tiff'] }] },
       image: { title: 'Bild wählen', properties: ['openFile'], filters: [{ name: 'Bilder', extensions: ['png', 'jpg', 'jpeg', 'tga', 'bmp', 'dds', 'tif', 'tiff'] }] },
@@ -478,7 +520,7 @@ function registerIpc() {
       exe: { title: 'Programm wählen', properties: ['openFile'], filters: [{ name: 'Programm', extensions: ['exe'] }] },
       gta: { title: 'GTA-V-Ordner wählen (mit GTA5.exe)', properties: ['openDirectory'] },
     }[kind];
-    const importKinds = ['folder', 'archive', 'partfile', 'files', 'animfiles', 'propfiles', 'weaponfiles', 'animalfiles', 'wheelfiles', 'wheel3d', 'hairfiles', 'model3d', 'images', 'image', 'liveimages', 'yft', 'ytd', 'wav', 'ydr'];
+    const importKinds = ['folder', 'archive', 'partfile', 'files', 'animfiles', 'propfiles', 'weaponfiles', 'animalfiles', 'pedfiles', 'wheelfiles', 'wheel3d', 'hairfiles', 'model3d', 'images', 'image', 'liveimages', 'yft', 'ytd', 'wav', 'ydr'];
     const isImport = importKinds.includes(kind);
     const start = isImport ? settings.lastImportDir : kind === 'outdir' ? (settings.lastResourceDir || settings.lastExportDir) : kind === 'resources' ? settings.lastCheckDir : null;
     if (start && fs.existsSync(start)) opts.defaultPath = start;
@@ -818,10 +860,19 @@ function registerIpc() {
   const catalogFile = () => path.join(freemodeDir(), 'gta-kleidung.json');
   handle('clothing:open', async ({ paths, add }) => {
     rememberImport(paths);
-    if (!add || !sessionDir) newSessionDir();
-    await call('session.open', { paths, sessionDir });
-    return call('clothing.analyze', { sessionDir, cacheFile: catalogFile() });
+    await stageOpen(paths);
+    const m = await call('clothing.analyze', { sessionDir: stage.dir, cacheFile: catalogFile() });
+    if (m.items.length > 1) return { choose: true, dir: stage.dir, items: m.items, loaded: await loadedIds() };
+    // Keine Kleidung darin: Offenes nicht wegwerfen. Beim Hinzufügen können es aber einzelne Texturen für ein offenes Teil sein.
+    if (!m.items.length && !add && sessionDir) { dropStage(); return { items: [], nothing: true }; }
+    return takeClothing(null, add);
   });
+  const loadedIds = async () => (sessionDir ? (await call('clothing.analyze', { sessionDir, cacheFile: catalogFile() })).items.map((i) => i.id) : []);
+  async function takeClothing(keep, add) {
+    const r = await stageTake('pack.keepClothing', keep, add);
+    return { ...await call('clothing.analyze', { sessionDir, cacheFile: catalogFile() }), notes: r.notes, taken: keep };
+  }
+  handle('clothing:take', async ({ keep, add }) => takeClothing(keep, add));
   handle('clothing:new', async () => { if (!sessionDir) newSessionDir(); return call('clothing.analyze', { sessionDir, cacheFile: catalogFile() }); });
   handle('clothing:analyze', async () => call('clothing.analyze', { sessionDir: sessions.clothing, cacheFile: catalogFile() }));
   handle('clothing:base', async () => call('freemode.base', { gtaPath: settings.gtaPath || '', cacheDir: path.join(freemodeDir(), 'koerper') }));
@@ -1130,6 +1181,32 @@ function registerIpc() {
     return call('island.export', { ...gameArgs(), sessionDir: openSession(), outDir, resourceName, testCommand: testCommand ? 'true' : 'false' });
   });
 
+  // ------------------------------------------------ Karten-Editor (draußen)
+  handle('map:new', async () => { newSessionDir(); return true; });
+  handle('map:open', async ({ paths }) => {
+    rememberImport(paths); newSessionDir();
+    const r = await call('session.open', { paths, sessionDir }), m = await call('mapedit.import', { ...gameArgs(), sessionDir });
+    return { ...m, warnings: [...(r.warnings || []).filter((w) => !/keine verwendbaren/.test(w)), ...m.warnings] };
+  });
+  handle('map:addProps', async ({ paths, studio }) => {
+    if (studio && !sessions.prop) throw new Error('Im Prop Studio ist nichts mehr geöffnet.');
+    if (paths) rememberImport(paths);
+    return call('mapedit.addProps', { sessionDir: openSession(), paths: studio ? [path.join(sessions.prop, 'stream')] : paths });
+  });
+  handle('map:ownGlb', async ({ name }) => {
+    const outFile = path.join(TEMP_ROOT, 'gta-vorschau', `karte-${Date.now()}-${++previewCounter}.glb`);
+    await call('mlo.archGlb', { sessionDir: openSession(), name, gtaPath: settings.gtaPath || '', propsCache: propsCache(), propsDir: propsDir(), outFile });
+    return { glb: readAndDrop(outFile) };
+  });
+  // Bilder der GTA-Objekte für die Auswahlliste
+  const pictureFile = (name) => path.join(app.getPath('userData'), 'gta-objekte-bild', `${String(name).replace(/[^\w.-]/g, '_')}.png`);
+  handle('map:picture', async ({ name }) => (fs.existsSync(pictureFile(name)) ? fs.readFileSync(pictureFile(name)) : null));
+  handle('map:keepPicture', async ({ name, data }) => { fs.mkdirSync(path.dirname(pictureFile(name)), { recursive: true }); fs.writeFileSync(pictureFile(name), Buffer.from(data)); return true; });
+  handle('map:export', async ({ outDir, resourceName, state }) => {
+    rememberExportDir(outDir);
+    return call('mapedit.export', { ...gameArgs(), sessionDir: openSession(), outDir, resourceName, state: JSON.stringify(state) });
+  });
+
   // ------------------------------------------------ Tattoos, Haare und Bärte
   const skinKind = () => (activeStudio === 'hair' ? 'hair' : 'tattoo');
   const skinDir = () => path.join(openSession(), skinKind() === 'hair' ? 'haare' : 'tattoo');
@@ -1211,6 +1288,39 @@ function registerIpc() {
     const glb = fs.readFileSync(outFile);
     fs.rm(outFile, { force: true }, () => {});
     return { ...info, glb };
+  });
+  // ------------------------------------------------ Figuren (NPCs und Spieler-Modelle)
+  const pedDir = () => path.join(app.getPath('userData'), 'gta-figuren');
+  const pedArgs = () => ({ ...gameArgs(), pedCache: path.join(app.getPath('userData'), 'gta-figuren.json'), pedDir: pedDir(), animDir: animalDir(), sessionDir, backupDir: sessionDir ? backupDir() : '' });
+  const pedPicture = (name) => path.join(app.getPath('userData'), 'gta-figuren-bild', `${String(name).replace(/[^\w.-]/g, '_')}.png`);
+  handle('ped:list', async ({ build }) => call('ped.list', { ...pedArgs(), build: build ? 'true' : 'false' }));
+  handle('ped:picture', async ({ name }) => {
+    if (fs.existsSync(pedPicture(name))) return { png: fs.readFileSync(pedPicture(name)) };
+    const outFile = path.join(TEMP_ROOT, 'gta-vorschau', 'figuren', `${String(name).replace(/[^\w.-]/g, '_')}.glb`);
+    await call('ped.preview', { ...pedArgs(), name, outFile });
+    const glb = fs.readFileSync(outFile);
+    fs.rm(outFile, { force: true }, () => {});
+    return { glb };
+  });
+  handle('ped:keepPicture', async ({ name, data }) => { fs.mkdirSync(path.dirname(pedPicture(name)), { recursive: true }); fs.writeFileSync(pedPicture(name), Buffer.from(data)); return true; });
+  handle('ped:open', async ({ paths, add }) => {
+    rememberImport(paths);
+    if (!add || !sessionDir) newSessionDir();
+    const r = await call('session.open', { paths, sessionDir });
+    const model = await call('ped.analyze', pedArgs());
+    return { ...model, warnings: [...(r.warnings || []).filter((w) => !/keine verwendbaren/.test(w)), ...model.warnings] };
+  });
+  handle('ped:analyze', async () => call('ped.analyze', { ...pedArgs(), sessionDir: sessions.ped }));
+  for (const op of ['new', 'complete', 'rename', 'delete', 'behaviour', 'piece']) handle(`ped:${op}`, async (a) => { if (!sessionDir) newSessionDir(); return call(`ped.${op}`, { ...a, ...pedArgs() }); });
+  handle('ped:save', async ({ name, label, look, clearLook, npcs }) => call('ped.save', { sessionDir: openSession(), name: name || '', label: label || '', look: clearLook ? 'null' : look ? JSON.stringify(look) : '', npcs: npcs ? JSON.stringify(npcs) : '' }));
+  handle('ped:rig', async ({ name, look }) => {
+    const outFile = path.join(openSession(), 'vorschau', `figur-${++previewCounter}.glb`);
+    await call('ped.rig', { sessionDir, name, look: look ? JSON.stringify(look) : '', outFile });
+    return { glb: readAndDrop(outFile) };
+  });
+  handle('ped:export', async ({ outDir, resourceName, testCommand }) => {
+    rememberExportDir(outDir);
+    return call('ped.export', { ...pedArgs(), sessionDir: openSession(), outDir, resourceName, testCommand: testCommand ? 'true' : 'false' });
   });
   // Vorschau eines GTA-Tieres beim Auswählen der Vorlage
   handle('animal:preview', async ({ id }) => {
@@ -1312,9 +1422,17 @@ function registerIpc() {
     settings.lastExportDir = path.dirname(r.filePath); saveSettings();
     return call('anim.exportFile', { sessionDir, file, outFile: r.filePath, format: format || 'ycd' });
   });
-  handle('anim:export', async ({ outDir, resourceName, testCommand }) => {
+  /** Eigenes Objekt aus dem Prop Studio, um es der Figur in die Hand zu geben */
+  handle('anim:propGlb', async ({ file, ytds }) => {
+    if (!sessions.prop) throw new Error('Im Prop Studio ist nichts mehr geöffnet.');
+    const at = (f) => { const p = path.resolve(sessions.prop, f); if (path.relative(sessions.prop, p).startsWith('..')) throw new Error('Ungültiger Dateipfad.'); return p; };
+    const outFile = path.join(TEMP_ROOT, 'gta-vorschau', `hand-${Date.now()}-${++previewCounter}.glb`);
+    await call('model.glb', { file: at(file), ytds: (ytds || []).map(at), outFile, hideBones: [], variantTexture: 'false', areas: 'false' });
+    return { glb: readAndDrop(outFile) };
+  });
+  handle('anim:export', async ({ outDir, resourceName, testCommand, holds }) => {
     rememberExportDir(outDir);
-    return call('anim.export', { ...gameArgs(), sessionDir, outDir, resourceName, testCommand: testCommand ? 'true' : 'false' });
+    return call('anim.export', { ...gameArgs(), sessionDir, outDir, resourceName, testCommand: testCommand ? 'true' : 'false', holds: JSON.stringify(holds || []) });
   });
   handle('anim:blender', async ({ file, clip, clipName, ped }) => {
     requireBlender();
@@ -1355,10 +1473,57 @@ function registerIpc() {
   });
 
   // Sitzung
-  handle('session:open', async ({ paths, add }) => {
+  handle('session:open', async ({ paths, add, all }) => {
     rememberImport(paths);
-    if (!add || !sessionDir) newSessionDir();
-    return call('session.open', { paths, sessionDir });
+    const r = await stageOpen(paths);
+    const found = r.model.vehicles, loaded = sessionDir ? (await call('session.analyze', { sessionDir })).vehicles.map((v) => v.model) : [];
+    // Lose Tuningteile für ein offenes Auto (auto_spoiler.yft) sind kein Fahrzeug-Pack
+    const partsOnly = add && found.every((v) => !v.hasMeta && loaded.some((m) => v.model.startsWith(`${m}_`)));
+    if (found.length > 1 && !partsOnly && !all) return { choose: true, dir: stage.dir, vehicles: found, loaded };
+    return takeVehicles(null, add);
+  });
+  async function takeVehicles(keep, add) {
+    const r = await stageTake('pack.keepVehicles', keep, add);
+    const model = await call('session.analyze', { sessionDir }), rest = model.otherFiles.length + model.unassignedModels.length;
+    if (keep && rest) r.notes.push(`${rest} ${rest === 1 ? 'Datei ließ' : 'Dateien ließen'} sich keinem Fahrzeug zuordnen und ${rest === 1 ? 'ist' : 'sind'} zur Sicherheit mit dabei.`);
+    return { model, warnings: r.warnings, notes: r.notes };
+  }
+  handle('session:take', async ({ keep, add }) => takeVehicles(keep, add));
+  handle('pack:cancel', async () => { dropStage(); serverPack.close(); return true; });
+  // Autopack auf dem Server: Autos auflisten, nur das gewählte laden, Änderungen zurück an ihren Platz im Pack
+  const serverPack = serverpack({ call, sftp, tempRoot: TEMP_ROOT, vanillaCache: () => vanillaCache() });
+  let packReady = null;   // zusammengestellte Änderungen, die gleich hochgeladen werden
+  handle('pack:scan', async ({ id, paths }) => {
+    const r = await serverPack.scan(id, paths);
+    if (!r) return { plain: true };
+    settings.sftpLast = { ...(settings.sftpLast || {}), id, importDir: path.posix.dirname(String(paths[0]).split('\\').join('/')) }; saveSettings();
+    return { ...r, loaded: sessions.vehicles ? (await call('session.analyze', { sessionDir: sessions.vehicles })).vehicles.map((v) => v.model) : [] };
+  });
+  handle('pack:peek', async ({ model }) => serverPack.peek(model));
+  handle('pack:take', async ({ keep, add }) => {
+    dropStage();
+    const dir = path.join(TEMP_ROOT, `sitzung-${new Date().toISOString().replace(/[:.]/g, '-')}-pack`);
+    fs.mkdirSync(dir, { recursive: true });
+    stage = { dir, warnings: [] };
+    try { stage.warnings = (await serverPack.take(keep, dir)).warnings; } catch (e) { dropStage(); throw e; }
+    return takeVehicles(null, add);
+  });
+  handle('pack:info', async ({ include }) => (sessions.vehicles ? call('spack.info', { sessionDir: sessions.vehicles, include: include || [] }) : { packs: [] }));
+  handle('pack:back', async ({ key, include }) => {
+    const target = (await call('spack.info', { sessionDir: sessions.vehicles, include: include || [] })).packs.find((p) => p.key === key);
+    if (!target) throw new Error('Dieses Pack gehört nicht zur offenen Auswahl.');
+    const out = path.join(TEMP_ROOT, `sftp-export-${Date.now()}`);
+    fs.mkdirSync(out, { recursive: true });
+    packReady = { out, r: await serverPack.prepare(sessions.vehicles, target, include || [], out) };
+    return packReady.r;
+  });
+  handle('pack:upload', async () => {
+    if (!packReady || !packReady.r.folder) throw new Error('Es ist nichts zum Hochladen vorbereitet.');
+    const { out, r } = packReady;
+    const up = await serverPack.upload(sessions.vehicles, r);
+    packReady = null;
+    try { fs.rmSync(out, { recursive: true, force: true }); } catch { /* egal */ }
+    return up;
   });
   // Original-Fahrzeuge direkt aus GTA
   const gtaVehicleArgs = () => ({ gtaPath: settings.gtaPath || '', cacheFile: path.join(app.getPath('userData'), 'gta-fahrzeuge.json.gz'), vanillaCache: vanillaCache() });
@@ -1369,6 +1534,19 @@ function registerIpc() {
     return { ...r, model: r.model2, name: r.model, model2: undefined };
   });
   handle('session:analyze', async () => call('session.analyze', { sessionDir: sessions.vehicles }));
+  /** Fahrzeug ohne Räder zum Anprobieren von Felgen: aus GTA (gta) oder aus dem Vehicle Studio (file, ytds). */
+  handle('wheel:car', async ({ gta, file, ytds }) => {
+    let src;
+    if (gta) src = await call('gtaVehicles.fetch', { ...gtaVehicleArgs(), dir: path.join(TEMP_ROOT, 'gta-vorschau', `auto_${gta.replace(/[^\w-]/g, '_')}`), model: gta });
+    else {
+      if (!sessions.vehicles) throw new Error('Im Vehicle Studio ist kein Fahrzeug mehr geöffnet.');
+      const at = (f) => { const p = path.resolve(sessions.vehicles, f); if (path.relative(sessions.vehicles, p).startsWith('..')) throw new Error('Ungültiger Dateipfad.'); return p; };
+      src = { file: at(file), ytds: (ytds || []).map(at) };
+    }
+    const outFile = path.join(TEMP_ROOT, 'gta-vorschau', `auto-${Date.now()}-${++previewCounter}.glb`);
+    const r = await call('model.car', { ...src, outFile });
+    return { wheels: r.wheels, glb: readAndDrop(outFile) };
+  });
   handle('session:close', async () => { cleanupSession(); return true; });
 
   // Texturen
@@ -1429,13 +1607,23 @@ function registerIpc() {
 
   // 3D-Vorschau: YFT → GLB (im Backend), Inhalt geht als Bytes an die Oberfläche
   let previewCounter = 0;
-  handle('model:preview', async ({ file, ytds, attach, bone, livery, hide, variant }) => {
+  handle('model:preview', async ({ file, ytds, attach, bone, livery, hide, variant, areas }) => {
     const outFile = path.join(sessionDir || TEMP_ROOT, 'vorschau', `${path.basename(file).replace(/[^\w.-]/g, '_')}-${++previewCounter}.glb`);
-    const info = await call('model.glb', { file: abs(file), ytds: (ytds || []).map(abs), outFile, attachYft: attach ? abs(attach) : null, attachBone: bone || null, livery: livery || null, hideBones: hide || [], variantTexture: variant ? 'true' : 'false' });
+    const info = await call('model.glb', { file: abs(file), ytds: (ytds || []).map(abs), outFile, attachYft: attach ? abs(attach) : null, attachBone: bone || null, livery: livery || null, hideBones: hide || [], variantTexture: variant ? 'true' : 'false', areas: areas ? 'true' : 'false' });
     const glb = fs.readFileSync(outFile);
     fs.rm(outFile, { force: true }, () => {});
     // Quelldateien der Texturen relativ zur Sitzung (null = liegt nicht in der Sitzung, z. B. Original-GTA-Körper)
     return { ...info, glb, sources: (info.sources || []).map(inSession) };
+  });
+
+  // ------------------------------------------------ Detailstufen
+  handle('lod:info', ({ files, kind }) => call('lod.info', { sessionDir: openSession(), files, kind }));
+  handle('lod:make', ({ files, kind, strength, lighten }) => call('lod.make', { sessionDir: openSession(), files, kind, strength, lighten: lighten ? 'true' : 'false', backupDir: backupDir() }));
+  handle('lod:clear', ({ file, kind }) => call('lod.clear', { sessionDir: openSession(), file, kind, backupDir: backupDir() }));
+  handle('lod:view', async ({ file, ytds, level }) => {
+    const outFile = path.join(openSession(), 'vorschau', `stufe-${++previewCounter}.glb`);
+    const info = await call('lod.view', { file: abs(file), ytds: (ytds || []).map(abs), outFile, level });
+    return { triangles: info.triangles, glb: readAndDrop(outFile) };
   });
 
   // ------------------------------------------------ Live-Editor (Bilder direkt auf dem 3D-Modell platzieren)
@@ -1535,6 +1723,19 @@ function registerIpc() {
       });
     } finally { fs.rm(dir, { recursive: true, force: true }, () => {}); }
   });
+  // ------------------------------------------------ Tuning-Menü
+  const tuningStep = (label, model, method, args) => { notBlocked([model]); return withUndo(sessionMeta(), label, () => call(method, { sessionDir, model, backupDir: backupDir(), ...args }), ['stream', 'data'].map((d) => path.join(sessionDir, d))); };
+  handle('tuning:list', ({ model }) => call('tuning.list', { sessionDir: openSession(), model }));
+  handle('tuning:set', ({ model, index, name, label, type, off }) => tuningStep('Tuningteil geändert', model, 'tuning.set', { index, name, label: label || null, type: type || null, ...(off ? { off } : {}) }));
+  handle('tuning:move', ({ model, index, name, dir }) => tuningStep('Tuningteil verschoben', model, 'tuning.move', { index, name, dir }));
+  handle('tuning:remove', ({ model, index, name, linked }) => {
+    notBlocked([model, name]);
+    const files = [name, ...(linked || [])].flatMap((n) => ['.yft', '_hi.yft', '.ytd'].map((x) => path.join(sessionDir, 'stream', path.basename(n).toLowerCase() + x)));
+    return withUndo([...sessionMeta(), ...files],
+      'Tuningteil entfernt', () => call('tuning.remove', { sessionDir, model, index, name, backupDir: backupDir() }));
+  });
+  handle('tuning:add', ({ model, parts }) => tuningStep('Tuningteil eingebaut', model, 'tuning.add', { ...gtaVehicleArgs(), parts: parts.map((p) => ({ ...p, file: abs(p.file), ytds: (p.ytds || []).map(abs) })) }));
+
   handle('live:undoInfo', async () => ({ count: undoList().length }));
   handle('live:undo', async ({ keys }) => {
     notBlocked(keys);
@@ -1711,6 +1912,21 @@ function registerIpc() {
     notBlocked([model, name]);
     return withUndo([...streamOf(name), path.join(sessionDir, 'stream', name + '.ytd'), ...sessionMeta()], 'Tuning-Folie gelöscht', () => call('livery.removeTuning', { sessionDir, model, name, backupDir: backupDir() }), watched());
   });
+  // Ohne Folie fahren: durchsichtige Folie anlegen · Folie, mit der das Auto erscheint
+  handle('livery:blank', async ({ model, yft, ytds }) => {
+    notBlocked([model]);
+    const y = (ytds || []).map(abs);
+    return withUndo(y, 'Ohne Folie', () => call('livery.blank', { sessionDir, yft: abs(yft), ytds: y, backupDir: backupDir() }));
+  });
+  handle('livery:spawn', async ({ model, number }) => withUndo(sessionMeta(), 'Folie beim Erscheinen', () => call('livery.spawn', { sessionDir, vanillaCache: vanillaCache(), model, number, backupDir: backupDir() }), watched()));
+  // Lackierbar machen
+  handle('paintwork:info', async ({ model, ytds }) => call('paintwork.info', { sessionDir, model, ytds: (ytds || []).map(abs) }));
+  handle('paintwork:apply', async ({ model, ytds, areas, detail, keep, parts }) => {
+    notBlocked([model]);
+    const y = (ytds || []).map(abs), p = (parts || []).map(abs);
+    return withUndo([...streamOf(model), ...p.flatMap((f) => [f, f.replace(/\.yft$/i, '_hi.yft')]), ...y, ...sessionMeta()], 'Lackierbar gemacht', () => call('paintwork.apply', {
+      sessionDir, vanillaCache: vanillaCache(), model, ytds: y, areas, detail: detail ? 'true' : 'false', keep: keep ? 'true' : 'false', parts: p, size: 2048, backupDir: backupDir() }), watched());
+  });
   // Logos entfernen
   handle('logos:find', async ({ model }) => call('logos.find', { sessionDir, model }));
   handle('logos:parts', async ({ files }) => ({ files: (await call('logos.parts', { sessionDir, files: files.map(abs) })).files.map(rel) }));
@@ -1748,10 +1964,54 @@ function registerIpc() {
     rememberExportDir(outDir);
     return call('fivem.export', { ...gameArgs(), sessionDir, outDir, resourceName });
   });
+  /** Zu große Texturen im fertigen Export (nicht in den geöffneten Dateien) finden und verkleinern. */
+  handle('export:big', async ({ folder }) => call('export.big', { folder }));
+  handle('export:shrink', async ({ folder, files }) => call('export.shrink', { folder, files }));
   handle('fivem:exists', async ({ outDir, resourceName }) => fs.existsSync(path.join(outDir, safeResourceName(resourceName))));
 
   handle('shell:open', async ({ target }) => { await shell.openPath(target); return true; });
   handle('shell:show', async ({ target }) => { shell.showItemInFolder(target); return true; });
+
+  // ------------------------------------------------ Fehler melden (nichts wird von selbst verschickt)
+  handle('report:build', async ({ view }) => {
+    const keys = await call('keys.status').catch(() => null);
+    return report.build({ version: app.getVersion(), packed: isPacked, settings, setup: setupStatus, keys: !!(keys && keys.loaded), view, logFiles: [`${logFile()}.alt`, logFile()] });
+  });
+  handle('report:client', async ({ text }) => { logLine(`[oberfläche] ${String(text).slice(0, 3000)}`); return true; });
+  handle('report:copy', async ({ text }) => { clipboard.writeText(String(text)); return true; });
+  handle('report:save', async ({ text }) => {
+    const r = await dialog.showSaveDialog(win, { title: 'Bericht speichern', defaultPath: path.join(app.getPath('documents'), 'gta-tool-fehlerbericht.txt'), filters: [{ name: 'Textdatei', extensions: ['txt'] }] });
+    if (r.canceled || !r.filePath) return null;
+    fs.writeFileSync(r.filePath, `\uFEFF${text}`);
+    return r.filePath;
+  });
+  handle('report:github', async ({ title, text }) => {
+    const { url, cut } = report.issueUrl(title, text);
+    if (cut) clipboard.writeText(String(text));
+    if (!process.env.GTA_TOOL_HIDDEN) await shell.openExternal(url);   // unsichtbare Tests öffnen keinen Browser
+    return { cut, length: url.length };
+  });
+
+  // ------------------------------------------------ Bilder aus der 3D-Ansicht
+  handle('icon:folder', async () => {
+    const start = settings.lastIconDir && fs.existsSync(settings.lastIconDir) ? settings.lastIconDir : app.getPath('pictures');
+    const r = await dialog.showOpenDialog(win, { title: 'Ordner für die Bilder wählen', properties: ['openDirectory', 'createDirectory'], defaultPath: start });
+    if (r.canceled || !r.filePaths.length) return null;
+    settings.lastIconDir = r.filePaths[0]; saveSettings();
+    return r.filePaths[0];
+  });
+  handle('icon:save', async ({ folder, name, data }) => {
+    const file = String(name).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+    let to = folder ? path.join(folder, file) : null;
+    if (!to) {
+      const start = settings.lastIconDir && fs.existsSync(settings.lastIconDir) ? settings.lastIconDir : app.getPath('pictures');
+      const r = await dialog.showSaveDialog(win, { title: 'Bild speichern', defaultPath: path.join(start, file), filters: [{ name: 'PNG-Bild', extensions: ['png'] }] });
+      if (r.canceled || !r.filePath) return null;
+      to = r.filePath; settings.lastIconDir = path.dirname(to); saveSettings();
+    }
+    fs.writeFileSync(to, Buffer.from(data));
+    return to;
+  });
 
   // Externe Links (nur bekannte Seiten)
   handle('shell:external', async ({ url }) => {

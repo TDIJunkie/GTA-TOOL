@@ -99,6 +99,8 @@ public static class ExportMerge
     {
         var n = Path.GetFileName(rel).ToLowerInvariant();
         if (n is Wheels.LuaFile or "felgen.json" or Islands.LuaFile or Islands.NotesName) return false; // Namen der Felgen, Regler zum Weiterbauen
+        if (n == Peds.NpcFile) return false; // feste NPCs
+        if (n == VehicleConvert.NamesFile) return false; // im Tool vergebene Namen
         if (rel.StartsWith("anbindung/", StringComparison.OrdinalIgnoreCase)) return true;
         if (n == WeaponSkins.LuaFile) return false; // Zusatz-Skins brauchen ihr Script (Skin-Liste, Namen)
         if (OwnMap.IsScript(Path.Combine(gen, rel))) return false; // blendet ersetzte Original-Objekte aus

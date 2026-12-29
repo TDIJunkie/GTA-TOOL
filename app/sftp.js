@@ -260,45 +260,172 @@ async function download(id, remotePaths, intoDir, verb) {
   const local = intoDir || path.join(ctx.tempRoot, `sftp-${Date.now()}`);
   fs.mkdirSync(local, { recursive: true });
   // Erst alles auflisten (Größen kommen gleich mit, für den Fortschritt)
-  const files = [];
-  const results = [];
-  await wrap(id, async (c) => {
-    const walk = async (rp, lp, typeHint, sizeHint, mtimeHint) => {
-      const t = typeHint || await c.exists(rp);
-      if (t === 'd') {
-        fs.mkdirSync(lp, { recursive: true });
-        ctx.send('progress', { text: `Ordner wird gelesen: ${posix.basename(rp)}`, percent: -1 });
-        for (const e of await c.list(rp)) {
-          if (e.name === '.' || e.name === '..') continue;
-          if (e.type === 'd' && /^(\.git|node_modules|cache|\.vs)$/i.test(e.name)) continue;
-          await walk(posix.join(rp, e.name), path.join(lp, safeLocal(e.name)), e.type === 'l' ? null : e.type, e.size, e.modifyTime);
-        }
-      } else if (t === '-' || t === 'l') files.push({ rp, lp, size: sizeHint || 0, mtime: mtimeHint || 0 });
-    };
-    for (const rp of remotePaths) {
-      const r = norm(rp);
-      const lp = path.join(local, safeLocal(posix.basename(r)));
-      await walk(r, lp, null, 0);
-      results.push(lp);
-    }
-  });
+  const { files } = await tree(id, remotePaths, true);
   if (!files.length) throw new Error('In der Auswahl wurden keine Dateien gefunden.');
-  const total = files.reduce((a, f) => a + f.size, 0);
+  const results = [...new Set(remotePaths.map((p) => path.join(local, safeLocal(posix.basename(norm(p))))))];
+  await fetch(id, files, local, verb);
   let done = 0;
-  for (let i = 0; i < files.length; i++) {
-    const f = files[i];
-    ctx.send('progress', { text: `${verb || 'Wird vom Server geladen'} (${i + 1}/${files.length}): ${posix.basename(f.rp)}`, percent: total ? Math.round((done / total) * 100) : Math.round((i / files.length) * 100) });
-    fs.mkdirSync(path.dirname(f.lp), { recursive: true });
-    await transfer(id, 'get', f.rp, f.lp, f.rp);
+  for (const f of files) {
+    const lp = path.join(local, ...f.rel.split('/'));
     try {
-      const size = fs.statSync(f.lp).size;
+      const size = fs.statSync(lp).size;
       done += size;
       // Stand merken: beim späteren Hochladen werden nur geänderte Dateien übertragen
-      if (f.mtime && size === f.size) stateLoad()[skey(id, f.rp)] = { size, mtime: f.mtime, md5: await md5File(f.lp) };
+      if (f.mtime && size === f.size) stateLoad()[skey(id, f.rp)] = { size, mtime: f.mtime, md5: await md5File(lp) };
     } catch { /* egal */ }
   }
   stateSave();
   return { paths: results.filter((p) => fs.existsSync(p)), files: files.length, bytes: done, localRoot: local };
+}
+
+// ---------------------------------------------------------------- Autopacks: Liste, einzelne Dateien, einzeln zurück
+
+const SMALL = 262144;
+const promised = (fn) => new Promise((res, rej) => { fn((e, v) => (e ? rej(e) : res(v))); });
+/** Direkter Zugriff auf die SFTP-Verbindung (viele Anfragen gleichzeitig, wenig Wartezeit). Bei FTP null. */
+const raw = (c) => (c && c.sftp && typeof c.sftp.readdir === 'function' ? c.sftp : null);
+
+/** Höchstens n Aufgaben gleichzeitig. next(add) darf neue Aufgaben nachlegen. */
+function lanes(items, n, fn) {
+  return new Promise((resolve, reject) => {
+    const todo = [...items];
+    let active = 0, failed = false;
+    const step = () => {
+      if (failed) return;
+      if (!active && !todo.length) { resolve(); return; }
+      while (active < n && todo.length) {
+        active++;
+        fn(todo.shift(), (x) => todo.push(x)).then(() => { active--; step(); }, (e) => { failed = true; reject(e); });
+      }
+    };
+    step();
+  });
+}
+
+/** Alles unter den gewählten Ordnern auflisten, ohne etwas zu laden: { files: [{ rel, rp, size, time }], onlyDirs }. single = auch einzeln gewählte Dateien */
+async function tree(id, remotePaths, single) {
+  const files = [];
+  let onlyDirs = true, dirs = 0;
+  await wrap(id, async (c) => {
+    const s = raw(c), start = [];
+    for (const p of remotePaths) {
+      // Beim normalen Herunterladen bleibt der gewählte Pfad, wie er ist (auch wenn er eine Verknüpfung ist)
+      const rp = single ? norm(p) : norm(await c.realPath(norm(p))), rel = safeLocal(posix.basename(rp)), type = await c.exists(rp);
+      if (!type) { onlyDirs = false; continue; }
+      const f = type === 'd' ? { rp, rel, dir: true } : await real(c, { rel, rp }) || { rel, rp, size: -1, time: '' };   // size -1 = unbekannt
+      if (f.dir) { start.push({ rp, rel }); continue; }
+      onlyDirs = false;
+      if (single) files.push(f);
+    }
+    if (!onlyDirs && !single) return;
+    const read = async (d) => {
+      if (!s) return c.list(d);
+      const list = await promised((cb) => s.readdir(d, cb));
+      return list.map((e) => ({ name: e.filename, type: e.attrs.isDirectory() ? 'd' : e.attrs.isSymbolicLink() ? 'l' : '-', size: e.attrs.size, modifyTime: e.attrs.mtime * 1000 }));
+    };
+    await lanes(start, s ? 8 : 1, async (d, add) => {
+      const list = await read(d.rp);
+      touch(id);
+      if (++dirs % 10 === 1) ctx.send('progress', { text: `Ordner werden gelesen: ${files.length.toLocaleString('de-DE')} Dateien gefunden`, percent: -1 });
+      for (const e of list) {
+        if (e.name === '.' || e.name === '..') continue;
+        const rp = posix.join(d.rp, e.name), rel = `${d.rel}/${safeLocal(e.name)}`;
+        const f = e.type === 'l' ? await real(c, { rel, rp }) : { rel, rp, dir: e.type === 'd', size: e.size || 0, time: String(e.modifyTime || ''), mtime: e.modifyTime || 0 };
+        if (!f) continue;
+        if (!f.dir) files.push(f);
+        else if (!/^(\.git|node_modules|cache|\.vs)$/i.test(e.name) && rel.split('/').length < 25) add({ rp, rel });   // 25: Verknüpfungen im Kreis
+      }
+    });
+  });
+  files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+  return { files, onlyDirs };
+}
+
+/** Verknüpfung auflösen: Größe und Zeit der Datei dahinter (dir = es ist ein Ordner). null = Ziel gibt es nicht */
+async function real(c, f) {
+  try { const s = await c.stat(f.rp); return { ...f, link: true, dir: s.isDirectory === true, size: s.size, time: String(s.modifyTime || ''), mtime: s.modifyTime || 0 }; } catch { return null; }
+}
+/** Gibt es dort einen Ordner? Auch über eine Verknüpfung. */
+async function isDir(c, p) { const x = await c.exists(p); return x === 'd' || (x === 'l' && !!((await real(c, { rp: p })) || {}).dir); }
+
+async function readSmall(s, f) {
+  const h = await promised((cb) => s.open(f.rp, 'r', cb));
+  try {
+    const buf = Buffer.alloc(f.size);
+    let at = 0;
+    while (at < f.size) {
+      const n = await promised((cb) => s.read(h, buf, at, Math.min(f.size - at, 32768), at, cb));
+      if (!n) throw new Error('Datei ist kürzer als erwartet');
+      at += n;
+    }
+    return buf;
+  } finally { s.close(h, () => {}); }
+}
+
+/** Einzelne Dateien laden. files: Einträge aus tree(), into: Ordner, in den sie unter ihrem rel kommen. */
+async function fetch(id, files, into, verb) {
+  const local = (f) => path.join(into, ...f.rel.split('/'));
+  for (const d of new Set(files.map((f) => path.dirname(local(f))))) fs.mkdirSync(d, { recursive: true });
+  const cost = (f) => Math.max(f.size, 0) + 4096, total = files.reduce((a, f) => a + cost(f), 0) || 1;
+  let done = 0, n = 0;
+  const report = (f) => ctx.send('progress', { text: `${verb || 'Wird vom Server geladen'} (${n}/${files.length}): ${posix.basename(f.rp)}`, percent: Math.round((done / total) * 100) });
+  const finished = (f) => { n++; done += cost(f); touch(id); if (n % 5 === 0) report(f); };
+  let rest = files;
+  const c = await wrap(id, async (x) => x), s = raw(c);
+  if (s) {
+    // Mehrere Dateien gleichzeitig, sonst dauern tausende davon ewig. Höchstens zwölf Anfragen auf einmal, das vertragen auch strenge Server.
+    // Was dabei schiefgeht, kommt danach einzeln und mit Wiederholung dran.
+    rest = [];
+    const small = (f) => f.size >= 0 && f.size <= SMALL;
+    await lanes(files.filter(small), 12, async (f) => {
+      try { fs.writeFileSync(local(f), f.size ? await readSmall(s, f) : ''); finished(f); } catch { rest.push(f); }
+    });
+    await lanes(files.filter((f) => !small(f)), 3, async (f) => {
+      try {
+        if (f.link) await c.get(f.rp, local(f)); else await c.fastGet(f.rp, local(f), GENTLE);   // fastGet mag keine Verknüpfungen
+        if (f.size >= 0 && fs.statSync(local(f)).size !== f.size) throw new Error('unvollständig');
+        finished(f);
+      } catch { rest.push(f); }
+    });
+  }
+  for (const f of rest) {
+    report(f);
+    await transfer(id, 'get', f.rp, local(f), f.rp);
+    finished(f);
+  }
+}
+
+/**
+ * Nur einzelne Dateien auf dem Server ersetzen, ergänzen oder löschen; alles andere in der Resource bleibt unberührt.
+ * puts: [{ local, rp, rel }], dels: [{ rp, rel }]. Vorher wird jede betroffene Datei gesichert.
+ * Ergebnis: { backup, stamps: [{ rp, size, time }], replaced, added, deleted, bytes }
+ */
+async function overlay(id, name, puts, dels) {
+  const state = stateLoad(), there = new Set();
+  await wrap(id, async (c) => { for (const f of puts) if (/^[-l]$/.test(await c.exists(f.rp))) there.add(f.rp); });
+  const backup = await saveBackup(id, `${name}_teil`, name, [...puts.filter((f) => there.has(f.rp)), ...dels].map((f) => ({ rp: f.rp, rel: f.rel })), 40);
+  const stamps = [];
+  let done = 0;
+  try {
+    await wrap(id, async (c) => { for (const d of new Set(puts.map((f) => posix.dirname(f.rp)))) if (!await isDir(c, d)) await c.mkdir(d, true); });
+    const total = puts.reduce((a, f) => a + fs.statSync(f.local).size, 0) || 1;
+    for (let i = 0; i < puts.length; i++) {
+      const f = puts[i], size = fs.statSync(f.local).size;
+      ctx.send('progress', { text: `Wird hochgeladen (${i + 1}/${puts.length}): ${posix.basename(f.rp)}`, percent: Math.round((done / total) * 100) });
+      await transfer(id, 'put', f.local, f.rp, f.rp);
+      const st = await wrap(id, (c) => c.stat(f.rp));
+      if (st.size !== size) throw new Error(`${posix.basename(f.rp)} ist unvollständig angekommen.`);
+      stamps.push({ rp: f.rp, size, time: String(st.modifyTime || '') });
+      state[skey(id, f.rp)] = { size, mtime: st.modifyTime, md5: await md5File(f.local) };
+      done += size;
+    }
+    await wrap(id, async (c) => { for (const d of dels) { if (await c.exists(d.rp)) await c.delete(d.rp); delete state[skey(id, d.rp)]; } });
+  } catch (e) {
+    stateSave();
+    throw Object.assign(new Error(`Das Hochladen wurde unterbrochen: ${e.message} Exportiere bitte noch einmal.${backup ? ` Die bisherigen Dateien liegen in ${backup}` : ''}`), { stamps });
+  }
+  stateSave();
+  return { backup, stamps, replaced: there.size, added: puts.length - there.size, deleted: dels.length, bytes: done };
 }
 
 const safeLocal = (n) => String(n).replace(/[<>:"|?*\\]/g, '_').replace(/[. ]+$/, '_') || '_';
@@ -329,15 +456,17 @@ const localKey = (rel) => rel.split('/').map(safeLocal).join('/');
 /** Alle Dateien unter root (relativer Pfad → Infos). */
 async function remoteTree(c, root) {
   const out = new Map();
-  const walk = async (rp, rel) => {
-    for (const e of await c.list(rp)) {
+  // linked = hinter einem verknüpften Ordner. Den benutzen vielleicht auch andere Resources, dort wird nichts gelöscht
+  const walk = async (dir, rel, linked) => {
+    for (const e of await c.list(dir)) {
       if (e.name === '.' || e.name === '..') continue;
-      const r = rel ? `${rel}/${e.name}` : e.name;
-      if (e.type === 'd') await walk(posix.join(rp, e.name), r);
-      else out.set(r, { rp: posix.join(rp, e.name), size: e.size, mtime: e.modifyTime });
+      const r = rel ? `${rel}/${e.name}` : e.name, rp = posix.join(dir, e.name);
+      const x = e.type === 'l' ? await real(c, { rp }) : null;
+      if (e.type === 'd' || (x && x.dir)) { if (r.split('/').length < 25) await walk(rp, r, linked || !!x); }
+      else out.set(r, { rp, size: x ? x.size : e.size, mtime: x ? x.mtime : e.modifyTime, linked });
     }
   };
-  await walk(root, '');
+  await walk(root, '', false);
   return out;
 }
 
@@ -400,11 +529,11 @@ async function upload(id, localFolder, remoteDir) {
   ctx.send('progress', { text: 'Server-Stand wird gelesen …', percent: -1 });
   const { t, tree } = await wrap(id, async (c) => {
     const base = await c.realPath(norm(remoteDir || '.'));
-    if ((await c.exists(base)) !== 'd') await c.mkdir(base, true);
+    if (!await isDir(c, base)) await c.mkdir(base, true);
     const tt = posix.join(base, name);
-    const ex = await c.exists(tt);
-    if (ex && ex !== 'd') throw new Error(`Auf dem Server gibt es schon eine Datei namens „${name}“.`);
-    return { t: tt, tree: ex === 'd' ? await remoteTree(c, tt) : new Map() };
+    const ex = await c.exists(tt), dir = await isDir(c, tt);
+    if (ex && !dir) throw new Error(`Auf dem Server gibt es schon eine Datei namens „${name}“.`);
+    return { t: tt, tree: dir ? await remoteTree(c, tt) : new Map() };
   });
   const remoteByKey = new Map();
   for (const [rel, info] of tree) remoteByKey.set(localKey(rel), info);
@@ -434,38 +563,19 @@ async function upload(id, localFolder, remoteDir) {
   const toDelete = [], untouched = [];
   for (const [rel, r] of tree) {
     if (localKeys.has(localKey(rel))) continue;
-    if (state[skey(id, r.rp)]) toDelete.push({ ...r, rel }); else untouched.push(rel);
+    if (state[skey(id, r.rp)] && !r.linked) toDelete.push({ ...r, rel }); else untouched.push(rel);
   }
   const toPut = local.filter((f) => f.action !== 'same');
   const unchanged = local.length - toPut.length;
 
   // Sicherung von allem, was überschrieben oder gelöscht wird
-  let backup = null;
-  const risky = [...toPut.filter((f) => f.r).map((f) => ({ rp: f.rp, rel: f.rel })), ...toDelete.map((d) => ({ rp: d.rp, rel: localKey(d.rel) }))];
-  if (risky.length && ctx.backupRoot) {
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const dir = path.join(ctx.backupRoot, `${name}_${stamp}`);
-    try {
-      for (let i = 0; i < risky.length; i++) {
-        const b = risky[i];
-        ctx.send('progress', { text: `Server-Version wird gesichert (${i + 1}/${risky.length}): ${posix.basename(b.rp)}`, percent: Math.round((i / risky.length) * 100) });
-        const lp = path.join(dir, name, ...b.rel.split('/'));
-        fs.mkdirSync(path.dirname(lp), { recursive: true });
-        await transfer(id, 'get', b.rp, lp, b.rp);
-      }
-      backup = path.join(dir, name);
-      pruneBackups(name);
-    } catch (e) {
-      try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* egal */ }
-      throw new Error(`Die Server-Version konnte nicht gesichert werden – es wurde nichts verändert. (${e.message})`);
-    }
-  }
+  const backup = await saveBackup(id, name, name, [...toPut.filter((f) => f.r).map((f) => ({ rp: f.rp, rel: f.rel })), ...toDelete.map((d) => ({ rp: d.rp, rel: localKey(d.rel) }))], 5);
 
   // Hochladen
   if (toPut.length) {
     await wrap(id, async (c) => {
       const dirs = [...new Set(toPut.map((f) => posix.dirname(f.rp)))].sort();
-      for (const d of dirs) if ((await c.exists(d)) !== 'd') await c.mkdir(d, true);
+      for (const d of dirs) if (!await isDir(c, d)) await c.mkdir(d, true);
     });
   }
   const total = toPut.reduce((a, f) => a + f.size, 0) || 1;
@@ -505,11 +615,33 @@ async function upload(id, localFolder, remoteDir) {
   };
 }
 
-/** Pro Resource nur die letzten 5 Server-Sicherungen behalten. */
-function pruneBackups(name) {
+/** Server-Fassung der Dateien auf den PC sichern. label = Name des Sicherungsordners (ohne Datum). Ergebnis: Ordner oder null. */
+async function saveBackup(id, label, name, files, keep) {
+  if (!files.length || !ctx.backupRoot) return null;
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const dir = path.join(ctx.backupRoot, `${label}_${stamp}`);
   try {
-    const all = fs.readdirSync(ctx.backupRoot).filter((d) => d.startsWith(name + '_') && /_\d{4}-\d\d-\d\dT/.test(d.slice(name.length))).sort();
-    for (const d of all.slice(0, Math.max(0, all.length - 5))) fs.rmSync(path.join(ctx.backupRoot, d), { recursive: true, force: true });
+    for (let i = 0; i < files.length; i++) {
+      const b = files[i];
+      ctx.send('progress', { text: `Server-Version wird gesichert (${i + 1}/${files.length}): ${posix.basename(b.rp)}`, percent: Math.round((i / files.length) * 100) });
+      const lp = path.join(dir, name, ...b.rel.split('/').map(safeLocal));
+      fs.mkdirSync(path.dirname(lp), { recursive: true });
+      await transfer(id, 'get', b.rp, lp, b.rp);
+    }
+    pruneBackups(label, keep);
+    return path.join(dir, name);
+  } catch (e) {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* egal */ }
+    throw new Error(`Die Server-Version konnte nicht gesichert werden – es wurde nichts verändert. (${e.message})`);
+  }
+}
+
+/** Pro Resource nur die letzten Server-Sicherungen behalten. */
+function pruneBackups(name, keep) {
+  try {
+    // Das Datum muss direkt folgen: „police“ darf nicht die Sicherungen von „police_neu“ mitzählen
+    const all = fs.readdirSync(ctx.backupRoot).filter((d) => d.startsWith(name + '_') && /^_\d{4}-\d\d-\d\dT/.test(d.slice(name.length))).sort();
+    for (const d of all.slice(0, Math.max(0, all.length - keep))) fs.rmSync(path.join(ctx.backupRoot, d), { recursive: true, force: true });
   } catch { /* egal */ }
 }
 
@@ -518,4 +650,4 @@ function savedSecret(id) { const s = findServer(id); return s ? decrypt(s.secret
 
 function closeAll() { for (const id of [...conns.keys()]) closeConn(id); }
 
-module.exports = { init, list, save, remove, test, listDir, download, exists, upload, closeAll, savedSecret };
+module.exports = { init, list, save, remove, test, listDir, download, exists, upload, tree, fetch, overlay, closeAll, savedSecret };

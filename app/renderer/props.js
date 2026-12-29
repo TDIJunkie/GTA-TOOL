@@ -208,6 +208,7 @@ const PropStudio = (() => {
       h('div.actions',
         action('✨', 'Neues Prop in Blender', 'Komplett selbst modellieren', () => newInBlender()),
         action('🪑', 'Aus GTA-Objekt erstellen', 'Original-Objekt als Vorlage für eigene Texturen', () => gtaDialog()),
+        action('🪜', 'Detailstufen für alle', 'Einfachere Fassungen für die Entfernung, spart Leistung', () => lodStages(m.props.find((x) => !x.encrypted)), !m.props.some((x) => !x.encrypted)),
         action('➕', 'Weitere Props öffnen', 'Dateien, Ordner oder vom Server', addDialog),
         action('📦', 'Als FiveM-Resource exportieren', 'Fertiges Script mit Test-Befehl /spawnprop', exportDialog)),
       h('div.section', h('div.section-head', h('h3', 'Alle Props')),
@@ -256,6 +257,7 @@ const PropStudio = (() => {
         h(`button.btn.small${S.view === 'model' ? '.primary' : ''}`, { onclick: () => { S.view = 'model'; render(true); } }, '🪑 Modell'),
         h(`button.btn.small${S.view === 'collision' ? '.primary' : ''}`, { onclick: () => { S.view = 'collision'; render(true); } }, '🧱 Kollision'),
         h('button.btn.small', { onclick: () => window.Viewer3D && window.Viewer3D.resetView() }, '⟲ Ansicht'),
+        IconShot.button(() => ({ items: S.model.props.map((x) => ({ name: x.name, label: x.name, main: { file: x.file, ytds: x.ytds } })), index: S.model.props.indexOf(p), dir: [0.7, 0.4, -0.85], onClose: () => { if (App.view === 'prop') render(true); } })),
         h('span.viewer-hint', 'Drehen: linke Maustaste · Verschieben: rechte · Zoomen: Mausrad')));
     viewer._start = (el) => show3d(el, p, hasColl);
     wrap.append(viewer);
@@ -281,6 +283,7 @@ const PropStudio = (() => {
         if (r) { S.blender[bKey] = 'open'; toast('Blender startet. Zum Übernehmen: Seitenleiste (N) → „GTA Tool“ → „Speichern & zurück“.', 'info', 9000); render(true); }
       }, S.blender[bKey] === 'open'),
       action('✏', 'Umbenennen', 'Spawn-Name, Dateien und Archetyp', () => renameProp(p)),
+      action('🪜', 'Detailstufen', 'Einfachere Fassungen für die Entfernung erzeugen', () => lodStages(p), p.encrypted),
       action('🔭', 'Sichtweite', 'Ab welcher Entfernung das Prop zu sehen ist', () => lodDialog(p), !p.archetype),
       action('💾', 'Datei exportieren', `${base(p.file)} speichern`, async () => { const r = await call('file:export', { file: p.file }); if (r) toast(`Gespeichert: ${r.file}`); }),
       action('♻', 'Modell ersetzen', 'Durch eine andere Datei gleichen Typs', async () => {
@@ -303,6 +306,12 @@ const PropStudio = (() => {
         h('button.btn.small', { onclick: () => toast('Tipp: Eine .ytd mit dem Namen des Props über „+ Hinzufügen“ öffnen – sie wird automatisch zugeordnet.', 'info', 9000) }, 'Wie füge ich eine hinzu?')));
     }
     return wrap;
+  }
+
+  /** Detailstufen für ein Prop zeigen, alle anderen stehen daneben in der Liste */
+  function lodStages(p) {
+    const all = S.model.props.filter((x) => !x.encrypted);
+    Lods.open({ items: all.map((x) => ({ label: x.name, file: x.file, ytds: x.ytds, kind: 'prop' })), index: all.indexOf(p), onClose: async (did) => { if (did) await changed(); else render(true); } });
   }
 
   let token = 0;

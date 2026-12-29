@@ -952,6 +952,10 @@ const MloStudio = (() => {
       action('🧊', 'In Blender bearbeiten', 'Bearbeiten und direkt zurück übernehmen', async () => {
         if (await openInBlender(file, ytds, 'model')) { toast('Blender startet. Zum Übernehmen: Seitenleiste (N) → „GTA Tool“ → „Speichern & zurück“.', 'info', 9000); render(true); }
       }, bState === 'open'),
+      action('🪜', 'Detailstufen', 'Einfachere Fassungen für die Entfernung erzeugen', () => {
+        const all = S.model.models.filter((x) => !x.encrypted && /\.(ydr|yft)$/i.test(x.file)), tex = (f) => (S.scene ? (S.scene.archetypes.find((a) => a.model === f) || { ytds: [] }).ytds : []);
+        Lods.open({ items: all.map((x) => ({ label: x.name, file: x.file, ytds: tex(x.file), kind: 'prop' })), index: all.indexOf(info), onClose: (did) => { if (did) changedFile(file); render(true); } });
+      }, !/\.(ydr|yft)$/i.test(file)),
       action('💾', 'Datei exportieren', `${base(file)} speichern`, async () => { const r = await call('file:export', { file }); if (r) toast(`Gespeichert: ${r.file}`); }),
       action('♻', 'Datei ersetzen', 'Durch eine andere Datei ersetzen', async () => {
         const p = await call('dialog:open', { kind: 'files' });

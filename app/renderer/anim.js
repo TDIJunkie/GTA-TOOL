@@ -97,7 +97,7 @@ const AnimStudio = (() => {
     if (!m) return;
     if (!m.dicts.length) { toast('In den Dateien wurden keine Animationen (.ycd) gefunden.', 'warn', 8000); if (!add) return; }
     S.model = m;
-    if (!add) { S.dirty = false; S.sel = null; }
+    if (!add) { S.dirty = false; S.sel = null; HandProp.clear(); }
     changed();
     if (!S.sel || !findSel()) S.sel = firstClipSel() || { type: 'overview' };
     toast(`${m.dicts.length} Animations-Datei(en) mit ${m.clipCount} Clip(s) geladen.`);
@@ -272,6 +272,7 @@ const AnimStudio = (() => {
       viewer._dict = d; viewer._clip = c;
       wrap.append(viewer);
       wrap.append(playerBar(c));
+      if (c.kind === 'ped') wrap.append((viewer._hold = HandProp.panel(d, c, { refresh: () => render(true), changed: () => showCode() })));
     } else {
       wrap.append(h('div.notice.info', `${KIND[c.kind].icon} ${KIND[c.kind].text}: `,
         c.kind === 'uv' ? 'bewegt eine Textur auf einem Objekt (z. B. Bildschirme, Schilder) – '
@@ -281,13 +282,15 @@ const AnimStudio = (() => {
     }
 
     // Code für Scripts
-    const code = `RequestAnimDict('${d.name}')\nwhile not HasAnimDictLoaded('${d.name}') do Wait(0) end\nTaskPlayAnim(PlayerPedId(), '${d.name}', '${c.name}', 8.0, -8.0, -1, 1, 0, false, false, false)`;
+    const pre = h('pre.code'), emoteBtn = h('button.btn.small', { onclick: async () => { try { await navigator.clipboard.writeText(HandProp.emote(d, c)); toast('Eintrag kopiert. Er gehört in rpemotes in die Datei „AnimationListCustom.lua“, unter „CustomDP.PropEmotes = {}“.', 'ok', 9000); } catch { toast('Kopieren nicht möglich.', 'error'); } } }, '📋 Für rpemotes kopieren');
+    const showCode = () => { pre.textContent = HandProp.lua(d, c); emoteBtn.classList.toggle('hidden', !HandProp._holds.has(`${d.file}|${c.id}`)); };
+    showCode();
     wrap.append(h('details.mount-panel', { open: S.codeOpen || null, ontoggle: (e) => { S.codeOpen = e.target.open; } },
       h('summary', '🧾 Im eigenen Script benutzen (Lua)'),
-      h('pre.code', code),
-      h('div.row.gap-s', h('button.btn.small', {
-        onclick: async () => { try { await navigator.clipboard.writeText(code); toast('Code kopiert.'); } catch { toast('Kopieren nicht möglich.', 'error'); } },
-      }, '📋 Code kopieren'), h('span.muted.small', 'Flag 1 = Wiederholen. Mit 49 läuft die Animation nur am Oberkörper und man kann sich bewegen.'))));
+      pre,
+      h('div.row.gap-s.wrap', h('button.btn.small', {
+        onclick: async () => { try { await navigator.clipboard.writeText(pre.textContent); toast('Code kopiert.'); } catch { toast('Kopieren nicht möglich.', 'error'); } },
+      }, '📋 Code kopieren'), emoteBtn, h('span.muted.small', 'Flag 1 = Wiederholen. Mit 49 läuft die Animation nur am Oberkörper und man kann sich bewegen.'))));
 
     const isList = c.type === 'list';
     wrap.append(h('div.actions',
@@ -369,6 +372,7 @@ const AnimStudio = (() => {
         : 'Keine passenden Bones – diese Animation ist wohl für ein anderes Skelett (z. B. Tier).';
       if (!matched) status.classList.add('err');
       if (bar && bar._update) bar._update(V.animState());
+      if (el._hold) el._hold._show(); else V.animHold(null);
     } catch (e) {
       if (my !== token) return;
       status.textContent = `3D-Vorschau nicht möglich: ${e.message}`;
@@ -402,7 +406,7 @@ const AnimStudio = (() => {
     const name = await askName('Clip umbenennen', 'Neuer Clip-Name', c.name, NAME_HINT);
     if (!name || name === c.name) return;
     const r = await call('anim:renameClip', { file: d.file, clip: c.id, name }, { busyText: 'Wird umbenannt …' });
-    if (r) { applyResult(r, { type: 'clip', file: d.file, id: r.extra.id }); toast('Clip umbenannt.'); }
+    if (r) { HandProp.move(`${d.file}|${c.id}`, `${d.file}|${r.extra.id}`); applyResult(r, { type: 'clip', file: d.file, id: r.extra.id }); toast('Clip umbenannt.'); }
   }
 
   async function duplicateClip(d, c) {
@@ -423,7 +427,7 @@ const AnimStudio = (() => {
     const name = await askName('Animations-Datei umbenennen', 'Neuer Dateiname (Dictionary)', d.name, `${NAME_HINT} Scripts, die den alten Namen benutzen, müssen angepasst werden.`);
     if (!name || name === d.name) return;
     const r = await call('anim:renameDict', { file: d.file, name }, { busyText: 'Wird umbenannt …' });
-    if (r) { applyResult(r, { type: 'dict', file: r.extra.file }); toast('Datei umbenannt.'); }
+    if (r) { HandProp.move(d.file, r.extra.file); applyResult(r, { type: 'dict', file: r.extra.file }); toast('Datei umbenannt.'); }
   }
 
   async function deleteDict(d) {
@@ -556,7 +560,7 @@ const AnimStudio = (() => {
           onClick: async () => {
             const resourceName = nameIn.value.trim();
             const r = await Sftp.runExport(target.get(), resourceName,
-              (outDir) => call('anim:export', { outDir, resourceName, testCommand: testCmd.checked }, { busyText: 'Resource wird erstellt …' }));
+              (outDir) => call('anim:export', { outDir, resourceName, testCommand: testCmd.checked, holds: HandProp.list(S.model.dicts) }, { busyText: 'Resource wird erstellt …' }));
             if (!r) return true;
             S.dirty = false; updateStatus();
             modal({

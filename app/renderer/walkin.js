@@ -37,7 +37,7 @@ const WalkIn = (() => {
     if (opts.onOpen) opts.onOpen();
     const edit = opts.plan || null;
     const st = {
-      step: 'map', kinds: { haus: true, hochhaus: true, wohnwagen: true, huette: false, container: false }, spots: [], view: { x: 900, y: 1800, height: 8500 },
+      step: 'map', kinds: { haus: true, hochhaus: true, wohnwagen: true, huette: false, container: false }, spots: [], place: { x: 900, y: 1800, height: 8500 },
       arch: null, center: null, reach: 14, kind: 'haus', doors: [], windows: [], door: null, room: null, touched: false, steps: [], warnings: [], measuring: false,
       floors: 0, maxFloors: 1, levels: [], stairs: null, furniture: [], presets: [],      // floors 0 = Vorschlag des Tools
       // Weitere Räume: extras null = Vorschlag des Tools; custom = von Hand verändert, dann bleibt alles beim Messen stehen
@@ -117,7 +117,7 @@ const WalkIn = (() => {
       const r = await window.api.invoke('map:glb');
       if (my !== tok) return;
       if (!r.ok) { status.textContent = `Karte nicht verfügbar: ${r.error}`; return; }
-      await V.mapShow(r.data.glb, { center: [st.view.x, st.view.y], height: st.view.height });
+      await V.mapShow(r.data.glb, { center: [st.place.x, st.place.y], height: st.place.height });
       if (my !== tok) return;
       V.mapOn((x, y) => showFree(x, y));
       drawPins();
@@ -136,7 +136,7 @@ const WalkIn = (() => {
     async function showWorld(spot) {
       const my = ++tok;
       st.step = 'world';
-      st.view = { x: spot.pos[0], y: spot.pos[1], height: 900 };
+      st.place = { x: spot.pos[0], y: spot.pos[1], height: 900 };
       Object.assign(st, { looking: false, arch: spot.name, center: spot.pos.slice(), doors: [], windows: [], door: null, room: null, touched: false, warnings: [], steps: [], floors: 0, maxFloors: 1, levels: [], stairs: null, extras: null, links: [], grids: [], shapeWarn: [], custom: false, undo: [], sel: null, level: 0 });
       setView('3d');
       grid.classList.add('split');

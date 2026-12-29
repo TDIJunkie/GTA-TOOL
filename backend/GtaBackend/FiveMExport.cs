@@ -6,7 +6,7 @@ namespace GtaBackend;
 public static class FiveMExport
 {
     // Reihenfolge ist wichtig: Layouts vor vehicles.meta
-    static readonly (string kind, string dataFile)[] DataFiles =
+    internal static readonly (string kind, string dataFile)[] DataFiles =
     {
         ("vehiclelayouts", "VEHICLE_LAYOUTS_FILE"),
         ("handling", "HANDLING_FILE"),
@@ -81,20 +81,7 @@ public static class FiveMExport
                         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                         File.Copy(f, target, true);
                         audioFiles.Add("audioconfig/" + name);
-                        // FiveM erwartet z. B. 'audioconfig/x_game.dat' für x_game.dat151.rel
-                        var m = System.Text.RegularExpressions.Regex.Match(name, @"^(.*\.dat)(\d+)\.rel$");
-                        if (!m.Success) continue;
-                        var type = m.Groups[2].Value switch
-                        {
-                            "151" => "AUDIO_GAMEDATA",
-                            "54" => "AUDIO_SOUNDDATA",
-                            "10" => "AUDIO_SYNTHDATA",
-                            "15" => "AUDIO_DYNAMIXDATA",
-                            "16" => "AUDIO_CURVEDATA",
-                            "4" => "AUDIO_SPEECHDATA",
-                            _ => null,
-                        };
-                        if (type != null) audioData.Add((type, "audioconfig/" + m.Groups[1].Value));
+                        if (AudioData("audioconfig/" + name) is { } d) audioData.Add(d);
                     }
                 }
                 var sfx = Path.Combine(srcDir, "sfx");
@@ -136,7 +123,7 @@ public static class FiveMExport
             }
         }
         // eigene Namen für Tuning-Folien
-        foreach (var (k, text) in VehicleConvert.LoadLabels(sessionDir))
+        foreach (var (k, text) in VehicleConvert.LoadLabels(sessionDir).Concat(VehicleConvert.ScriptLabels(sessionDir)))
             if (k.StartsWith("GT_", StringComparison.OrdinalIgnoreCase) && seen.Add(k)) names.AppendLine($"    AddTextEntry('{Lua(k)}', '{Lua(text)}')");
         names.AppendLine("end)");
         bool hasNames = seen.Count > 0;
@@ -172,6 +159,7 @@ public static class FiveMExport
             fx.AppendLine();
         }
         if (hasNames) fx.AppendLine("client_script 'client/names.lua'");
+        if (VehicleConvert.WriteNames(sessionDir, res) is { } own) fx.AppendLine($"client_script '{own}'");
         File.WriteAllText(Path.Combine(res, "fxmanifest.lua"), fx.ToString(), new UTF8Encoding(false));
 
         // ---- Prüfungen
@@ -223,6 +211,36 @@ public static class FiveMExport
             vehicles = md.Vehicles.Select(v => v.Model).ToList(),
             warnings,
         };
+    }
+
+    /// <summary>FiveM erwartet z. B. 'audioconfig/x_game.dat' für x_game.dat151.rel.</summary>
+    static (string type, string path)? AudioData(string rel)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(rel, @"^(.*\.dat)(\d+)\.rel$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var type = !m.Success ? null : m.Groups[2].Value switch
+        {
+            "151" => "AUDIO_GAMEDATA",
+            "54" => "AUDIO_SOUNDDATA",
+            "10" => "AUDIO_SYNTHDATA",
+            "15" => "AUDIO_DYNAMIXDATA",
+            "16" => "AUDIO_CURVEDATA",
+            "4" => "AUDIO_SPEECHDATA",
+            _ => null,
+        };
+        return type == null ? null : (type, m.Groups[1].Value);
+    }
+
+    /// <summary>Einträge für die fxmanifest.lua zu einer einzelnen Sound-Datei (Pfad in der Resource).</summary>
+    internal static void AudioEntries(string rel, List<string> files, List<string> data)
+    {
+        if (rel.EndsWith(".awc", StringComparison.OrdinalIgnoreCase))
+        {
+            var pack = rel[..rel.LastIndexOf('/')];
+            files.Add($"{pack}/*.awc"); data.Add($"data_file 'AUDIO_WAVEPACK' '{pack}'");
+            return;
+        }
+        files.Add(rel);
+        if (AudioData(rel) is { } d) data.Add($"data_file '{d.type}' '{d.path}'");
     }
 
     static string Lua(string s) => (s ?? "").Replace("\\", "\\\\").Replace("'", "\\'");

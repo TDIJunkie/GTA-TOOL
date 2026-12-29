@@ -193,6 +193,46 @@ public static class ServerFix
         return job.Done(new { ok, failed });
     }
 
+    /// <summary>Dateien eines fertigen Exports, deren Texturen mehr als targetMb Grafikspeicher brauchen.</summary>
+    public static object Big(string folder, double targetMb)
+    {
+        var list = new List<(string file, double mb)>();
+        foreach (var f in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+        {
+            if (Path.GetExtension(f).ToLowerInvariant() is not (".ytd" or ".ydr" or ".ydd" or ".yft")) continue;
+            var h = ServerCheck.Header(f);
+            if (h.magic != "RSC7" || h.phys <= targetMb * 1048576) continue;   // verschlüsselte Dateien (FXAP) bleiben, wie sie sind
+            // Liegt es am Modell und nicht an den Texturen, hilft Verkleinern nicht
+            try { if (Textures.TexList(Textures.Open(f)).Sum(t => (long)(t.Data?.FullData?.Length ?? 0)) < h.phys / 4) continue; } catch { continue; }
+            list.Add((f, Math.Round(h.phys / 1048576.0, 1)));
+        }
+        return new { files = list.OrderByDescending(x => x.mb).Select(x => new { x.file, name = Path.GetFileName(x.file), x.mb }).ToList() };
+    }
+
+    /// <summary>Texturen in einem gerade erstellten Export verkleinern. Der Export ist eine Kopie, die geöffneten Dateien bleiben unverändert.</summary>
+    public static object ShrinkExport(string folder, List<string> files, double targetMb)
+    {
+        var root = Path.GetFullPath(folder).TrimEnd('\\') + "\\";
+        var ok = new List<object>(); var failed = new List<object>();
+        int i = 0;
+        foreach (var f in files.Select(Path.GetFullPath))
+        {
+            var name = Path.GetFileName(f);
+            if (!f.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new UserError("Die Datei gehört nicht zu diesem Export.");
+            Program.Progress($"{name} wird verkleinert ({++i} von {files.Count}) …", (int)(100.0 * (i - 1) / files.Count));
+            try
+            {
+                var (data, before, after, changed) = ShrinkFile(f, targetMb);
+                Verify(name, data, f);
+                var tmp = f + ".neu";
+                try { File.WriteAllBytes(tmp, data); File.Move(tmp, f, true); } finally { if (File.Exists(tmp)) File.Delete(tmp); }
+                ok.Add(new { name, before = Math.Round(before, 1), after = Math.Round(after, 1), changed, reached = after <= targetMb });
+            }
+            catch (Exception ex) { failed.Add(new { name, error = ex.Message }); if (ex is not UserError) Program.Log($"[export] {ex}"); }
+        }
+        return new { ok, failed };
+    }
+
     // ------------------------------------------------------------------ Dateien herausnehmen
 
     public static object Remove(string root, List<string> files)

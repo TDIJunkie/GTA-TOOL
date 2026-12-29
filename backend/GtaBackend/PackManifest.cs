@@ -177,7 +177,7 @@ public static class PackManifest
         foreach (var f in Directory.EnumerateFiles(pack.Dir, "*.ymf", SearchOption.AllDirectories).OrderBy(f => f.Count(c => c is '\\' or '/')).ThenBy(f => f, StringComparer.OrdinalIgnoreCase))
             try { docs.Add(new Doc { File = f, Root = Parse(File.ReadAllBytes(f)) }); } catch (Exception ex) { closed.Add(f); Program.Log($"{f}: {ex.Message}"); }
         var kept = HasKept(sessionDir) ? Directory.GetFiles(Folder(sessionDir), "*.ymf").OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList() : new();
-        if (pack.Mlos.Count == 0 && !pack.Maps.Any(m => m.Y.CMloInstanceDefs?.Length > 0) && (docs.Count > 0 || closed.Count > 0 || kept.Count == 0)) return null;
+        if (pack.Mlos.Count == 0 && !pack.Maps.Any(m => m.Y.CMloInstanceDefs?.Length > 0 || MapEdit.IsMap(m.Name)) && (docs.Count > 0 || closed.Count > 0 || kept.Count == 0)) return null;
         Program.Progress("_manifest.ymf wird vorbereitet …");
 
         // Nicht lesbar (z. B. mit Escrow verschlüsselt): eine zweite Datei darf es nicht geben
@@ -281,9 +281,9 @@ public static class PackManifest
         foreach (var m in pack.Maps.OrderBy(m => HasInterior(m) ? 0 : 1).ThenBy(m => m.Name, StringComparer.Ordinal))
         {
             // Karten ohne Interior aus einer fremden Resource liefen auch bisher ohne Eintrag
-            if (!HasInterior(m) && !m.Own && !m.Name.EndsWith(OwnMap.Suffix)) continue;
+            if (!HasInterior(m) && !m.Own && !m.Name.EndsWith(OwnMap.Suffix) && !MapEdit.IsMap(m.Name)) continue;
             // Die Definition des Interiors selbst muss immer dabeistehen, sonst fehlt sie beim Laden der Karte
-            bool all = m.Own || Find(Maps2, "imapName", m.Name, out _) is { } e && pack.Mlos.Where(i => i.Placed.Any(x => x.map == m)).Any(i => e.Element(Deps)!.Elements("Item").All(d => H(d.Value) != H(i.Type.Name)));
+            bool all = m.Own || MapEdit.IsMap(m.Name) || Find(Maps2, "imapName", m.Name, out _) is { } e && pack.Mlos.Where(i => i.Placed.Any(x => x.map == m)).Any(i => e.Element(Deps)!.Elements("Item").All(d => H(d.Value) != H(i.Type.Name)));
             Need(Maps2, "imapName", m.Name, HasInterior(m), all, () => TypesOf((m.Y.AllEntities ?? Array.Empty<YmapEntityDef>()).Select(e => e._CEntityDef.archetypeName.Hash), null));
         }
         foreach (var t in pack.Mlos.GroupBy(m => m.Type).OrderBy(g => g.Key.Name, StringComparer.Ordinal))
@@ -298,7 +298,7 @@ public static class PackManifest
             if (e == null) { e = new XElement("Item", new XElement("Name", m.Name), new XElement("Bounds")); doc.Root.Element(Inner)!.Add(e); doc.Dirty = true; }
             if (AddName(e.Element("Bounds"), m.Name)) doc.Dirty = true;
         }
-        if (unknown) warnings.Add($"Das Interior benutzt Original-Objekte von GTA. In der {FileName} fehlen ihre Definitionen, weil der GTA-V-Ordner nicht eingestellt ist. Einzelne Möbel können dadurch später oder gar nicht erscheinen.");
+        if (unknown) warnings.Add($"{(pack.Mlos.Count > 0 ? "Das Interior" : "Die Karte")} benutzt Original-Objekte von GTA. In der {FileName} fehlen ihre Definitionen, weil der GTA-V-Ordner nicht eingestellt ist. Einzelne Möbel können dadurch später oder gar nicht erscheinen.");
     }
 
     // ------------------------------------------------------------------ Prüfung vor dem Export

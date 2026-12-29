@@ -260,6 +260,31 @@ public static class GtaVehicles
         return fe == null ? null : Freemode.Extract(owner, fe);
     }
 
+    /// <summary>Original-Fahrzeug nur zum Ansehen in einen Ordner holen (Modell, Texturen und die gemeinsamen GTA-Texturen).</summary>
+    public static object Fetch(string dir, string gtaPath, string cacheFile, string vanillaCache, string model)
+    {
+        Freemode.RequireGta(gtaPath);
+        var van = Vanilla.Load(vanillaCache, gtaPath);
+        var c = Load(cacheFile, gtaPath);
+        if (van == null || c == null) throw new UserError("Die GTA-Fahrzeuge sind noch nicht eingelesen.");
+        model = (model ?? "").Trim().ToLowerInvariant();
+        if (!van.Vehicles.TryGetValue(model, out var e)) throw new UserError($"„{model}“ ist kein GTA-Fahrzeug.");
+        string Put(string sub, string name)
+        {
+            var f = Path.Combine(dir, sub, name);
+            if (File.Exists(f)) return f;
+            if (Get(c, gtaPath, name) is not { } d) return null;
+            Directory.CreateDirectory(Path.GetDirectoryName(f)!);
+            File.WriteAllBytes(f, d);
+            return f;
+        }
+        var txd = (Kid(XElement.Parse(e.InitData), "txdName") ?? model).ToLowerInvariant();
+        var file = Put("stream", model + "_hi.yft") ?? Put("stream", model + ".yft") ?? throw new UserError($"„{model}“ konnte nicht aus GTA gelesen werden.");
+        var ytds = new[] { txd + "+hi.ytd", txd + ".ytd" }.Select(n => Put("stream", n)).Where(f => f != null).ToList();
+        foreach (var p in SharedOf(e.TxdParents)) foreach (var n in new[] { p.ToLowerInvariant() + ".ytd", p.ToLowerInvariant() + "+hi.ytd" }) Put(SharedDir, n);
+        return new { file, ytds };
+    }
+
     public static object Load(string sessionDir, string gtaPath, string cacheFile, string vanillaCache, string model, string newModel, string displayName, bool withParts, string backupDir)
     {
         Freemode.RequireGta(gtaPath);
@@ -400,6 +425,12 @@ public static class GtaVehicles
             foreach (var ke in doc.Descendants("kits").ToList()) { ke.RemoveNodes(); foreach (var (n, _) in ids) ke.Add(new XElement("Item", n)); }
             VehicleConvert.SaveXml(doc, vf);
         }
+    }
+
+    /// <summary>Ein Original-Kit aus GTA (null, wenn die GTA-Fahrzeuge noch nicht eingelesen sind).</summary>
+    internal static XElement KitXml(string gtaPath, string cacheFile, string name)
+    {
+        try { return Load(cacheFile, gtaPath)?.Kits.TryGetValue(name, out var x) == true ? XElement.Parse(x) : null; } catch { return null; }
     }
 
     /// <summary>Freie Kit-Nummer: hoch genug, dass sie GTA nicht benutzt, und je Fahrzeugname eine andere.</summary>

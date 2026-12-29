@@ -53,6 +53,10 @@ public static class Model3D
         public int Texture = -1;   // Index in Images
         public int TexCoord = 0;   // UV-Kanal der Textur (Folie: 1)
         public int Normal = -1;    // Normal-Map (Index in Images)
+        public int Detail = -1;    // Lack: Farbtextur, die mit der Lackfarbe malgenommen wird
+        public float[] Fixed;      // Lack mit fester Farbe (im Spiel nicht umfärbbar)
+        public bool Tint;          // kein Lack-Material, nimmt aber die Wagenfarbe an (Türkanten …)
+        public string Area;        // Kennung der Fläche (Lackierbar machen)
         public int Rough = -1;     // aus der GTA-Glanz-Map erzeugte Roughness-Textur
         public float[] Color = { 0.8f, 0.8f, 0.8f, 1f };
         public string Alpha = "OPAQUE";
@@ -86,6 +90,7 @@ public static class Model3D
         public Matrix[] RigAbs;         // Rig: absolute Grundpose je Bone
         public List<string> Sources = new();                                              // Dateien, aus denen Texturen kommen
         public Dictionary<string, int> TexSource = new(StringComparer.OrdinalIgnoreCase); // Texturname → Index in Sources
+        public bool Areas;              // jede Fläche als eigenes Material (Lackierbar machen: Flächen anklicken)
         public bool ChildPart;          // gerade werden Kind-Modelle (Räder …) angehängt
 
         /// <summary>Texturen einer Datei bekannt machen (die erste Datei mit einem Namen gewinnt).</summary>
@@ -111,7 +116,8 @@ public static class Model3D
     /// Freemode-Körper mit Skelett als Skin-GLB: Bones als Knoten (Name, extras.tag), Meshes mit JOINTS_0/WEIGHTS_0.
     /// Alles bleibt im GTA-Raum; ein Wurzelknoten „GTA“ dreht Z-oben → Y-oben. So passen die YCD-Werte direkt.
     /// </summary>
-    public static object ExportRig(string skeletonYft, List<string> models, List<string> ytds, string outFile)
+    /// <summary>only: nur diese Modelle aus den Dateien · swap: Textur durch eine andere ersetzen · rigid: Modell hängt fest an diesem Knochen (Hut, Brille)</summary>
+    public static object ExportRig(string skeletonYft, List<string> models, List<string> ytds, string outFile, HashSet<uint> only = null, Dictionary<string, string> swap = null, Dictionary<uint, int> rigid = null)
     {
         if (!File.Exists(skeletonYft)) throw new UserError("Das Skelett (.yft) wurde nicht gefunden.");
         var yft = new YftFile();
@@ -155,6 +161,11 @@ public static class Model3D
         }
         // Texturdateien ohne eigenes Modell (z. B. Einzelteile bei Hunden) gelten für alle Modelle
         for (int k = models.Count; k < ytds.Count; k++) AddTextures(ytds[k]);
+        if (swap != null)
+        {
+            var now = swap.Where(x => b.TexByName.ContainsKey(x.Value)).Select(x => (x.Key, tex: b.TexByName[x.Value])).ToList();
+            foreach (var (from, tex) in now) b.TexByName[from] = tex;
+        }
         for (int k = 0; k < models.Count; k++)
         {
             var mf = models[k];
@@ -164,9 +175,14 @@ public static class Model3D
             {
                 var ydd = new YddFile();
                 ydd.Load(File.ReadAllBytes(mf));
+                var ids = ydd.DrawableDict?.Hashes; int at = -1;
                 foreach (var d in ydd.Drawables ?? Array.Empty<Drawable>())
                 {
+                    at++;
                     if (d == null) continue;
+                    var id = ids != null && at < ids.Length ? ids[at] : 0;
+                    if (only != null && !only.Contains(id)) continue;
+                    int hang = rigid != null && rigid.TryGetValue(id, out var tag) ? Array.FindIndex(bones, x => x.Tag == tag) : -1;
                     foreach (var t in d.ShaderGroup?.TextureDictionary?.Textures?.data_items ?? Array.Empty<Texture>())
                         if (t != null && !string.IsNullOrEmpty(t.Name)) b.TexByName.TryAdd(t.Name, t);
                     var ms = d.DrawableModels?.High;
@@ -176,6 +192,7 @@ public static class Model3D
                         if (model?.Geometries == null) continue;
                         bool skin = ((model.SkeletonBinding >> 8) & 0xFF) > 0;
                         int bone = (int)((model.SkeletonBinding >> 24) & 0xFF);
+                        if (hang >= 0) { skin = false; bone = hang; }
                         foreach (var g in model.Geometries)
                         {
                             try { AddGeometryRig(b, g, d, skin, bone); }
@@ -260,7 +277,21 @@ public static class Model3D
         b.Prims.Add(p);
     }
 
-    public static object Export(string file, List<string> ytds, string outFile, string attachYft = null, string attachBone = null, string livery = null, List<string> hideBones = null, bool variantTexture = false)
+    /// <summary>Platz eines Rades am Auto (GTA-Achsen). width/radius = Maße des Originalrads.</summary>
+    public class WheelSpot { public float[] pos { get; set; } public bool right { get; set; } public float radius { get; set; } public float width { get; set; } }
+
+    /// <summary>Fahrzeug ohne Räder und dazu, wo die Räder sitzen – damit das Felgen Studio seine Felgen anbauen kann.</summary>
+    public static object ExportCar(string file, List<string> ytds, string outFile)
+    {
+        var wheels = new List<WheelSpot>();
+        var info = Export(file, ytds, outFile, wheels: wheels);
+        if (wheels.Count == 0) throw new UserError("Dieses Fahrzeug hat keine Räder, die sich tauschen lassen.");
+        // Manche Autos führen dasselbe Rad doppelt
+        var spots = wheels.GroupBy(w => (MathF.Round(w.pos[0], 2), MathF.Round(w.pos[1], 2), MathF.Round(w.pos[2], 2))).Select(g => g.First()).ToList();
+        return new { file = outFile, wheels = spots, info };
+    }
+
+    public static object Export(string file, List<string> ytds, string outFile, string attachYft = null, string attachBone = null, string livery = null, List<string> hideBones = null, bool variantTexture = false, bool areas = false, List<WheelSpot> wheels = null)
     {
         if (!File.Exists(file)) throw new UserError($"Modell nicht gefunden: {Path.GetFileName(file)}");
         var data = File.ReadAllBytes(file);
@@ -280,7 +311,7 @@ public static class Model3D
             var part = ytds?.FirstOrDefault(y => y.EndsWith(".yft", StringComparison.OrdinalIgnoreCase) && File.Exists(y));
             try { livery = part == null ? null : Textures.TexList(Textures.Open(part)).FirstOrDefault()?.Name; } catch { livery = null; }
         }
-        var b = new Builder { Livery = livery };
+        var b = new Builder { Livery = livery, Areas = areas };
         // Texturen: eingebettet zuerst, dann die YTDs
         b.AddTextures(frag.Drawable?.ShaderGroup?.TextureDictionary, file);
         foreach (var y in ytds)
@@ -337,7 +368,12 @@ public static class Model3D
 
         // Räder und weitere Kind-Modelle (wie CodeWalker)
         b.ChildPart = true;
-        foreach (var (d, m, _) in Children(frag)) AddDrawable(b, d, null, m);
+        foreach (var (d, m, tag) in Children(frag))
+        {
+            if (wheels == null || tag[0] != 'w') { AddDrawable(b, d, null, m); continue; }
+            var (lo, hi) = (d.BoundingBoxMin, d.BoundingBoxMax);
+            wheels.Add(new WheelSpot { pos = new[] { m.M41, m.M42, m.M43 }, right = m.M11 < 0, radius = (hi.Z - lo.Z) / 2, width = hi.X - lo.X });
+        }
 
         if (b.Prims.Count == 0) throw new UserError("Das Modell enthält keine darstellbare Geometrie.");
         Directory.CreateDirectory(Path.GetDirectoryName(outFile)!);
@@ -583,9 +619,18 @@ public static class Model3D
         return res;
     }
 
+    /// <summary>Welche Detailstufe gezeigt wird (0 = volle). Nur während eines Aufrufs von ExportLevel gesetzt.</summary>
+    [ThreadStatic] static int ViewLevel;
+    public static object ExportLevel(string file, List<string> ytds, string outFile, int level)
+    {
+        ViewLevel = Math.Clamp(level, 0, 3);
+        try { return Export(file, ytds, outFile); } finally { ViewLevel = 0; }
+    }
+
     static void AddDrawable(Builder b, DrawableBase d, Matrix[] pose, Matrix? fixedTransform, HashSet<int> hidden = null)
     {
-        var models = d.DrawableModels?.High;
+        var models = ViewLevel > 0 ? Lods.Level(d, ViewLevel) ?? Array.Empty<DrawableModel>() : d.DrawableModels?.High;
+        if (ViewLevel > 0 && models.Length == 0) return;
         if (models == null || models.Length == 0) models = d.AllModels;
         if (models == null) return;
         foreach (var model in models)
@@ -744,10 +789,14 @@ public static class Model3D
         }
         var shaderName = ShaderUpgrade.NameOf(sname);
         bool overlay = (shader?.RenderBucket ?? 0) == 2 || LiveEdit.IsOverlayShader(shaderName);
-        string key = kind + "|" + (texName ?? "") + "|" + (liveryTex ?? "") + (overlay ? "|decal" : "");
+        int layer = shaderName?.StartsWith("vehicle_") == true ? Paintwork.Layer(shader) : -1;
+        var fix = kind == "paint" ? Paintwork.Fixed(shader) : null;
+        bool tint = kind == "basic" && layer is 1 or 2;
+        string area = b.Areas && !b.ChildPart ? Paintwork.KeyOf(shader) : null;
+        string key = kind + "|" + (texName ?? "") + "|" + (liveryTex ?? "") + (overlay ? "|decal" : "") + (fix != null ? "|" + string.Join(",", fix) : "") + (tint ? "|farbe" : "") + "|" + area;
         if (b.MatIndex.TryGetValue(key, out var mi)) return mi;
 
-        var mat = new Mat { Name = kind == "paint" ? "paint" : (texName ?? kind), Kind = kind, Shader = shaderName, Decal = overlay };
+        var mat = new Mat { Name = kind == "paint" ? "paint" : (texName ?? kind), Kind = kind, Shader = shaderName, Decal = overlay, Fixed = fix, Tint = tint, Area = area };
         void Source(string tn, string palette = null)
         {
             if (tn == null || !b.TexSource.TryGetValue(tn, out var fi) || !b.TexByName.TryGetValue(tn, out var tx)) return;
@@ -757,7 +806,8 @@ public static class Model3D
         switch (kind)
         {
             case "paint":
-                // Lackfarbe kommt im Spiel zur Laufzeit – Vorschau in Silber; Decals im Lack werden ignoriert
+                // Lackfarbe kommt im Spiel zur Laufzeit – Vorschau in Silber, malgenommen mit der Farbtextur
+                if (texName != null && !Livery.IsNeutral(texName) && b.TexByName.TryGetValue(texName, out var dt) && dt.Width > 8) mat.Detail = ImageFor(b, texName);
                 mat.Color = new[] { 0.62f, 0.64f, 0.67f, 1f };
                 mat.Metallic = 0.6f; mat.Roughness = 0.3f;
                 if (liveryTex != null)
@@ -964,7 +1014,12 @@ public static class Model3D
             var md = new Dictionary<string, object> { ["name"] = m.Name, ["pbrMetallicRoughness"] = pbr, ["alphaMode"] = m.Alpha, ["doubleSided"] = m.DoubleSided };
             if (m.Normal >= 0) md["normalTexture"] = new Dictionary<string, object> { ["index"] = m.Normal };
             if (m.Alpha == "MASK") md["alphaCutoff"] = 0.3f;
+            // Platz „emissive“ als Transportweg: Der Viewer legt das Bild als Farbtextur unter die Folie (ohne Leuchten)
+            if (m.Detail >= 0) md["emissiveTexture"] = new Dictionary<string, object> { ["index"] = m.Detail };
             var gta = new Dictionary<string, object> { ["kind"] = m.Kind, ["shader"] = m.Shader, ["decal"] = m.Decal };
+            if (m.Fixed != null) gta["fixed"] = m.Fixed;
+            if (m.Tint) gta["tint"] = true;
+            if (m.Area != null) gta["area"] = m.Area;
             if (m.SrcFile >= 0)
             {
                 gta["tex"] = m.SrcTex; gta["src"] = m.SrcFile; gta["w"] = m.SrcW; gta["h"] = m.SrcH; gta["uv"] = m.TexCoord;

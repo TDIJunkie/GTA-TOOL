@@ -27,12 +27,15 @@ public static partial class Livery
     internal static bool IsNeutral(string tex) => string.IsNullOrEmpty(tex) || Neutral.Contains(tex);
 
     /// <summary>Lack-Shader → gleicher Lack mit Folien-Textur.</summary>
-    static string WithLivery(string shader) => shader switch
+    internal static string WithLivery(string shader) => shader switch
     {
         "vehicle_paint1" or "vehicle_paint2" or "vehicle_paint3_lvr" or "vehicle_paint6" or "vehicle_paint7" => "vehicle_paint3",
         "vehicle_paint1_enveff" or "vehicle_paint2_enveff" or "vehicle_paint6_enveff" or "vehicle_paint7_enveff" => "vehicle_paint3_enveff",
         _ => shader,
     };
+
+    /// <summary>„auto_sign_3“ → „auto_sign“ (sonst null).</summary>
+    internal static string SignBase(string tex) => IsSlotName(tex) && Numbered.Match(tex) is { Success: true } m ? m.Groups[1].Value : null;
 
     internal static bool IsSlotName(string tex) => tex != null && (Sign.IsMatch(tex) || Loose.IsMatch(tex));
 
@@ -127,7 +130,7 @@ public static partial class Livery
         return File.Exists(f) ? f : null;
     }
 
-    static List<(string file, XDocument doc)> Docs(string sessionDir, string root)
+    internal static List<(string file, XDocument doc)> Docs(string sessionDir, string root)
     {
         var res = new List<(string, XDocument)>();
         var d = Path.Combine(sessionDir, "data");
@@ -137,7 +140,7 @@ public static partial class Livery
         return res;
     }
 
-    static XElement VehicleItem(List<(string file, XDocument doc)> docs, string list, string model, out string file, out XDocument doc)
+    internal static XElement VehicleItem(List<(string file, XDocument doc)> docs, string list, string model, out string file, out XDocument doc)
     {
         foreach (var (f, d) in docs)
             foreach (var it in d.Root.Element(list)?.Elements("Item") ?? Enumerable.Empty<XElement>())
@@ -174,10 +177,102 @@ public static partial class Livery
         var paints = Paints(yft.Fragment?.Drawable);
         var used = paints.Where(p => p.Area > 1e-4).ToList();
         if (paints.Any(p => p.Has && IsSlotName(p.Tex))) return ("sign", paints, null);
-        if (tuning && used.Any(p => p.Has)) return ("tuning", paints, null);
+        var print = used.Where(p => p.Has && !string.IsNullOrEmpty(p.Tex) && !Neutral.Contains(p.Tex)).OrderByDescending(p => p.Area).FirstOrDefault()?.Tex;
+        if (tuning && used.Any(p => p.Has)) return ("tuning", paints, print);
         if (used.Count == 0) return ("nopaint", paints, null);
-        var detail = used.Where(p => p.Has && !string.IsNullOrEmpty(p.Tex) && !Neutral.Contains(p.Tex)).OrderByDescending(p => p.Area).FirstOrDefault();
-        return (detail != null ? "fixed" : "none", paints, detail?.Tex);
+        return (print != null ? "fixed" : "none", paints, print);
+    }
+
+    internal static string State(string sessionDir, string model, YftFile yft) => StateOf(yft, TuningLiveries(sessionDir, model).Count > 0).state;
+
+    // ------------------------------------------------------------------ Ohne Folie fahren
+
+    /// <summary>„Ohne Folie“: eine durchsichtige Folie anlegen – im Spiel sieht man dann nur den Lack. Gibt es schon eine, wird sie gemeldet.</summary>
+    public static object Blank(string sessionDir, string yftFile, List<string> ytds, string backupDir)
+    {
+        var slots = FindSlots(LoadYft(yftFile), out _);
+        if (slots.Count == 0) throw new UserError("Dieses Fahrzeug hat keinen Platz für Folien.");
+        string name = null, file = null; int number = 0; bool existed = false;
+        foreach (var bas in slots.Select(s => s.Base).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            Textures.Container into = null; Texture old = null;
+            foreach (var y in ytds.Where(File.Exists))
+                try
+                {
+                    var c = Textures.Open(y); var own = Textures.TexList(c).Where(t => Numbered.Match(t.Name ?? "") is { Success: true } m && m.Groups[1].Value.Equals(bas, StringComparison.OrdinalIgnoreCase)).ToList();
+                    if (own.Count > 0) into ??= c;
+                    old ??= own.FirstOrDefault(t => IsEmpty(t) == true);
+                }
+                catch { /* verschlüsselt */ }
+            if (old != null) { name ??= old.Name; existed = true; continue; }
+            into ??= Textures.Open(ytds.FirstOrDefault(File.Exists) ?? throw new UserError("Das Fahrzeug hat keine Texturdatei (.ytd)."));
+            var list = Textures.TexList(into);
+            int n = NextNumber(list, bas);
+            if (n > MaxSigns) throw new UserError($"Mehr als {MaxSigns} Folien kann GTA an einem Fahrzeug nicht auswählen. Lösche zuerst eine.");
+            list.Add(FromPixels(Clear(256), 256, 256, $"{bas}_{n}"));
+            Textures.Write(into, list, backupDir);
+            name = $"{bas}_{n}"; existed = false; file = into.File;
+        }
+        number = Numbered.Match(name) is { Success: true } q ? int.Parse(q.Groups[2].Value) : 1;
+        return new { name, number, existed, files = new[] { file }.Where(f => f != null).ToList() };
+    }
+
+    /// <summary>Vorhandene Schild-Folien der Reihe nach: Texturname im Modell → Bild dieser Folie. Null = leere Folie.</summary>
+    internal static List<Dictionary<string, (byte[] px, int w, int h)>> Signs(YftFile yft, List<string> ytds)
+    {
+        var used = Paints(yft.Fragment?.Drawable).Where(p => p.Has && SignBase(p.Tex) != null).Select(p => p.Tex).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var best = new Dictionary<string, Texture>(StringComparer.OrdinalIgnoreCase);
+        foreach (var y in ytds.Where(File.Exists))
+            try { foreach (var t in Textures.TexList(Textures.Open(y))) if (t.Name != null && (!best.TryGetValue(t.Name, out var b) || b.Width < t.Width)) best[t.Name] = t; } catch { /* verschlüsselt */ }
+        var res = new List<Dictionary<string, (byte[] px, int w, int h)>>();
+        for (int n = 1; n <= MaxSigns; n++)
+        {
+            var own = used.Select(u => (u, t: best.GetValueOrDefault($"{SignBase(u)}_{n}"))).Where(x => x.t != null).ToList();
+            if (own.Count == 0) break;
+            res.Add(own.All(x => IsEmpty(x.t) == true) ? null : own.ToDictionary(x => x.u, x => Textures.PixelsMax(x.t, 2048), StringComparer.OrdinalIgnoreCase));
+        }
+        return res;
+    }
+
+    /// <summary>Durchsichtiges Bild – Weiß unter der Transparenz, damit nichts dunkel durchscheint.</summary>
+    static byte[] Clear(int size)
+    {
+        var px = new byte[size * size * 4];
+        for (int i = 0; i < px.Length; i++) px[i] = (byte)(i % 4 == 3 ? 0 : 255);
+        return px;
+    }
+
+    static List<XElement> Colors(string sessionDir, string model, out string file, out XDocument doc) =>
+        VehicleItem(Docs(sessionDir, "CVehicleModelInfoVariation"), "variationData", model, out file, out doc)?.Element("colors")?.Elements("Item").ToList() ?? new();
+
+    static List<int> Allowed(XElement color) => (color.Element("liveries")?.Elements("Item") ?? Enumerable.Empty<XElement>()).Select((e, i) => (e, i)).Where(x => (string)x.e.Attribute("value") == "true").Select(x => x.i + 1).ToList();
+
+    /// <summary>Mit welcher Folie erscheint das Auto? Nummer = immer diese · 0 = GTA wählt zufällig · -1 = je nach Farbe verschieden · null = keine Fahrzeugdaten.</summary>
+    static int? SpawnOf(string sessionDir, string model)
+    {
+        var sets = Colors(sessionDir, model, out _, out _).Select(Allowed).ToList();
+        if (sets.Count == 0) return null;
+        if (sets.All(s => s.Count == 0)) return 0;
+        return sets.All(s => s.Count == 1 && s[0] == sets[0].FirstOrDefault()) ? sets[0][0] : -1;
+    }
+
+    /// <summary>Folie festlegen, mit der das Auto im Spiel erscheint (0 = GTA wählt zufällig). Steht in der carvariations.meta bei jeder Farbe.</summary>
+    public static object Spawn(string sessionDir, string vanillaCache, string model, int number, string backupDir)
+    {
+        model = model.ToLowerInvariant();
+        if (number is < 0 or > MaxSigns) throw new UserError("Diese Folie gibt es nicht.");
+        GtaVehicles.EnsureMeta(sessionDir, vanillaCache, model);
+        var sets = Colors(sessionDir, model, out var file, out var doc);
+        if (sets.Count == 0) throw new UserError("Für dieses Fahrzeug gibt es keine Farbdaten (carvariations.meta). Wandle es bitte zuerst in ein Addon um.");
+        foreach (var s in sets)
+        {
+            int n = Math.Max(MaxSigns, s.Element("liveries")?.Elements("Item").Count() ?? 0);
+            s.Element("liveries")?.Remove();
+            s.Add(new XElement("liveries", Enumerable.Range(1, n).Select(i => new XElement("Item", new XAttribute("value", i == number ? "true" : "false")))));
+        }
+        Session.Backup(file, backupDir);
+        VehicleConvert.SaveXml(doc, file);
+        return new { number, files = new[] { file } };
     }
 
     // ------------------------------------------------------------------ Platz anlegen
@@ -230,6 +325,9 @@ public static partial class Livery
             3 => new(FrontX + (Max.X - p.X) * Scale, RowEnds + (Max.Z - p.Z) * Scale),
             _ => new(RearX + (p.X - Min.X) * Scale, RowEnds + (Max.Z - p.Z) * Scale),
         };
+
+        /// <summary>Wie weit außen liegt der Punkt aus Sicht dieser Ansicht?</summary>
+        public float Out(Vector3 p, int side) => side switch { 0 => -p.X, 1 => p.X, 2 => p.Z, 3 => p.Y, _ => -p.Y };
     }
 
     /// <summary>
@@ -324,7 +422,7 @@ public static partial class Livery
 
     static Vector3 V3(string[] c) => new(float.Parse(c[0], Inv), float.Parse(c[1], Inv), float.Parse(c[2], Inv));
 
-    class Work
+    internal class Work
     {
         public ShaderUpgrade.ModelDoc Doc;
         public XElement Drawable;
@@ -332,17 +430,18 @@ public static partial class Livery
         public List<(XElement geo, int shader, Matrix mat)> Geos = new();
     }
 
-    static IEnumerable<(XElement geo, XElement model)> GeosOf(XElement drawable) =>
+    internal static IEnumerable<(XElement geo, XElement model)> GeosOf(XElement drawable) =>
         new[] { "DrawableModelsHigh", "DrawableModelsMedium", "DrawableModelsLow", "DrawableModelsVeryLow" }.SelectMany(l => drawable.Element(l)?.Elements("Item") ?? Enumerable.Empty<XElement>())
             .SelectMany(m => (m.Element("Geometries")?.Elements("Item") ?? Enumerable.Empty<XElement>()).Select(g => (g, m)));
 
-    static int Int(XElement e, string n) => (int?)e?.Element(n)?.Attribute("value") ?? 0;
+    internal static int Int(XElement e, string n) => (int?)e?.Element(n)?.Attribute("value") ?? 0;
 
     /// <summary>
     /// Folien-Platz anlegen (beide Detailstufen) und die erste Folie erzeugen.
     /// mode: auto = vorhandene Aufteilung behalten, wenn sie taugt · neu = immer neue Aufteilung · alt = Aufteilung behalten
+    /// given: fertige Bilder je Texturname · variants: vorhandene Folien (Texturname → Bild, null = leere Folie), die in die neue Aufteilung übernommen werden
     /// </summary>
-    public static object MakeSlot(string sessionDir, string vanillaCache, string model, List<string> ytds, string mode, int size, string backupDir)
+    public static object MakeSlot(string sessionDir, string vanillaCache, string model, List<string> ytds, string mode, int size, string backupDir, Dictionary<string, (byte[] px, int w, int h)> given = null, List<Dictionary<string, (byte[] px, int w, int h)>> variants = null)
     {
         model = model.ToLowerInvariant();
         var main = FileOf(sessionDir, model, false) ?? throw new UserError($"{model}.yft wurde nicht gefunden.");
@@ -351,9 +450,9 @@ public static partial class Livery
         var ytd = ytds.FirstOrDefault(File.Exists) ?? throw new UserError("Das Fahrzeug hat keine Texturdatei (.ytd).");
         size = size is >= 512 and <= 4096 ? size : 2048;
         var yft = LoadYft(main);
-        var (state, paints, _) = StateOf(yft, false);
-        if (state == "sign") throw new UserError("Dieses Fahrzeug hat schon einen Platz für Folien.");
-        if (state == "nopaint") throw new UserError("Dieses Fahrzeug hat keine lackierten Flächen, auf die eine Folie passt.");
+        var (kind, paints, _) = StateOf(yft, false);
+        if (kind == "sign" && variants == null) throw new UserError("Dieses Fahrzeug hat schon einen Platz für Folien.");
+        if (kind == "nopaint") throw new UserError("Dieses Fahrzeug hat keine lackierten Flächen, auf die eine Folie passt.");
         var bas = $"{model}_sign"; var texName = bas + "_1";
         var warnings = new List<string>();
 
@@ -361,7 +460,7 @@ public static partial class Livery
         var withTex = paints.Where(p => p.Has && p.Area > 0).ToList();
         double lack = paints.Sum(p => p.Area), covered = withTex.Sum(p => p.Area);
         bool keep = mode == "alt" && withTex.Count > 0;
-        if (mode is null or "" or "auto" && withTex.Count > 0 && covered > lack * 0.5)
+        if (variants == null && mode is null or "" or "auto" && withTex.Count > 0 && covered > lack * 0.5)
         {
             var (overlap, outside, cover) = UvQuality(yft.Fragment.Drawable, withTex.Select(p => p.Index).ToHashSet());
             keep = overlap < 0.35 && outside < 0.05 && cover > 0.12;
@@ -375,7 +474,9 @@ public static partial class Livery
                     try { oldTex[t.Name] = Textures.PixelsMax(t, 4096); } catch (Exception ex) { Program.Log($"Folie {t.Name}: {ex.Message}"); }
         }
         var need = withTex.Where(p => !string.IsNullOrEmpty(p.Tex) && !Neutral.Contains(p.Tex)).Select(p => p.Tex).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (need.Count > 0)
+        // Schon fertige Bilder (Lackierbar machen) gehen vor
+        foreach (var (k, v) in given ?? new()) if (need.Contains(k)) oldTex[k] = v;
+        if (need.Count > oldTex.Count)
         {
             Find(yft.Fragment.Drawable.ShaderGroup?.TextureDictionary?.Textures?.data_items ?? Array.Empty<Texture>(), need);
             var shared = Path.Combine(sessionDir, GtaVehicles.SharedDir);
@@ -385,7 +486,7 @@ public static partial class Livery
         }
 
         var work = new List<Work>();
-        var canvas = new byte[size * size * 4]; // BGRA
+        var jobs = new List<(Vector2 a, Vector2 b, Vector2 c, Vector2 ua, Vector2 ub, Vector2 uc, Vector3 d, string tex)>();
         Plan plan = null;
         try
         {
@@ -435,8 +536,10 @@ public static partial class Livery
                     foreach (var (g, si, mat) in w.Geos.Where(x => targets.Contains(x.shader)))
                     {
                         var d2 = Sampler(w.Shaders[si])?.Element("Name")?.Value;
-                        var old = d2 != null && oldTex.TryGetValue(d2, out var o) && w == work[0] && IsHigh(g) ? o : default;
-                        Reproject(g, mat, plan, ShaderUpgrade.Templates().First(t => t.Name == "vehicle_paint3"), old.px == null ? null : (a, b, c, ua, ub, uc) => Bake(canvas, size, a, b, c, ua, ub, uc, old));
+                        // Beide Detailstufen malen mit (sie unterscheiden sich an den Kanten), die äußerste Fläche gewinnt
+                        var has = d2 != null && oldTex.ContainsKey(d2);
+                        Painter p = IsHigh(g) && (has || given != null) ? (a, b, c, ua, ub, uc, d) => jobs.Add((a, b, c, ua, ub, uc, d, has ? d2 : null)) : null;
+                        Reproject(g, mat, plan, ShaderUpgrade.Templates().First(t => t.Name == "vehicle_paint3"), p);
                     }
                 foreach (var i in targets)
                 {
@@ -450,6 +553,17 @@ public static partial class Livery
                 }
             }
 
+            byte[] Canvas(Dictionary<string, (byte[] px, int w, int h)> own)
+            {
+                var canvas = new byte[size * size * 4]; // BGRA
+                var depth = new float[size * size]; Array.Fill(depth, float.MinValue);
+                var state = new byte[size * size]; // 1 = bemalt · 2 = Lack ohne Bild (bleibt durchsichtig)
+                foreach (var (a, b, c, ua, ub, uc, d, tex) in jobs)
+                    if (tex != null) Bake(canvas, depth, state, size, a, b, c, ua, ub, uc, d, own != null && own.TryGetValue(tex, out var v) ? v : oldTex[tex]);
+                    else Raster(a * size, b * size, c * size, size, (x, y, _, _, _) => { if (state[y * size + x] == 0) state[y * size + x] = 2; });
+                if (given != null) Spread(canvas, state, size, 6);
+                return canvas;
+            }
             // Behaltene Aufteilung: bisheriger Aufdruck wird unverändert Folie 1
             Texture first = null;
             if (keep && oldTex.Count > 0)
@@ -458,7 +572,14 @@ public static partial class Livery
                 var o = oldTex[biggest.Tex];
                 first = FromPixels(o.px, o.w, o.h, texName);
             }
-            first ??= FromPixels(canvas, size, size, texName);
+            var made = new List<Texture>();
+            if (variants == null) made.Add(first ?? FromPixels(Canvas(null), size, size, texName));
+            else
+                for (int i = 0; i < variants.Count; i++)
+                {
+                    Program.Progress($"Folie {i + 1} von {variants.Count} wird übernommen …", 60 + 15 * i / variants.Count);
+                    made.Add(variants[i] == null ? FromPixels(Clear(256), 256, 256, $"{bas}_{i + 1}") : FromPixels(Canvas(variants[i]), size, size, $"{bas}_{i + 1}"));
+                }
 
             Program.Progress("Modelle werden gespeichert …", 75);
             var bytes = work.Select(w => (w.Doc.File, data: ShaderUpgrade.SaveDoc(w.Doc))).ToList();
@@ -468,11 +589,20 @@ public static partial class Livery
                 if (!Paints(test.Fragment?.Drawable).Any(p => p.Has && p.Tex == texName)) throw new UserError($"{Path.GetFileName(f)} ließ sich nicht umstellen.");
             }
             foreach (var (f, data) in bytes) { Session.Backup(f, backupDir); File.WriteAllBytes(f, data); }
-            var c = Textures.Open(ytd);
-            var list = Textures.TexList(c);
-            list.RemoveAll(t => string.Equals(t.Name, texName, StringComparison.OrdinalIgnoreCase));
-            list.Add(first);
-            Textures.Write(c, list, backupDir);
+            // Folien in der alten Aufteilung passen nicht mehr – ihre Bilder stecken jetzt in den neuen
+            var gone = variants == null ? new HashSet<string>() : withTex.Select(p => SignBase(p.Tex)).Where(b => b != null).Append(bas).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            // … außer andere Modelle (Tuningteile) benutzen sie noch
+            foreach (var f in gone.Count == 0 ? Array.Empty<string>() : Directory.GetFiles(Path.Combine(sessionDir, "stream"), "*.yft").Where(f => f != main && f != hi && Path.GetFileName(f) != Path.GetFileName(main) && !Path.GetFileName(f).Equals(model + "_hi.yft", StringComparison.OrdinalIgnoreCase)))
+                try { if (gone.RemoveWhere(b => Paints(LoadYft(f).Fragment?.Drawable).Any(p => p.Has && b.Equals(SignBase(p.Tex), StringComparison.OrdinalIgnoreCase))) > 0) warnings.Add("Tuningteile mit eigener Folie behalten ihr bisheriges Bild."); } catch { /* verschlüsselt */ }
+            bool Old(Texture t) => gone.Contains(SignBase(t.Name) ?? "") || made.Any(m => string.Equals(m.Name, t.Name, StringComparison.OrdinalIgnoreCase));
+            foreach (var y in ytds.Where(File.Exists).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                Textures.Container c; try { c = Textures.Open(y); } catch when (y != ytd) { continue; }
+                var list = Textures.TexList(c);
+                if (list.RemoveAll(Old) == 0 && y != ytd) continue;
+                if (y == ytd) list.AddRange(made);
+                Textures.Write(c, list, backupDir);
+            }
             bool flag = SetFlag(sessionDir, vanillaCache, model, backupDir);
             if (!flag) warnings.Add("Für dieses Fahrzeug gibt es keine Fahrzeugdaten (vehicles.meta). Damit die Folien im Spiel wählbar sind, wandle es bitte in ein Addon um.");
             return new { name = texName, @base = bas, kept = keep, baked = oldTex.Count > 0, shaders = done.ToList(), files = bytes.Select(b => Path.GetFileName(b.File)).ToList(), warnings, flag };
@@ -484,7 +614,7 @@ public static partial class Livery
 
     static XElement Sampler(XElement shader) => shader.Element("Parameters")?.Elements("Item").FirstOrDefault(p => ShaderUpgrade.ParamHash(p) == LiverySampler);
 
-    static void Detach(Work w, HashSet<int> targets)
+    internal static void Detach(Work w, HashSet<int> targets)
     {
         var own = w.Geos.Select(g => g.geo).ToHashSet();
         var copies = new Dictionary<int, int>();
@@ -499,7 +629,7 @@ public static partial class Livery
         }
     }
 
-    delegate void Painter(Vector2 a, Vector2 b, Vector2 c, Vector2 ua, Vector2 ub, Vector2 uc);
+    delegate void Painter(Vector2 a, Vector2 b, Vector2 c, Vector2 ua, Vector2 ub, Vector2 uc, Vector3 depth);
 
     /// <summary>Neue Aufteilung auf den zweiten UV-Kanal schreiben. An den Kanten zwischen zwei Ansichten werden Vertices verdoppelt.</summary>
     static void Reproject(XElement geo, Matrix mat, Plan plan, ShaderUpgrade.Template layout, Painter paint)
@@ -525,7 +655,8 @@ public static partial class Livery
             {
                 Vector2 U(int k) => plan.Uv(pos[idx[t * 3 + k]], side[t]);
                 Vector2 O(int k) { var u = verts[idx[t * 3 + k]][iu]; return new(float.Parse(u[0], Inv), float.Parse(u[1], Inv)); }
-                paint(U(0), U(1), U(2), O(0), O(1), O(2));
+                float D(int k) => plan.Out(pos[idx[t * 3 + k]], side[t]);
+                paint(U(0), U(1), U(2), O(0), O(1), O(2), new Vector3(D(0), D(1), D(2)));
             }
             for (int k = 0; k < 3; k++)
             {
@@ -549,10 +680,12 @@ public static partial class Livery
     }
 
     /// <summary>Alten Aufdruck an seine neue Stelle auf der Folie malen.</summary>
-    static void Bake(byte[] dst, int size, Vector2 a, Vector2 b, Vector2 c, Vector2 ua, Vector2 ub, Vector2 uc, (byte[] px, int w, int h) src)
+    static void Bake(byte[] dst, float[] depth, byte[] state, int size, Vector2 a, Vector2 b, Vector2 c, Vector2 ua, Vector2 ub, Vector2 uc, Vector3 d, (byte[] px, int w, int h) src)
     {
         Raster(a * size, b * size, c * size, size, (x, y, wa, wb, wc) =>
         {
+            float far = d.X * wa + d.Y * wb + d.Z * wc;
+            if (far <= depth[y * size + x]) return;
             float u = ua.X * wa + ub.X * wb + uc.X * wc, v = ua.Y * wa + ub.Y * wb + uc.Y * wc;
             float sx = (u - MathF.Floor(u)) * src.w - 0.5f, sy = (v - MathF.Floor(v)) * src.h - 0.5f;
             int x0 = (int)MathF.Floor(sx), y0 = (int)MathF.Floor(sy); float fx = sx - x0, fy = sy - y0;
@@ -564,19 +697,41 @@ public static partial class Livery
                 float q = ((k & 1) == 1 ? fx : 1 - fx) * ((k >> 1) == 1 ? fy : 1 - fy), qa = q * src.px[i + 3];
                 bl += src.px[i] * qa; g += src.px[i + 1] * qa; r += src.px[i + 2] * qa; al += qa;
             }
-            if (al <= 0.5f) return;
+            // der überstehende Rand (gegen Säume) darf echte Flächen nicht übermalen
+            bool inside = wa >= 0 && wb >= 0 && wc >= 0;
+            if (al <= 0.5f) { if (inside) { state[y * size + x] = 2; depth[y * size + x] = far; dst[di + 3] = 0; } return; }
+            if (!inside && state[y * size + x] == 1) return;
+            state[y * size + x] = 1; if (inside) depth[y * size + x] = far;
             dst[di] = (byte)Math.Min(255, bl / al + 0.5f); dst[di + 1] = (byte)Math.Min(255, g / al + 0.5f); dst[di + 2] = (byte)Math.Min(255, r / al + 0.5f); dst[di + 3] = (byte)Math.Min(255, al + 0.5f);
         }, 1.5f);
     }
 
-    static Texture FromPixels(byte[] bgra, int w, int h, string name)
+    /// <summary>Bemalte Flächen ein paar Pixel nach außen ziehen, damit an Kanten kein Lack durchblitzt. Lack ohne Bild bleibt frei.</summary>
+    static void Spread(byte[] px, byte[] state, int size, int rounds)
+    {
+        var rim = Enumerable.Range(0, size * size).Where(i => state[i] == 1).ToList();
+        for (int r = 0; r < rounds && rim.Count > 0; r++)
+        {
+            var next = new List<int>();
+            foreach (var i in rim)
+                foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+                {
+                    int x = i % size + dx, y = i / size + dy, j = y * size + x;
+                    if (x < 0 || y < 0 || x >= size || y >= size || state[j] != 0) continue;
+                    state[j] = 1; Buffer.BlockCopy(px, i * 4, px, j * 4, 4); next.Add(j);
+                }
+            rim = next;
+        }
+    }
+
+    internal static Texture FromPixels(byte[] bgra, int w, int h, string name, TextureFormat format = TextureFormat.D3DFMT_DXT5)
     {
         var tmp = Textures.TempDir();
         try
         {
             var png = Path.Combine(tmp, "f.png");
             File.WriteAllBytes(png, Png.EncodeBgra(bgra, w, h));
-            return Textures.BuildTexture(png, name, TextureFormat.D3DFMT_DXT5, keepFormatFromDds: false);
+            return Textures.BuildTexture(png, name, format, keepFormatFromDds: false);
         }
         finally { Textures.TryDelete(tmp); }
     }
@@ -586,7 +741,7 @@ public static partial class Livery
     static string TuningLabel(string sessionDir, XElement item)
     {
         var key = VehicleConvert.GetVal(item, "modShopLabel");
-        return key != null && VehicleConvert.LoadLabels(sessionDir).TryGetValue(key, out var t) ? t : null;
+        return key == null ? null : VehicleConvert.LoadLabels(sessionDir).TryGetValue(key, out var t) || VehicleConvert.ScriptLabels(sessionDir).TryGetValue(key, out t) ? t : null;
     }
 
     /// <summary>Neue Folie für Fahrzeuge, deren Folien Tuningteile sind: Hilfsmodell + Eintrag im Tuning-Kit. image leer = durchsichtige Folie.</summary>

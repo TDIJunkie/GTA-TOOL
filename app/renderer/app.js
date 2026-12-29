@@ -24,11 +24,13 @@ const App = {
     if (view === 'island') IslandStudio.show();
     if (view === 'tattoo') TattooStudio.show();
     if (view === 'hair') HairStudio.show();
+    if (view === 'map') MapStudio.show();
+    if (view === 'ped') PedStudio.show();
     if (view === 'check') ServerCheck.show();
   },
 
   renderKeys() {
-    for (const id of ['keys-badge', 'keys-badge-2', 'keys-badge-3', 'keys-badge-4', 'keys-badge-5', 'keys-badge-6', 'keys-badge-7', 'keys-badge-8', 'keys-badge-9', 'keys-badge-10', 'keys-badge-11', 'keys-badge-12', 'keys-badge-13']) {
+    for (const id of ['keys-badge', 'keys-badge-2', 'keys-badge-3', 'keys-badge-4', 'keys-badge-5', 'keys-badge-6', 'keys-badge-7', 'keys-badge-8', 'keys-badge-9', 'keys-badge-10', 'keys-badge-11', 'keys-badge-12', 'keys-badge-13', 'keys-badge-14', 'keys-badge-15']) {
       const b = document.getElementById(id);
       b.className = 'badge ' + (this.keys.loaded ? 'ok' : 'bad');
       b.textContent = this.keys.loaded ? '✓ GTA-Schlüssel geladen' : '⚠ GTA-Schlüssel fehlen';
@@ -41,7 +43,7 @@ const App = {
 
   setup: null,
 
-  STUDIOS: { vehicles: () => VehicleStudio, clothing: () => ClothingStudio, mlo: () => MloStudio, anim: () => AnimStudio, prop: () => PropStudio, weapon: () => WeaponStudio, animal: () => AnimalStudio, wheel: () => WheelStudio, island: () => IslandStudio, tattoo: () => TattooStudio, hair: () => HairStudio, check: () => ServerCheck },
+  STUDIOS: { vehicles: () => VehicleStudio, clothing: () => ClothingStudio, mlo: () => MloStudio, anim: () => AnimStudio, prop: () => PropStudio, weapon: () => WeaponStudio, animal: () => AnimalStudio, wheel: () => WheelStudio, island: () => IslandStudio, tattoo: () => TattooStudio, hair: () => HairStudio, map: () => MapStudio, ped: () => PedStudio, check: () => ServerCheck },
   anyDirty() { return Object.values(this.STUDIOS).some((s) => s().dirty); },
   /** Punkt in der Leiste bei Bereichen mit Änderungen, die noch nicht exportiert sind */
   markDirty() { for (const [k, s] of Object.entries(this.STUDIOS)) document.querySelector(`#rail [data-goto="${k}"]`).classList.toggle('dirty', !!s().dirty); },
@@ -152,6 +154,8 @@ const App = {
         h('div.section', h('div.section-head', h('h3', 'Server (SFTP / FTP)')), h('p.muted.small', 'Server für Import und Export per SFTP, FTP oder FTPS (z. B. dein FiveM-Server).'), h('button.btn.small', { onclick: () => Sftp.manage() }, '🌐 Server verwalten')),
         h('div.section', h('div.section-head', h('h3', 'Updates')), updBox,
           h('p.muted.small', 'Updates werden beim Start automatisch gesucht und im Hintergrund geladen.')),
+        h('div.section', h('div.section-head', h('h3', 'Hilfe')), h('p.muted.small', 'Etwas funktioniert nicht? Der Bericht enthält die letzten Fehler, ohne deine Zugangsdaten.'),
+          h('button.btn.small', { onclick: () => Report.open() }, '🐞 Fehler melden')),
       ),
       buttons: [
         { label: 'Abbrechen' },
@@ -213,10 +217,11 @@ document.addEventListener('click', (e) => {
   const go = e.target.closest('[data-goto]');
   if (go && !go.disabled && go.dataset.goto !== App.view) App.go(go.dataset.goto);
   const sf = e.target.closest('[data-sftp-open]');
-  if (sf) Sftp.importTo({ vehicles: VehicleStudio, clothing: ClothingStudio, mlo: MloStudio, anim: AnimStudio, prop: PropStudio, weapon: WeaponStudio, animal: AnimalStudio, wheel: WheelStudio, island: IslandStudio, tattoo: TattooStudio, hair: HairStudio }[sf.dataset.sftpOpen], false);
+  if (sf) Sftp.importTo({ vehicles: VehicleStudio, clothing: ClothingStudio, mlo: MloStudio, anim: AnimStudio, prop: PropStudio, weapon: WeaponStudio, animal: AnimalStudio, wheel: WheelStudio, island: IslandStudio, tattoo: TattooStudio, hair: HairStudio, map: MapStudio, ped: PedStudio }[sf.dataset.sftpOpen], false);
   const act = e.target.closest('[data-action="settings"]');
   if (act) App.openSettings();
   if (e.target.closest('[data-action="update"]')) checkUpdateNow();
+  if (e.target.closest('[data-action="report"]')) Report.open();
 });
 
 /** Knopf „Update prüfen“ in der Kopfleiste: sucht sofort; fertig geladenes Update kann direkt installiert werden. */
@@ -249,6 +254,8 @@ window.addEventListener('drop', (e) => e.preventDefault());
   IslandStudio.init();
   TattooStudio.init();
   HairStudio.init();
+  MapStudio.init();
+  PedStudio.init();
   ServerCheck.init();
   App.go(info ? info.startView : 'start');
   setInterval(() => { if (!document.hidden) App.markDirty(); }, 1000);

@@ -476,6 +476,10 @@ const WeaponStudio = (() => {
         hasHi ? h(`button.btn.small${S.view === 'main' ? '.primary' : ''}`, { onclick: () => { S.view = 'main'; render(true); } }, '🔫 Normal') : null,
         hasHi ? h(`button.btn.small${S.view === 'hi' ? '.primary' : ''}`, { onclick: () => { S.view = 'hi'; render(true); } }, '🔎 Hochdetail') : null,
         h('button.btn.small', { onclick: () => window.Viewer3D && window.Viewer3D.resetView() }, '⟲ Ansicht'),
+        IconShot.button(() => ({
+          items: S.model.models.map((x) => ({ name: x.name || base(x.file).replace(/\.[^.]+$/, ''), label: x.name || base(x.file), main: { file: x.hi || x.file, ytds: x.ytds } })), index: S.model.models.indexOf(mdl),
+          dir: [0, 0.05, 1], views: [['Seite', [0, 0.05, 1]], ['Andere Seite', [0, 0.05, -1]], ['Schräg', [0.5, 0.25, 1]]], onClose: () => { if (App.view === 'weapon') render(true); },
+        })),
         h('span.viewer-hint', 'Drehen: linke Maustaste · Verschieben: rechte · Zoomen: Mausrad')));
     viewer._start = async (el) => {
       const my = ++token;

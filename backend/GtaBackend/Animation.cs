@@ -642,8 +642,17 @@ public static class Animations
 
     // ------------------------------------------------------------------ FiveM-Export
 
-    public static object Export(string sessionDir, string outDir, string resourceName, bool testCommand)
+    /// <summary>Gegenstand, den die Figur bei einem Clip hält. rot in Drehreihenfolge 2.</summary>
+    class Hold { public string Dict { get; set; } public string Clip { get; set; } public string Model { get; set; } public int Bone { get; set; } public float[] Pos { get; set; } public float[] Rot { get; set; } public bool Own { get; set; } }
+
+    static string HoldLua(Hold h) => $"    ['{Lua(h.Dict)}|{Lua(h.Clip)}'] = {{ model = '{Lua(h.Model)}', bone = {h.Bone}, pos = vector3({Nums(h.Pos)}), rot = vector3({Nums(h.Rot)}) }},";
+    static string Nums(float[] v) => string.Join(", ", v.Select(x => Fin(x).ToString("0.0###", Inv)));
+    static string Lua(string s) => (s ?? "").Replace("\\", "\\\\").Replace("'", "\\'").Replace("\n", " ");
+
+    public static object Export(string sessionDir, string outDir, string resourceName, bool testCommand, string holdsJson = null)
     {
+        var holds = string.IsNullOrWhiteSpace(holdsJson) ? new() : (System.Text.Json.JsonSerializer.Deserialize<List<Hold>>(holdsJson, Program.JsonOpts) ?? new())
+            .Where(h => h.Pos?.Length == 3 && h.Rot?.Length == 3 && !string.IsNullOrWhiteSpace(h.Model)).ToList();
         var safe = ExportMerge.ResName(string.IsNullOrWhiteSpace(resourceName) ? "animationen" : resourceName);
         var root = Path.Combine(outDir, safe);
         if (Directory.Exists(root)) Directory.Delete(root, true);
@@ -684,7 +693,7 @@ public static class Animations
         {
             fx.AppendLine();
             fx.AppendLine("client_script 'client.lua'");
-            File.WriteAllText(Path.Combine(root, "client.lua"), TestLua, new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(root, "client.lua"), TestLua.Replace("    --GEGENSTAENDE", string.Join("\n", holds.Select(HoldLua))), new UTF8Encoding(false));
         }
         File.WriteAllText(Path.Combine(root, "fxmanifest.lua"), fx.ToString(), new UTF8Encoding(false));
 
@@ -707,6 +716,13 @@ public static class Animations
             readme.AppendLine("  /animstop                    beendet sie");
             readme.AppendLine();
         }
+        if (holds.Count > 0)
+        {
+            readme.AppendLine("Gegenstand in der Hand (für AttachEntityToEntity, Drehreihenfolge 2):");
+            foreach (var h in holds) readme.AppendLine($"  {h.Dict} / {h.Clip}: {h.Model}, Knochen {h.Bone}, Lage {Nums(h.Pos)}, Drehung {Nums(h.Rot)}");
+            readme.AppendLine();
+            foreach (var m in holds.Where(h => h.Own).Select(h => h.Model).Distinct()) warnings.Add($"„{m}“ ist ein eigenes Objekt. Es muss als eigene Resource auf dem Server laufen (Prop Studio → Exportieren).");
+        }
         readme.AppendLine("Enthaltene Animationen (<datei> und darunter <clip> mit Länge):");
         readme.Append(list);
         File.WriteAllText(Path.Combine(root, "LIESMICH.txt"), readme.ToString(), new UTF8Encoding(true));
@@ -717,6 +733,31 @@ public static class Animations
 -- Test-Befehle (erstellt mit dem GTA Tool)
 --   /animtest <datei> <clip>   spielt die Animation in Schleife ab
 --   /animstop                  beendet sie
+
+-- Gegenstände, die beim Abspielen in die Hand kommen
+local HALTEN = {
+    --GEGENSTAENDE
+}
+local gegenstand
+
+local function weg()
+    if gegenstand and DoesEntityExist(gegenstand) then DeleteEntity(gegenstand) end
+    gegenstand = nil
+end
+
+local function nimm(h)
+    local model = joaat(h.model)
+    if not IsModelInCdimage(model) then
+        print(('Das Objekt „%s“ gibt es auf diesem Server nicht.'):format(h.model))
+        return
+    end
+    RequestModel(model)
+    while not HasModelLoaded(model) do Wait(10) end
+    local ped = PlayerPedId()
+    gegenstand = CreateObject(model, GetEntityCoords(ped), true, true, false)
+    AttachEntityToEntity(gegenstand, ped, GetPedBoneIndex(ped, h.bone), h.pos.x, h.pos.y, h.pos.z, h.rot.x, h.rot.y, h.rot.z, true, true, false, true, 2, true)
+    SetModelAsNoLongerNeeded(model)
+end
 
 RegisterCommand('animtest', function(_, args)
     local dict, clip = args[1], args[2]
@@ -733,12 +774,19 @@ RegisterCommand('animtest', function(_, args)
         end
         Wait(10)
     end
+    weg()
+    if HALTEN[dict .. '|' .. clip] then nimm(HALTEN[dict .. '|' .. clip]) end
     TaskPlayAnim(PlayerPedId(), dict, clip, 8.0, -8.0, -1, 1, 0, false, false, false)
     RemoveAnimDict(dict)
 end, false)
 
 RegisterCommand('animstop', function()
     ClearPedTasks(PlayerPedId())
+    weg()
 end, false)
+
+AddEventHandler('onResourceStop', function(name)
+    if name == GetCurrentResourceName() then weg() end
+end)
 """;
 }

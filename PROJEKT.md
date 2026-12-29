@@ -795,3 +795,54 @@ danach 3D-Editor im Tool, GLB/FBX-Import/Export (Sollumz-Ersatz), neues Prop/MLO
   - `vehicle.sirenMarkers` gibt es nicht mehr, die Vorschau zeichnet `Viewer3D.lampShow` mit `tick`.
 - Achtung beim Testen: Blender-Bilder der Vorschau-GLB ignorieren die Transparenz auf dem Lack. Aufdrucke immer in der App ansehen.
 - Getestet: 133 Original-Autos mit neuem Folien-Platz, Logo-Suche an 256 Autos, alle 12 Blinkmuster an 7 Einsatzwagen geschrieben und zurückgelesen, Export, Abläufe in der App mit echten Klicks. **Im Spiel noch nicht getestet.**
+
+### Stand 28.12.2026 (14) – Vehicle Studio: Lackierbar machen, ohne Folie fahren (Version 0.15.0)
+- Wunsch Nutzer: Autos ohne Lack lackierbar machen und jedes Fahrzeug auch ohne Folie fahren können.
+- [x] **Lackierbar machen** (`Paintwork.cs`, `paintwork.js`, `paintwork.info/apply`): Ob eine Fläche die Wagenfarbe annimmt, steht in `matDiffuseColor`: (2, n, n) = Farbe Nummer n (1 Haupt-, 2 Zweitfarbe, 4 Felgen, 5 keine, 6 Innenraum, 7 Armaturen), alles andere ist eine feste Farbe. An 157 Original-Fahrzeugen geprüft.
+  - Der Anteil wird gemessen, indem das Auto von fünf Seiten „fotografiert“ wird. Arten: `paint`, `print` (Farbe + festes Muster), `covered` (Textur verdeckt die Farbe), `fixed`, `none`.
+  - Umstellen: `vehicle_paint1` (mit Folie `vehicle_paint3`), Farbtextur `vehicle_generic_smallspecmap` (4×4 weiß, liegt in GTAs `vehshare`), alle Detailstufen und Tuningteile. Räder behalten ihr altes Material (`Detach`).
+  - Bisheriges Aussehen wird Folie 1, dazu eine leere Folie. Nimmt die Fläche schon Farbe an, wird das Bild so umgerechnet, dass die Wagenfarbe darunter wählbar bleibt (`Film`).
+- [x] **Ohne Folie fahren** (`Livery.Blank`, `Livery.Spawn`): durchsichtige Folie; Start-Folie steht in der `carvariations.meta` bei jeder Farbe unter `liveries`.
+  - Wichtig: GTA-Streifenwagen haben ihr Schwarz-Weiß **nicht** in der Folie, sondern in der Lacktextur. Die Folien sind nur die Dachnummern. `MakeSlot` mit `variants` setzt deshalb jede Folie als Muster + Nummer in einer gemeinsamen Aufteilung neu zusammen (ab 3 Folien 1024 px, sonst wird die .ytd zu groß).
+- [x] Vorschau genauer: Lacktextur wird mit der Farbe malgenommen (kommt über den Platz `emissiveTexture` in der GLB), feste Farben und Türkanten stimmen, Schriften und Embleme liegen über der Folie.
+- [x] Übertragen auf eine neue Aufteilung: Die äußerste Fläche gewinnt, beide Detailstufen malen mit. Vorher fehlten Schriften, und an Kanten blitzte Lack durch.
+- [x] **Einzelnes aus Packs laden** (`PackPick.cs`, `packpick.js`; Vehicle und Clothing Studio): Packs werden erst in einen Auswahl-Ordner gelesen (`stageOpen` in `main.js`). Ab zwei Teilen fragt das Tool: ganzes Pack oder Auswahl, mit Suche und 3D-Vorschau. Abbrechen lässt Offenes unberührt.
+  - Entfernt wird nur, was eindeutig zu nicht gewählten Autos gehört (Modelle, Texturen, Metas, Tuning-Kits, Blaulicht-Muster, Sounds). Gemeinsam Benutztes bleibt.
+  - Dazuladen (`Merge`): Viele Packs haben **eine** gemeinsame `vehicles.meta`. Einträge werden deshalb einzeln zusammengeführt, nie ganze Dateien ersetzt. Offene Autos behalten ihre Änderungen, ein erneut geladenes Auto ersetzt nur sich selbst. Einzelne Dateien (neue `handling.meta`, `.ytd`) ersetzen die offene Fassung.
+  - Getestet: 1 eigenes Pack mit gemeinsamen Metas, 4 GTA-DLCs, 2 Kleidungspacks; Autos einzeln und nacheinander geladen und mit dem ganzen Pack verglichen.
+  - Eine Auswahl stellt **keine** Original-Resource wieder her (`DropOriginal`). Sonst hieße der Export wie das Pack und würde es auf dem Server ersetzen. Zusätzliche Skripte fehlen dann, das Tool sagt es.
+- Testhilfe: `debug.unpaint` macht aus einem GTA-Auto eins ohne Lack.
+- Getestet: Erkennung an 128 Original-Autos, Umstellen an 13 nachgestellten und 8 echten Fällen, leere Folie und Start-Folie an 32 Autos, feste Muster an 12 von 62 Autos, Bildvergleich vorher/nachher, Abläufe in der App mit echten Klicks. **Im Spiel noch nicht getestet**, gekaufte Addon-Autos ebenfalls nicht.
+
+### Stand 28.12.2026 (15) – Ped Studio, Map Studio, Tuning-Menü, Detailstufen, Bilder und mehr (Version 0.15.0)
+- Wunsch Nutzer (Auswahl aus einer Liste): Map-Editor für draußen, eigene Tuningteile, eigene Peds, Texturen beim Export verkleinern, Icons, Fehler melden, Animation mit Gegenstand, Felgen am Auto, Detailstufen.
+- [x] **Ped Studio** (`Peds.cs`, `peds.js`, `ped.*`; Kachel „Figuren“ oder `--ped-studio`, Sitzung `sessions.ped`)
+  - Verzeichnis aller 1.070 GTA-Figuren in `gta-figuren.json` (userData, einmalig ~10 s), Bilder in `gta-figuren-bild`. Figuren liegen in GTA in **einem Stück** (`name.ydd`) oder in **Einzelteilen** (`name/head_000_r.ydd` → `neu^head_000_r.ydd`, `IsStreamedGfx = true`). Hüte und Brillen: `name_p.*`, in der peds.meta `PropsName`.
+  - **Wichtig:** In den Binärdateien (`peds.ymt`) stehen viele Namen nur als Prüfsumme. Eine peds.meta mit `hash_…` kann das Spiel nicht lesen. `Clear` sucht den Klartext in Textdateien und Dateinamen des Spiels. Bei 232 Figuren bleibt etwas offen (meist die Stimme), das ersetzt `FillOpen` durch die Angabe einer ähnlichen Figur, und das Tool sagt es.
+  - Aussehen und feste NPCs stehen in `figuren.json` und bleiben beim Wiederöffnen erhalten. `gta_tool_npcs.lua` stellt NPCs nur in der Nähe auf (80 m). Test-Befehle: `/figur`, `/figurweg`, `/ichbin`, `/figurhier` (gibt den Platz zum Einfügen aus).
+  - Nicht enthalten: Form der Figur in Blender ändern, eigenes 3D-Modell als Figur.
+- [x] **Map Studio** (`MapEdit.cs`, `mapedit.js`, `mapobjects.js`; Kachel „Karte“ oder `--map-studio`, Sitzung `sessions.map`): Objekte in Weltkoordinaten, echte GTA-Umgebung, eigene Modelle, Reihen, Ausblenden (`CreateModelHide`, Radius richtet sich nach dem nächsten gleichen Objekt). Neue Objekte im Umkreis von 400 m kommen in eine offene Karte, sonst in `<resource>_karte.ymap`. Gesperrt: Karten von Rockstar, Innenräume, Karten mit LOD-Baum.
+- [x] **Tuning-Menü** (`Tuning.cs`, `tuningmenu.js`): benennen, sortieren, entfernen, eigene Teile einbauen und platzieren.
+- [x] **Detailstufen** (`Lods.cs`, `lods.js`): Quadrik-Vereinfachung ohne neue Punkte, deshalb bleiben UV, Normalen und Gewichte gleich. Vorbild sind die Originaldateien.
+- [x] **Bilder** (`iconshot.js`), **Gegenstand in der Hand** (`handprop.js`), **Felge am Auto** (`wheels.js`), **Texturen beim Export verkleinern** (`ServerFix.Big/ShrinkExport`, arbeitet nur am Export), **Fehler melden** (`app/report.js`, `report.js`; ohne Namen, Pfade und Zugangsdaten, nichts geht von selbst raus).
+- [x] Fehler behoben: Im Tool vergebene Namen gingen verloren, wenn eine geöffnete Resource wieder exportiert wurde. Sie stehen jetzt in `client/gta_tool_namen.lua` (`VehicleConvert.WriteNames`).
+- Getestet: Figuren in einem Stück und in Einzelteilen (erstellen, einkleiden, bemalen, umbenennen, exportieren, wieder öffnen), Figuren ohne peds.meta, Karte mit eigenen Modellen, Namen über zwei Export-Runden, Detailstufen für Auto, Kleidung, Prop und Interior, die fertige Fassung in `win-unpacked` mit allen Seiten. **Im Spiel noch nicht getestet.** Offen: SFTP-Upload mit Verkleinern.
+
+### Stand 28.12.2026 (16) – Autopacks auf dem Server: ein Auto wählen, zurück ins Pack (Version 0.15.0)
+- Wunsch Nutzer: Bei einem großen Autopack auf dem Server nicht erst alles laden, sondern das Auto wählen. Beim Export soll es im selben Pack wieder überschrieben werden.
+- [x] **Auswahl vor dem Laden** (`ServerPack.cs`, `app/serverpack.js`, `packpick.js`; nur Vehicle Studio): Geholt werden zuerst nur die Dateiliste, die fxmanifest.lua, die `vehicles.meta` und die Namen. Das Backend sagt über `need`, welche Dateien noch fehlen, bis alles für das gewählte Auto da ist. Vorschau erst auf Knopfdruck. „Ganzes Pack laden“ gibt es weiter.
+- [x] **Zurück ins Pack**: `serverpack.json` in der Sitzung merkt sich, woher jede Datei kommt und wie sie beim Laden aussah. Der Export vergleicht damit und lädt nur Geändertes hoch.
+  - **Wichtig:** Gemeinsame Metas werden nie ganz ersetzt. Die Einträge des Autos kommen einzeln in die frisch vom Server geholte Fassung.
+  - Tuning-, Blaulicht- und Licht-Nummern, die ein nicht geladenes Auto schon benutzt, bekommen eine freie Nummer (`FixNumbers`).
+  - Vorher wird alles Betroffene gesichert (`<Pack>_teil_<Datum>` in `server-sicherungen`). Dateien, die andere Autos brauchen, werden nicht gelöscht. Der Pack-Name ist für „Als eigene Resource“ gesperrt.
+  - Dafür gibt es `sftp.overlay`. `sftp.upload` darf man hier **nicht** nehmen: Es löscht Dateien, die aus einem früheren Import bekannt sind und jetzt fehlen, also den Rest des Packs.
+- [x] **Herunterladen schneller, alle Studios**: mehrere Dateien gleichzeitig (höchstens 12 kleine oder 3 große). Testpack mit 359 Dateien: 9 statt 47 Sekunden. FTP lädt weiter nacheinander.
+- [x] Verknüpfungen (Symlinks) auf dem Server werden aufgelöst, auch Ordner. Hinter einem verknüpften Ordner wird beim Hochladen nichts gelöscht.
+- [x] Fehler behoben: Metas mit doppeltem Ende (`</CHandlingDataMgr></CHandlingDataMgr>`) galten als kaputt. In einem gekauften Pack betraf das 29 von 34 `handling.meta`. `MetaData.ParseXml` liest jetzt wie GTA nur bis zum Ende des ersten Blocks.
+- Getestet mit eigenem Test-Server (SFTP und FTP): eigene Metas je Auto, gemeinsame Metas, 4.979 Dateien, mehrere Resources, Kopie eines gekauften Packs mit 34 Autos, Abbruch beim Hochladen, Änderung durch andere in der Zwischenzeit. Danach jeweils alle Dateien des Packs verglichen. **Noch nicht getestet:** echter Server, im Spiel.
+- Offen: Kleidungspacks vom Server werden weiter erst ganz geladen. Packs vom PC werden als eigene Resource exportiert.
+
+### Stand 29.12.2026 (17) – „Gebäude begehbar machen“: Karte war leer (Version 0.15.0)
+- [x] Fehler behoben (seit 0.13.0): In `walkin.js` gab es im Zustand `st` zweimal `view` (Kartenausschnitt und 3D/Grundriss). Die Kamera bekam keine Position, Karte und Punkte blieben unsichtbar. Der Kartenausschnitt heißt jetzt `place`.
+- [x] Alle JS-Dateien auf doppelte Schlüssel in Objekten geprüft: keine weiteren.
+- Getestet: Karte öffnen, Punkt anklicken, Tür in 3D, „Andere Stelle wählen“ zurück zur Karte.

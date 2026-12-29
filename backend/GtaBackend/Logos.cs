@@ -34,7 +34,7 @@ public static class Logos
         public string Mesh { get; set; }      // Dreiecke zum Markieren (float32, base64)
     }
 
-    class Geo
+    internal class Geo
     {
         public DrawableGeometry G; public string Tag, Key, Tex; public bool Auto, Badge, High, Paint; public Matrix Local; public List<Matrix> Places; public ShaderFX Shader;
     }
@@ -43,7 +43,7 @@ public static class Logos
 
     // ------------------------------------------------------------------ Modell lesen
 
-    static YftFile Load(string sessionDir, string file)
+    internal static YftFile Load(string sessionDir, string file)
     {
         if (Session.IsEncrypted(Path.GetDirectoryName(file)!, Path.GetFileName(file))) throw new UserError($"{Path.GetFileName(file)} ist verschlüsselt (Escrow) und kann nicht bearbeitet werden.");
         var y = new YftFile(); y.Load(File.ReadAllBytes(file));
@@ -58,7 +58,7 @@ public static class Logos
         return null;
     }
 
-    static List<Geo> Geos(YftFile yft)
+    internal static List<Geo> Geos(YftFile yft)
     {
         var res = new List<Geo>();
         void Add(DrawableBase d, string tag, Matrix[] pose, List<Matrix> places)
@@ -87,7 +87,7 @@ public static class Logos
         return res;
     }
 
-    static Vector3[] Points(Geo geo)
+    internal static Vector3[] Points(Geo geo)
     {
         var vd = geo.G.VertexData; var res = new Vector3[vd.VertexCount];
         for (int i = 0; i < res.Length; i++) { var p = Model3D.Read(vd, i, 0); res[i] = Vector3.TransformCoordinate(new Vector3(p.X, p.Y, p.Z), geo.Local); }
@@ -161,7 +161,7 @@ public static class Logos
             Triangles = g.Sum(c => c.Tris.Count), Mesh = Convert.ToBase64String(bytes) };
     }
 
-    static (string main, string hi) Files(string sessionDir, string model)
+    internal static (string main, string hi) Files(string sessionDir, string model)
     {
         var f = Path.Combine(sessionDir, "stream", model.ToLowerInvariant() + ".yft"); var h = Path.Combine(sessionDir, "stream", model.ToLowerInvariant() + "_hi.yft");
         if (!File.Exists(f)) throw new UserError($"{model}.yft wurde nicht gefunden.");

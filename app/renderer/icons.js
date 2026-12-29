@@ -4,6 +4,8 @@
 
 const Icons = (() => {
   const SVG = {
+    'camera': '<path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/><circle cx="12" cy="13" r="3"/>',
+    'bug': '<path d="M12 20v-9"/><path d="M14 7a4 4 0 0 1 4 4v3a6 6 0 0 1-12 0v-3a4 4 0 0 1 4-4z"/><path d="M14.12 3.88 16 2"/><path d="M21 21a4 4 0 0 0-3.81-4"/><path d="M21 5a4 4 0 0 1-3.55 3.97"/><path d="M22 13h-4"/><path d="M3 21a4 4 0 0 1 3.81-4"/><path d="M3 5a4 4 0 0 0 3.55 3.97"/><path d="M6 13H2"/><path d="m8 2 1.88 1.88"/><path d="M9 7.13V6a3 3 0 1 1 6 0v1.13"/>',
     'scissors-line-dashed': '<path d="M5.42 9.42 8 12"/><circle cx="4" cy="8" r="2"/><path d="m14 6-8.58 8.58"/><circle cx="4" cy="16" r="2"/><path d="M10.8 14.8 14 18"/><path d="M16 12h-2"/><path d="M22 12h-2"/>',
     'stethoscope': '<path d="M11 2v2"/><path d="M5 2v2"/><path d="M5 3H4a2 2 0 0 0-2 2v4a6 6 0 0 0 12 0V5a2 2 0 0 0-2-2h-1"/><path d="M8 15a6 6 0 0 0 12 0v-3"/><circle cx="20" cy="10" r="2"/>',
     'user-round': '<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
@@ -164,7 +166,7 @@ const Icons = (() => {
     '🎯': 'crosshair', '✏': 'pencil', '▶': 'play', '⏸': 'pause', '⏮': 'skip-back', '👕': 'shirt', '🔫': 'swords',
     '⧉': 'copy', '🔧': 'wrench', '🐕': 'paw-print', '🐦': 'bird', '🐟': 'fish', '🐒': 'paw-print', '🦌': 'paw-print',
     '🔁': 'repeat', '🛋': 'sofa', '📜': 'scroll-text', '👨': 'mars', '👩': 'venus', '⚧': 'venus-and-mars',
-    '🧾': 'receipt-text', '📐': 'triangle-right', '🚗': 'car-front', '🚙': 'car-front', '🛞': 'loader-pinwheel',
+    '👤': 'user-round', '🧾': 'receipt-text', '📐': 'triangle-right', '🚗': 'car-front', '🚙': 'car-front', '🛞': 'loader-pinwheel',
     '🏠': 'house', '🏚': 'house', '🏢': 'building-2', '🚐': 'caravan', '⏱': 'timer', '🖌': 'paintbrush',
     '🕺': 'person-standing', '🧍': 'person-standing', '🚶': 'footprints', '🏃': 'activity', '🕸': 'waypoints',
     '↶': 'undo-2', '↷': 'redo-2', '↩': 'undo-2', '🎲': 'dices', '✋': 'hand', '📝': 'file-pen', '🔊': 'volume-2',
@@ -176,7 +178,7 @@ const Icons = (() => {
     '🎩': 'glasses', '🛢': 'cylinder', '💊': 'pill', '⤢': 'scaling', '⛶': 'maximize', '⌨': 'keyboard', '🖥': 'monitor',
     '💻': 'laptop', '🔑': 'key-round', '🗝': 'key-round', '🔌': 'plug', '🔩': 'bolt', '🪨': 'gem', '⛰': 'mountain',
     '🔳': 'grid-3x3', '🟪': 'layers', '🌑': 'moon', '🎵': 'music', '🔦': 'flashlight', '🚀': 'rocket', '🚲': 'bike',
-    '🔘': 'circle-dot', '🐎': 'paw-print',
+    '🔘': 'circle-dot', '🐎': 'paw-print', '🐞': 'bug', '📷': 'camera', '🪜': 'layers',
   };
   const FIND = new RegExp(`(${Object.keys(MAP).join('|')})\\uFE0F?`, 'gu');
   const SKIP = new Set(['OPTION', 'SELECT', 'TEXTAREA', 'SCRIPT', 'STYLE', 'PRE', 'CODE', 'TITLE']);

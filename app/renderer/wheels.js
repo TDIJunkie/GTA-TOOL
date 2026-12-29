@@ -5,7 +5,7 @@ const WheelStudio = (() => {
   const { h, call, toast, modal, base, kb } = UI;
   const G = () => window.WheelGen, F = 18;
 
-  const S = { model: null, sel: null, dirty: false, tab: 'felge', paint: '#aeb4bc', spin: false, blender: {}, catalog: null, shown: null, item: 0 };
+  const S = { model: null, sel: null, dirty: false, tab: 'felge', paint: '#aeb4bc', spin: false, blender: {}, catalog: null, shown: null, item: 0, car: null, carPaint: '#2b3442' };
   const eds = new Map();        // Name → { r: Regler, src, parts3d, images, past, next, built }
   const $ = (id) => document.getElementById(id);
   const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -417,14 +417,68 @@ const WheelStudio = (() => {
       const box = document.querySelector('#rs-content .viewer'), ed = eds.get(S.sel);
       if (!box || !ed || !window.Viewer3D) return;
       try {
-        const keep = !first && S.shown === S.sel, o = mesh(ed, S.sel);
-        window.Viewer3D.loadObject(o, { keepCamera: keep, dir: LOOK });
-        S.shown = S.sel; ed.radius = o.userData.radius;
+        const key = `${S.sel}|${S.car ? S.car.key : ''}`, keep = !first && S.shown === key, o = mesh(ed, S.sel);
+        window.Viewer3D.loadObject(S.car ? onCar(o) : o, { keepCamera: keep, dir: S.car ? CAR_LOOK : LOOK });
+        S.shown = key; ed.radius = o.userData.radius;
         box.querySelector('.viewer-status').textContent = `${Math.round(o.userData.tris).toLocaleString('de-DE')} Dreiecke`;
       } catch (e) { box.querySelector('.viewer-status').textContent = e.message; console.error(e); }
     });
   }
   const look = (x, y, z) => window.Viewer3D && window.Viewer3D.view(x, y, z);
+
+  // ---------------------------------------------------------------- Felge am Auto
+
+  const CAR_LOOK = [-0.8, 0.28, -0.75];
+  /** Auto (ohne Räder) und die Felge an jedem Radplatz. Durchmesser und Breite richten sich nach dem Originalrad. */
+  function onCar(wheel) {
+    const { THREE } = window.Viewer3D.core(), root = new THREE.Group();
+    S.car.model.removeFromParent();   // bleibt beim Neuzeichnen erhalten, nur die Felge wird neu gebaut
+    root.add(S.car.model);
+    S.car.wheels.forEach((w, i) => {
+      const o = i ? wheel.clone() : wheel, g = new THREE.Group();
+      g.add(o); g.scale.set(w.width * 2, w.radius * 2, w.radius * 2);
+      g.position.set(w.pos[0], w.pos[2], -w.pos[1]);
+      if (w.right) g.rotation.z = Math.PI;   // rechte Seite: Außenseite nach außen
+      root.add(g);
+    });
+    return root;
+  }
+  function nearWheel() {
+    const V = window.Viewer3D, c = V && V.core(), w = S.car && S.car.wheels.find((x) => !x.right && x.pos[1] > 0) || S.car.wheels[0];
+    if (!c || !c.main) return;
+    const p = new c.THREE.Vector3(w.pos[0], w.pos[2], -w.pos[1]).add(c.main.position);
+    c.controls.target.copy(p); c.camera.position.copy(p).add(new c.THREE.Vector3(-1.5, 0.25, -0.75)); c.controls.minDistance = 0.3; c.controls.update(); c.invalidate();
+  }
+  async function setCar(c) {
+    if (!c) { S.car = null; S.shown = null; render(); return; }
+    const r = await call('wheel:car', c.gta ? { gta: c.gta } : { file: c.file, ytds: c.ytds }, { busyText: 'Auto wird geladen …' });
+    if (!r) return;
+    const V = await viewer3d();
+    V.setPaint(S.carPaint);
+    S.car = { key: c.gta || c.file, label: c.label, model: await V.modelFrom(r.glb), wheels: r.wheels };
+    S.shown = null; render();
+  }
+  /** Auto wählen: zuerst die im Vehicle Studio geöffneten, dann alle GTA-Fahrzeuge */
+  async function carDialog() {
+    const mine = VehicleStudio.cars.filter((v) => v.file && !v.encrypted);
+    let all = [];
+    if (App.keys.loaded) {
+      let r = await call('gtaVehicles:list', {}, { quiet: true });
+      if (r && !r.built) r = await call('gtaVehicles:list', { build: true }, { busyText: 'GTA-Fahrzeuge werden eingelesen (einmalig, etwa 10–20 Sekunden) …' });
+      all = (r && r.vehicles) || [];
+    }
+    if (!mine.length && !all.length) { toast('Dafür wird GTA V gebraucht oder ein Auto, das im Vehicle Studio geöffnet ist.', 'warn', 8000); return; }
+    const search = h('input', { type: 'text', placeholder: 'Name, Marke oder Spawn-Name, z. B. Sultan …', oninput: () => fill() }), list = h('div.gta-list');
+    const row = (name, sub, pick) => h('button.gta-row', { onclick: () => { m.close(); setCar(pick); } }, h('div.grow', h('div.name', name), h('div.muted.small', sub)));
+    const fill = () => {
+      const q = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean), hit = (t) => q.every((w) => t.toLowerCase().includes(w));
+      const a = mine.filter((v) => hit(`${v.displayName} ${v.model}`)), b = all.filter((v) => !/^(Boote|Flugzeuge|Hubschrauber|Züge|Boats|Planes|Helicopters|Trains)$/i.test(v.group || '') && hit(`${v.name} ${v.make || ''} ${v.model}`));
+      list.replaceChildren(...a.map((v) => row(v.displayName, `${v.model} · im Vehicle Studio geöffnet`, { file: v.hiFile || v.file, ytds: v.ytds, label: v.displayName })),
+        ...b.slice(0, 200).map((v) => row(v.make ? `${v.make} ${v.name}` : v.name, `${v.model} · ${v.group || '–'}`, { gta: v.model, label: v.name })), a.length + b.length ? '' : h('p.muted', 'Nichts gefunden.'));
+    };
+    const m = modal({ title: '🚗 Felge am Auto ansehen', body: h('div', h('p.muted', 'Nur zum Ansehen. An der Felge und am Auto ändert sich nichts.'), search, h('div', { style: { height: '10px' } }), list), buttons: [{ label: 'Abbrechen' }] });
+    fill(); search.focus();
+  }
   let turning = 0;
   function spin() {
     cancelAnimationFrame(turning);
@@ -539,11 +593,17 @@ const WheelStudio = (() => {
     if (w.encrypted) { c.replaceChildren(head, h('div.notice.warn', 'Diese Felge ist verschlüsselt (Escrow). Sie bleibt im Paket, lässt sich aber nicht ansehen oder ändern.')); return; }
     const viewer = h('div.viewer', h('div.viewer-status', 'Felge wird geladen …'));
     const color = h('input', { type: 'color', value: S.paint, title: 'Nur für die Vorschau – im Spiel gilt die Felgenfarbe aus der Werkstatt', oninput: () => { S.paint = color.value; redraw(); } });
-    const bar = h('div.wheel-bar',
+    const carBtn = S.car ? [h('button.btn.small.primary', { title: 'Anderes Auto wählen', onclick: carDialog }, `🚗 ${S.car.label}`), h('button.btn.small', { title: 'Wieder nur die Felge zeigen', onclick: () => setCar(null) }, '✕')]
+      : [h('button.btn.small', { title: 'Zeigt die Felge an einem Auto deiner Wahl', onclick: carDialog }, '🚗 Am Auto')];
+    const carColor = h('input', { type: 'color', value: S.carPaint, title: 'Lackfarbe des Autos (nur Vorschau)', oninput: () => { S.carPaint = carColor.value; window.Viewer3D.setPaint(S.carPaint); } });
+    const bar = h('div.wheel-bar', carBtn, S.car ? [
+      h('button.btn.small', { onclick: () => look(...CAR_LOOK) }, 'Schräg'), h('button.btn.small', { onclick: () => look(-1, 0.06, 0) }, 'Seite'), h('button.btn.small', { onclick: () => look(-0.5, 0.25, 0.9) }, 'Hinten'), h('button.btn.small', { onclick: nearWheel }, 'Nah am Rad'),
+      h('button.btn.small', { onclick: (e) => { S.spin = !S.spin; e.target.classList.toggle('primary', S.spin); spin(); } }, '⟳ Drehen'), h('label.row.gap-s.small', color, 'Felge'), h('label.row.gap-s.small', carColor, 'Auto'),
+    ] : [
       h('button.btn.small', { onclick: () => look(...LOOK) }, 'Schräg'), h('button.btn.small', { onclick: () => look(-1, 0.02, 0) }, 'Vorne'),
       h('button.btn.small', { onclick: () => look(-0.12, 0.25, 1) }, 'Lauffläche'), h('button.btn.small', { onclick: () => look(1, 0.12, 0.35) }, 'Rückseite'),
       h('button.btn.small', { onclick: (e) => { S.spin = !S.spin; e.target.classList.toggle('primary', S.spin); spin(); } }, '⟳ Drehen'),
-      h('label.row.gap-s.small', color, 'Lackfarbe'), h('div.spacer'),
+      h('label.row.gap-s.small', color, 'Lackfarbe')], h('div.spacer'),
       h('button.btn.small', { id: 'rs-undo', title: 'Rückgängig (Strg+Z)', onclick: () => undo(-1) }, '↶'), h('button.btn.small', { id: 'rs-redo', title: 'Wiederholen (Strg+Y)', onclick: () => undo(1) }, '↷'));
     c.replaceChildren(head, h('div.wheel-edit', h('div.wheel-left', bar, viewer), h('div.wheel-side', { id: 'rs-side' })));
     try {

@@ -606,6 +606,7 @@ public static class Weapons
             fx.AppendLine();
         }
         if (hasNames) fx.AppendLine("client_script 'client/names.lua'");
+        if (VehicleConvert.WriteNames(sessionDir, res) is { } own) fx.AppendLine($"client_script '{own}'");
         if (skins.Count > 0) fx.AppendLine($"client_script 'client/{WeaponSkins.LuaFile}'");
         if (testCommand) fx.AppendLine("client_script 'client/test.lua'");
         File.WriteAllText(Path.Combine(res, "fxmanifest.lua"), fx.ToString(), new UTF8Encoding(false));

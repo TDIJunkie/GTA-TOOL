@@ -18,9 +18,11 @@
       <button class="rail-item" data-goto="mlo" title="Interiors"><span class="rail-ico">🏠</span><span>Interiors</span></button>
       <button class="rail-item" data-goto="anim" title="Animationen"><span class="rail-ico">🕺</span><span>Animation</span></button>
       <button class="rail-item" data-goto="prop" title="Props"><span class="rail-ico">🪑</span><span>Props</span></button>
+      <button class="rail-item" data-goto="ped" title="Figuren"><span class="rail-ico">👤</span><span>Figuren</span></button>
       <button class="rail-item" data-goto="animal" title="Tiere"><span class="rail-ico">🐕</span><span>Tiere</span></button>
       <button class="rail-item" data-goto="wheel" title="Felgen &amp; Reifen"><span class="rail-ico">🛞</span><span>Felgen</span></button>
       <button class="rail-item" data-goto="island" title="Inseln"><span class="rail-ico">🏝</span><span>Inseln</span></button>
+      <button class="rail-item" data-goto="map" title="Karte: Objekte draußen aufstellen"><span class="rail-ico">🗺</span><span>Karte</span></button>
       <button class="rail-item" data-goto="tattoo" title="Tattoos"><span class="rail-ico">🖋</span><span>Tattoos</span></button>
       <button class="rail-item" data-goto="hair" title="Haare"><span class="rail-ico">💇</span><span>Haare</span></button>
       <button class="rail-item" data-goto="check" title="Server-Check"><span class="rail-ico">🩺</span><span>Server</span></button>
@@ -68,6 +70,11 @@
           <span class="tile-title">Props</span>
           <span class="tile-text">Eigene Objekte mit Texturen und Kollision</span>
         </button>
+        <button class="tile" data-goto="ped" data-studio="ped">
+          <span class="tile-icon">👤</span>
+          <span class="tile-title">Figuren</span>
+          <span class="tile-text">Eigene NPCs und Spieler-Modelle erstellen, feste NPCs aufstellen</span>
+        </button>
         <button class="tile" data-goto="animal" data-studio="animal">
           <span class="tile-icon">🐕</span>
           <span class="tile-title">Tiere</span>
@@ -82,6 +89,11 @@
           <span class="tile-icon">🏝</span>
           <span class="tile-title">Inseln</span>
           <span class="tile-text">Insel erzeugen, formen und auf der Karte platzieren</span>
+        </button>
+        <button class="tile" data-goto="map" data-studio="map">
+          <span class="tile-icon">🗺</span>
+          <span class="tile-title">Karte</span>
+          <span class="tile-text">Absperrungen, Zäune und Deko frei auf der GTA-Karte aufstellen</span>
         </button>
         <button class="tile" data-goto="tattoo" data-studio="tattoo">
           <span class="tile-icon">🖋</span>
@@ -99,6 +111,7 @@
           <span class="tile-text">Fehler auf deinem Server finden und reparieren</span>
         </button>
       </div>
+      <p class="start-foot">Etwas funktioniert nicht? <button class="btn small ghost" data-action="report">🐞 Fehler melden</button></p>
     </main>
   </section>
 
@@ -231,6 +244,47 @@
   </section>
 
   <!-- ============ HAIR STUDIO ============ -->
+  <section id="view-map" class="view hidden" data-studio="map">
+    <header class="topbar">
+      <div class="brand"><span class="brand-ico">🗺</span>Map Studio</div>
+      <div class="spacer"></div>
+      <span id="keys-badge-14" class="badge">GTA-Schlüssel …</span>
+    </header>
+    <main id="ks-empty" class="vs-empty">
+      <div class="dropzone" id="ks-drop">
+        <div class="drop-icon">🗺</div>
+        <h2>Draußen bauen</h2>
+        <p class="muted">Such dir einen Ort auf der GTA-Karte und stell dort <b>Absperrungen, Zäune, Lampen und Deko</b> auf.<br>
+          Objekte von GTA, die im Weg sind, kannst du ausblenden. Heraus kommt eine fertige FiveM-Karte.</p>
+        <div class="row center gap wrap">
+          <button class="btn primary big" id="ks-new">✨ Neue Karte</button>
+          <button class="btn big" data-kopen="folder">📁 Vorhandene Karte öffnen</button>
+          <button class="btn big" data-kopen="archive">🗜 ZIP / RAR öffnen</button>
+          <button class="btn big" data-kopen="mapfiles">📄 Dateien (.ymap)</button>
+          <button class="btn big" data-sftp-open="map">🌐 Vom Server (SFTP)</button>
+        </div>
+      </div>
+    </main>
+    <main id="ks-main" class="vs-main hidden">
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <div class="row gap-s wrap">
+            <button class="btn small" id="ks-place">📍 Anderer Ort</button>
+            <button class="btn small" id="ks-props">+ Eigene Modelle</button>
+            <button class="btn small ghost" id="ks-close">Schließen</button>
+          </div>
+        </div>
+        <div class="tree" id="ks-tree"></div>
+      </aside>
+      <section class="content" id="ks-content"></section>
+    </main>
+    <footer class="statusbar">
+      <span id="ks-status-text" class="muted">Bereit.</span>
+      <div class="spacer"></div>
+      <button class="btn primary" id="ks-export" disabled>📦 Als FiveM-Resource exportieren</button>
+    </footer>
+  </section>
+
   <section id="view-hair" class="view hidden">
     <header class="topbar">
       <div class="brand"><span class="brand-ico">💇</span>Hair Studio</div>
@@ -272,6 +326,47 @@
   </section>
 
   <!-- ============ ANIMAL STUDIO ============ -->
+  <section id="view-ped" class="view hidden">
+    <header class="topbar">
+      <div class="brand"><span class="brand-ico">👤</span>Ped Studio</div>
+      <div class="spacer"></div>
+      <span id="keys-badge-15" class="badge">GTA-Schlüssel …</span>
+    </header>
+    <main id="es-empty" class="vs-empty">
+      <div class="dropzone" id="es-drop">
+        <div class="drop-icon">👤</div>
+        <h2>Figur erstellen oder öffnen</h2>
+        <p class="muted">Erstelle eine <b>eigene Figur</b> aus einer der GTA-Figuren – oder ziehe eine heruntergeladene Figur (Ordner, ZIP oder Dateien) hierher.<br>
+          Du kannst sie als NPC aufstellen oder selbst damit spielen.</p>
+        <div class="row center gap wrap">
+          <button class="btn primary big" id="es-new">✨ Neue Figur erstellen</button>
+          <button class="btn big" id="es-orig">✏ GTA-Figur bearbeiten</button>
+          <button class="btn big" data-popen="folder">📁 Ordner importieren</button>
+          <button class="btn big" data-popen="pedfiles">📄 Dateien öffnen</button>
+          <button class="btn big" data-popen="archive">🗜 ZIP / RAR öffnen</button>
+          <button class="btn big" data-sftp-open="ped">🌐 Vom Server (SFTP)</button>
+        </div>
+      </div>
+    </main>
+    <main id="es-main" class="vs-main hidden">
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <div class="row gap-s">
+            <button class="btn small" id="es-add">+ Hinzufügen</button>
+            <button class="btn small ghost" id="es-close">Schließen</button>
+          </div>
+        </div>
+        <div class="tree" id="es-tree"></div>
+      </aside>
+      <section class="content" id="es-content"></section>
+    </main>
+    <footer class="statusbar">
+      <span id="es-status" class="muted">Bereit.</span>
+      <div class="spacer"></div>
+      <button class="btn primary" id="es-export" disabled>📦 Als FiveM-Resource exportieren</button>
+    </footer>
+  </section>
+
   <section id="view-animal" class="view hidden">
     <header class="topbar">
       <div class="brand"><span class="brand-ico">🐕</span>Animal Studio</div>
@@ -630,17 +725,25 @@
 
   <script src="icons.js"></script>
   <script src="ui.js"></script>
+  <script src="report.js"></script>
+  <script src="iconshot.js"></script>
+  <script src="lods.js"></script>
+  <script src="packpick.js"></script>
   <script src="placer.js"></script>
   <script src="vehiclelamps.js"></script>
   <script src="debadge.js"></script>
+  <script src="paintwork.js"></script>
+  <script src="tuningmenu.js"></script>
   <script src="sirens.js"></script>
   <script src="vehicles.js"></script>
   <script src="clothing.js"></script>
   <script src="mlo.js"></script>
+  <script src="handprop.js"></script>
   <script src="anim.js"></script>
   <script src="props.js"></script>
   <script src="weapons.js"></script>
   <script src="animals.js"></script>
+  <script src="peds.js"></script>
   <script src="wheelgen.js"></script>
   <script src="wheeltex.js"></script>
   <script src="wheels.js"></script>
@@ -650,6 +753,8 @@
   <script src="tattoodraw.js"></script>
   <script src="tattoos.js"></script>
   <script src="hair.js"></script>
+  <script src="mapobjects.js"></script>
+  <script src="mapedit.js"></script>
   <script src="sftp.js"></script>
   <script src="placement.js"></script>
   <script src="walkplan.js"></script>

@@ -3,7 +3,7 @@
 
 const Sftp = (() => {
   const { h, call, toast, modal } = UI;
-  const fmtSize = (b) => (b == null ? '' : b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : b > 1024 ? `${Math.round(b / 1024)} KB` : `${b} B`);
+  const fmtSize = (b) => (b == null ? '' : b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : b > 1024 ? `${Math.round(b / 1024)} KB` : `${b} B`);
   const joinPath = (a, b) => (a.endsWith('/') ? a + b : `${a}/${b}`);
   const parent = (p) => { if (!p || p === '/') return '/'; const s = p.replace(/\/+$/, ''); const i = s.lastIndexOf('/'); return i <= 0 ? '/' : s.slice(0, i); };
 
@@ -134,7 +134,7 @@ const Sftp = (() => {
    * mode 'import': Dateien/Ordner auswählen → { id, paths }
    * mode 'folder': Zielordner wählen → { id, path }
    */
-  function browse({ mode = 'import', id = null, path = null } = {}) {
+  function browse({ mode = 'import', id = null, path = null, tip = null } = {}) {
     return new Promise(async (resolve) => {
       let list = await servers();
       const last = (await call('sftp:last', null, { quiet: true })) || {};
@@ -204,7 +204,7 @@ const Sftp = (() => {
             h('button.btn.small', { onclick: () => load() }, '⟳')),
           listEl,
           h('div.row.gap-s', { style: { marginTop: '6px' } }, info),
-          mode === 'import' ? h('p.muted.small', 'Tipp: Einen Resource-Ordner (z. B. mit stream/ und fxmanifest.lua) einfach anhaken – das Tool sucht darin alles automatisch.') : null),
+          mode === 'import' ? h('p.muted.small', tip || 'Tipp: Einen Resource-Ordner (z. B. mit stream/ und fxmanifest.lua) einfach anhaken – das Tool sucht darin alles automatisch.') : null),
         buttons: [
           { label: 'Abbrechen' },
           mode === 'import'
@@ -224,12 +224,15 @@ const Sftp = (() => {
 
   /** Vom Server laden und im Studio öffnen. studio: Objekt mit open(paths, add). */
   async function importTo(studio, add) {
-    const pick = await browse({ mode: 'import' });
+    const pick = await browse({ mode: 'import', tip: studio.serverTip });
     if (!pick) return;
+    // Autopacks: erst auswählen, dann nur das Gewählte laden
+    const how = studio.openServer ? await studio.openServer(pick, add) : null;
+    if (how === 'fertig') return;
     const r = await call('sftp:download', pick, { busyText: 'Wird vom Server geladen …' });
     if (!r) return;
     toast(`${r.files} Datei(en) vom Server geladen (${fmtSize(r.bytes)}).`);
-    await studio.open(r.paths, add);
+    await studio.open(r.paths, add, how === 'alles');
   }
 
   // ================================================================ Export-Ziel
@@ -284,6 +287,47 @@ const Sftp = (() => {
    * doExport(outDir) muss das Ergebnis des Studio-Exports liefern (mit .folder).
    * Ergebnis: das Export-Ergebnis, bei SFTP zusätzlich .remote / .server.
    */
+  const shrinkAnswer = new Map();   // Dateiname → 'ja' | 'nein', gilt bis das Tool geschlossen wird
+  /**
+   * Nach jedem Export: Dateien über 16 MB Grafikspeicher melden und auf Wunsch verkleinern.
+   * FiveM warnt ab dieser Größe, und Spieler sehen dann Texturen verspätet oder gar nicht.
+   */
+  async function shrinkStep(r) {
+    if (!r || !r.folder) return r;
+    const big = await call('export:big', { folder: r.folder }, { quiet: true });
+    if (!big || !big.files.length) return r;
+    const known = big.files.every((f) => shrinkAnswer.has(f.name));
+    let todo = big.files.filter((f) => shrinkAnswer.get(f.name) === 'ja');
+    if (!known) {
+      const keep = h('input', { type: 'checkbox' });
+      const one = big.files.length === 1;
+      const yes = await new Promise((resolve) => {
+        let answer = false;
+        modal({
+          title: one ? 'Eine Datei ist sehr groß' : `${big.files.length} Dateien sind sehr groß`,
+          body: h('div',
+            h('p', 'FiveM empfiehlt höchstens 16 MB pro Datei. Darüber laden Texturen spät oder gar nicht, und Spieler mit wenig Grafikspeicher stürzen ab.'),
+            h('div.list', big.files.slice(0, 12).map((f) => h('div.list-row', h('div.grow', h('div.name', f.name)), h('span.mono', `${f.mb.toLocaleString('de-DE')} MB`)))),
+            big.files.length > 12 ? h('p.muted.small', `… und ${big.files.length - 12} weitere`) : null,
+            h('p.muted', 'Beim Verkleinern werden die größten Bilder halbiert, bis die Datei passt. Das passiert nur im Export, deine geöffneten Dateien bleiben in voller Größe.'),
+            h('label.check.small', keep, one ? ' Für diese Datei nicht mehr fragen' : ' Für diese Dateien nicht mehr fragen')),
+          buttons: [{ label: 'So lassen' }, { label: 'Verkleinern', primary: true, onClick: () => { answer = true; } }],
+          onClose: () => { if (keep.checked) for (const f of big.files) shrinkAnswer.set(f.name, answer ? 'ja' : 'nein'); resolve(answer); },
+        });
+      });
+      todo = yes ? big.files : [];
+    }
+    if (!todo.length) return r;
+    const s = await call('export:shrink', { folder: r.folder, files: todo.map((f) => f.file) }, { busyText: 'Texturen werden verkleinert …' });
+    if (!s) return r;
+    // Größen-Hinweise zu Dateien, die jetzt passen, sind erledigt
+    const fine = s.ok.filter((x) => x.reached).map((x) => x.name.toLowerCase());
+    const warnings = (r.warnings || []).filter((w) => !(/16 MB/.test(w) && fine.some((n) => w.toLowerCase().includes(n))));
+    for (const x of s.failed) warnings.push(`${x.name} konnte nicht verkleinert werden: ${x.error}`);
+    for (const x of s.ok) if (!x.reached) warnings.push(`${x.name} ist jetzt kleiner (${x.before} → ${x.after} MB), liegt aber noch über 16 MB.`);
+    return { ...r, warnings, shrunk: s.ok };
+  }
+
   async function runExport(target, resourceName, doExport) {
     if (!resourceName) { toast('Bitte einen Namen eingeben.', 'warn'); return null; }
     if (target.mode === 'sftp') {
@@ -308,7 +352,7 @@ const Sftp = (() => {
       if (ex && !await UI.confirm('Auf dem Server aktualisieren?', `Im Ordner ${target.remoteDir} gibt es schon eine Resource mit diesem Namen. Es werden nur geänderte Dateien hochgeladen; im Tool gelöschte Dateien werden entfernt. Alles, was überschrieben oder gelöscht wird, wird vorher auf deinem PC gesichert.`, 'Aktualisieren')) return null;
       const stage = await call('sftp:stage');
       if (!stage) return null;
-      const r = await doExport(stage);
+      const r = await shrinkStep(await doExport(stage));
       if (!r) return null;
       const up = await call('sftp:upload', { id: target.id, local: r.folder, remoteDir: target.remoteDir }, { busyText: 'Wird auf den Server hochgeladen …' });
       if (!up) { toast('Der Export wurde erstellt, aber das Hochladen ist fehlgeschlagen.', 'error'); return null; }
@@ -319,18 +363,22 @@ const Sftp = (() => {
     if (await call('fivem:exists', { outDir: target.dir, resourceName })) {
       if (!await UI.confirm('Überschreiben?', 'Eine Resource mit diesem Namen existiert dort schon. Überschreiben?', 'Überschreiben', { danger: true })) return null;
     }
-    return doExport(target.dir);
+    return shrinkStep(await doExport(target.dir));
   }
 
   /** Ergebnis-Zeile für Export-Dialoge: lokaler Ordner oder Server-Pfad. */
   function resultPath(r) {
-    if (!r.remote) return h('p', h('code', r.folder));
+    const mb = (n) => n.toLocaleString('de-DE');
+    const small = r.shrunk && r.shrunk.length ? h('details.notice.info', h('summary', r.shrunk.length === 1 ? `Verkleinert: ${r.shrunk[0].name}, ${mb(r.shrunk[0].before)} → ${mb(r.shrunk[0].after)} MB` : `${r.shrunk.length} Dateien verkleinert`),
+      h('ul', r.shrunk.map((x) => h('li', `${x.name}: ${mb(x.before)} → ${mb(x.after)} MB`, x.changed.length ? h('div.muted.small', x.changed.join(' · ')) : null)))) : null;
+    if (!r.remote) return h('div', h('p', h('code', r.folder)), small);
     const maps = (r.untouched || []).filter((f) => /\.(ymap|ytyp|ybn)$/i.test(f));   // lädt FiveM weiter mit
     return h('div',
       h('p', '🌐 Server ', h('b', r.server || 'Server'), ': ', h('code', r.remote)),
       h('p', r.uploaded || r.deleted
         ? `⬆ ${r.uploaded} Datei(en) hochgeladen (${r.newFiles || 0} neu, ${r.uploaded - (r.newFiles || 0)} geändert) · ${r.unchanged || 0} unverändert übersprungen${r.deleted ? ` · ${r.deleted} gelöscht` : ''}`
         : `✓ Auf dem Server war schon alles aktuell – nichts hochgeladen (${r.unchanged || 0} Dateien geprüft).`),
+      small,
       r.untouched && r.untouched.length
         ? h('div.notice.warn', `${r.untouched.length} Datei(en) auf dem Server gehören nicht zu diesem Export und wurden nicht angetastet: `, h('code', r.untouched.slice(0, 6).join(', ') + (r.untouched.length > 6 ? ' …' : '')))
         : null,
@@ -356,5 +404,5 @@ const Sftp = (() => {
       : null;
   }
 
-  return { manage, browse, importTo, targetField, runExport, resultPath, resultButtons, originalName, keepNotice };
+  return { fmtSize, shrinkStep, manage, browse, importTo, targetField, runExport, resultPath, resultButtons, originalName, keepNotice };
 })();

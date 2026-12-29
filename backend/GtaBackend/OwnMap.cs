@@ -100,7 +100,7 @@ public static class OwnMap
         {
             var d = x.D;
             d.parentIndex = -1; d.lodLevel = rage__eLodType.LODTYPES_DEPTH_ORPHANHD; d.numChildren = 0; d.childLodDist = 0;
-            d.flags = Flags; d.priorityLevel = rage__ePriorityLevel.PRI_REQUIRED;
+            d.flags = Flags | (d.flags & 33); d.priorityLevel = rage__ePriorityLevel.PRI_REQUIRED;
             d.lodDist = Math.Max(minLod, d.lodDist);          // sonst bliebe bei großen Gebäuden in der Ferne eine Lücke
             d.extensions = default;
             d.guid = JenkHash.GenHash(FormattableString.Invariant($"{name}|{d.archetypeName.Hash:x8}|{d.position.X:0.00}|{d.position.Y:0.00}|{d.position.Z:0.00}"));
@@ -166,6 +166,9 @@ public static class OwnMap
     static float N(string s) => float.Parse(s, CultureInfo.InvariantCulture);
     static string F(float v) => v.ToString("0.000", CultureInfo.InvariantCulture);
 
+    /// <summary>Skript aus einem früheren Export leeren: Seine Einträge stehen jetzt in der Sitzung.</summary>
+    internal static void Empty(string file) => File.WriteAllText(file, Lua(new()), new UTF8Encoding(false));
+
     static string Lua(List<Hide> list)
     {
         bool radius = list.Any(h => h.R != 2);
@@ -195,9 +198,9 @@ public static class OwnMap
         if (orig == null && Directory.Exists(opened)) foreach (var f in Directory.EnumerateFiles(opened, "*.lua", SearchOption.AllDirectories).Where(IsScript)) list.AddRange(ReadScript(f));
         if (list.Count == 0) return (null, 0);
         var have = orig == null ? new List<string>() : Directory.EnumerateFiles(orig.Dir, "*.lua", SearchOption.AllDirectories).ToList();
-        bool Taken(string n) => have.Any(f => Path.GetFileName(f).Equals(n, StringComparison.OrdinalIgnoreCase));
         var name = DefaultScript;
-        if (Taken(name))
+        var first = have.FirstOrDefault(f => Path.GetFileName(f).Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (first != null && !(IsScript(first) && ReadScript(first).Count == 0))
         {
             name = OwnScript + ".lua";
             for (int i = 2; have.FirstOrDefault(f => Path.GetFileName(f).Equals(name, StringComparison.OrdinalIgnoreCase)) is { } old; i++)

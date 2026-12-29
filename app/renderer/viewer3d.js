@@ -114,7 +114,7 @@ function disposeObject(o) {
     if (c.geometry) c.geometry.dispose();
     const mats = Array.isArray(c.material) ? c.material : (c.material ? [c.material] : []);
     // alle Bilder des Materials freigeben, nicht nur die Farbtextur (sonst wächst der Grafikspeicher)
-    for (const m of mats) { for (const v of Object.values(m)) if (v && v.isTexture) v.dispose(); if (m.userData.liveryMap) m.userData.liveryMap.dispose(); m.dispose(); }
+    for (const m of mats) { for (const v of Object.values(m)) if (v && v.isTexture) v.dispose(); if (m.userData.liveryMap) m.userData.liveryMap.dispose(); if (m.userData.detailMap) m.userData.detailMap.dispose(); m.dispose(); }
   });
 }
 
@@ -137,21 +137,30 @@ function prepare(root, { ghost = false, highlight = false } = {}) {
       m.userData.paint = true;
       // Folie: liegt mit Transparenz über der Lackfarbe (wie im Spiel).
       // Das Material wird von vielen Teilen geteilt – Folie deshalb am Material merken.
-      if (m.map) { m.userData.liveryMap = m.map; m.map = null; }
+      if (m.map && !m.userData.ready) { m.userData.liveryMap = m.map; m.map = null; }
+      m.userData.ready = true;
+      // Farbtextur des Lacks (kommt über den „emissive“-Platz): wird wie im Spiel mit der Lackfarbe malgenommen
+      if (m.emissiveMap) { m.userData.detailMap = m.emissiveMap; m.emissiveMap = null; }
+      const fixed = m.userData.gta && m.userData.gta.fixed;
+      if (fixed) { m.userData.paint = false; m.color.setRGB(...fixed, THREE.SRGBColorSpace); }
       const liveryMap = m.userData.liveryMap;
       if (liveryMap && !ghost) {
         if (!m.userData.liveryMaterial) {
           m.userData.liveryMaterial = new THREE.MeshStandardMaterial({
             map: liveryMap, transparent: true, metalness: 0.3, roughness: 0.4,
-            polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, depthWrite: false,
+            // nur ein Hauch vor dem Lack: dünn aufliegende Teile (Schriften, Embleme) bleiben wie im Spiel über der Folie
+            polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -1, depthWrite: false,
           });
         }
         const layer = new THREE.Mesh(c.geometry, m.userData.liveryMaterial);
         layer.renderOrder = 1;
         c.add(layer);
       }
-      m.map = null;
+      m.map = m.userData.detailMap || null;
       m.needsUpdate = true;
+    } else if (m.userData.gta && m.userData.gta.tint) {
+      m.userData.paint = true;   // z. B. Türkanten: im Spiel in Wagenfarbe
+      m.color.copy(paintColor);
     }
     // Eingebaute Aufkleber (Live-Editor) liegen über Lack und Folie, der zuletzt eingebaute ganz oben
     if (m.name.startsWith('aufkleber_')) {
@@ -181,6 +190,7 @@ async function load(buffer, { keepCamera = false, ghost = false } = {}) {
   const root = await parse(buffer);
   if (my !== loadSeq) { disposeObject(root); return; }
   prepare(root, { ghost });
+  setAreas(null);
   disposeObject(main);
   main = root;
   scene.add(root);
@@ -287,6 +297,15 @@ function applyMainOffset() {
 
 /** Live-Vorschau für Verschieben (Meter) und Skalieren der Kleidung. */
 function setMainOffset(x, y, z, s) { mainOffset = { x, y, z, s }; applyMainOffset(); }
+/** GLB wie in der Fahrzeugansicht aufbereitet (Lack, Glas, Folie) – zum Einsetzen in eine eigene Szene mit loadObject. */
+/** Kleines freigestelltes Bild eines Modells, ohne die offene Ansicht zu verändern (Auswahlliste im Karten-Editor). */
+async function thumb(buffer, size = 160, dir = [0.6, 0.42, 1]) {
+  const root = await modelFrom(buffer);
+  scene.add(root);
+  try { return snapshot({ size, object: root, dir: new THREE.Vector3(...dir) }); } finally { scene.remove(root); disposeObject(root); }
+}
+async function modelFrom(buffer) { if (!renderer) init(); const root = await parse(buffer); prepare(root); return root; }
+
 /** Live-Vorschau: Texturen des Hauptmodells verschieben/skalieren (uv' = uv·repeat + offset, Kachel-Wiederholung). */
 function setMainUv(ox, oy, rep) {
   if (!main) return;
@@ -330,7 +349,8 @@ function fit(obj) {
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
   const radius = Math.max(size.length() / 2, 0.3);
-  const dist = radius / Math.sin((camera.fov * Math.PI) / 360) * 0.72;
+  // Schmale Fläche: weiter weg, sonst ragt das Modell seitlich hinaus
+  const dist = radius / Math.sin((camera.fov * Math.PI) / 360) * 0.72 * Math.max(1, 1.35 / camera.aspect);
   const dir = (fitDir || new THREE.Vector3(0.75, 0.38, 0.85)).clone().normalize();
   camera.position.copy(center).addScaledVector(dir, dist);
   camera.near = Math.max(0.01, dist / 200);
@@ -351,9 +371,91 @@ function setPaint(hex) {
   needsRender = true;
 }
 
+// Flächen des Autos (Lackierbar machen): gewählte wie echten Lack zeigen, eine kurz aufleuchten lassen
+let areaPaint = null, areaFlash = null, areaTimer = 0;
+function setAreas(on, flash = null) {
+  clearTimeout(areaTimer);
+  if (on && !areaPaint) {
+    areaPaint = new THREE.MeshStandardMaterial({ metalness: 0.6, roughness: 0.3 }); areaPaint.userData.paint = true;
+    areaFlash = new THREE.MeshBasicMaterial({ color: '#ffb93c' });
+  }
+  if (areaPaint) areaPaint.color.copy(paintColor);
+  main && main.traverse((c) => {
+    if (!c.isMesh) return;
+    const own = c.userData.ownMaterial || c.material, key = own.userData.gta && own.userData.gta.area;
+    const next = key && on ? (key === flash ? areaFlash : on.has(key) ? areaPaint : own) : own;
+    if (next !== own) c.userData.ownMaterial = own; else delete c.userData.ownMaterial;
+    c.material = next;
+  });
+  if (on && flash) areaTimer = setTimeout(() => setAreas(on), 700);
+  needsRender = true;
+}
+
 function resetView() { fitDir = null; fit(main || overlay || animWrap); }
 // Feste Blickrichtungen (x, y, z) – z. B. view(1,0.2,0) = Seite
 function view(x, y, z) { fitDir = new THREE.Vector3(x, y, z); fit(main || overlay || animWrap); fitDir = null; }
+
+/**
+ * Freigestelltes Bild des gezeigten Modells aus der aktuellen Blickrichtung (Canvas, eng zugeschnitten) oder null.
+ * Durchsichtigkeit entsteht aus zwei Aufnahmen vor Schwarz und vor Weiß – so stimmen auch Glas und weiche Kanten.
+ */
+function snapshot({ size = 768, extras: withExtras = true, object = null, dir = null } = {}) {
+  if (!renderer || !scene) return null;
+  const objs = object ? [object] : (animWrap ? [animWrap] : [main, overlay, withExtras ? extras : null]).filter((o) => o && o.visible);
+  if (!objs.length) return null;
+  const box3 = new THREE.Box3();
+  for (const o of objs) box3.expandByObject(o);
+  if (box3.isEmpty()) return null;
+  const center = box3.getCenter(new THREE.Vector3()), radius = Math.max(0.01, box3.getSize(new THREE.Vector3()).length() / 2);
+  const cam = new THREE.PerspectiveCamera(24, 1, 0.01, 10), dist = (radius / Math.sin((cam.fov * Math.PI) / 360)) * 1.02;
+  cam.position.copy(center).addScaledVector((dir || camera.position.clone().sub(controls.target)).normalize(), dist);
+  cam.near = Math.max(0.005, dist - radius * 1.2); cam.far = dist + radius * 1.2; cam.lookAt(center); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+
+  const hidden = [], bg = scene.background, fog = scene.fog, ratio = renderer.getPixelRatio(), planes = renderer.clippingPlanes;
+  for (const o of scene.children) if (o.visible && !o.isLight && !objs.includes(o)) { o.visible = false; hidden.push(o); }
+  if (!object && !animWrap && !withExtras && extras && extras.visible) { extras.visible = false; if (!hidden.includes(extras)) hidden.push(extras); }
+  const gl = renderer.getContext();
+  const take = (n, color) => {
+    scene.background = new THREE.Color(color); renderer.render(scene, cam);
+    const px = new Uint8Array(n * n * 4); gl.readPixels(0, 0, n, n, gl.RGBA, gl.UNSIGNED_BYTE, px); return px;
+  };
+  const shoot = (n) => {
+    renderer.setSize(n, n, false);
+    const b = take(n, '#000000'), w = take(n, '#ffffff'), px = new Uint8ClampedArray(n * n * 4);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const i = ((n - 1 - y) * n + x) * 4, o = (y * n + x) * 4;
+      const a = 255 - (w[i] - b[i] + w[i + 1] - b[i + 1] + w[i + 2] - b[i + 2]) / 3;
+      if (a < 2) continue;
+      for (let k = 0; k < 3; k++) px[o + k] = (b[i + k] * 255) / a;
+      px[o + 3] = a;
+    }
+    return px;
+  };
+  const bounds = (px, n) => {
+    let x0 = n, y0 = n, x1 = -1, y1 = -1;
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (px[(y * n + x) * 4 + 3] > 6) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    return x1 < 0 ? null : [x0, y0, x1 + 1, y1 + 1];
+  };
+  try {
+    renderer.setPixelRatio(1); renderer.clippingPlanes = []; scene.fog = null; renderer.shadowMap.needsUpdate = true;
+    // Erst klein aufnehmen, dann genau auf das Objekt zuschneiden – so nutzt es die volle Auflösung
+    const probe = 256, b = bounds(shoot(probe), probe);
+    if (!b) return null;
+    const side = Math.min(probe, Math.max(b[2] - b[0], b[3] - b[1]) + 4), cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+    cam.setViewOffset(probe, probe, cx - side / 2, cy - side / 2, side, side);
+    const n = Math.min(size, 2048, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)), px = shoot(n), e = bounds(px, n);
+    if (!e) return null;
+    const full = document.createElement('canvas'); full.width = full.height = n;
+    full.getContext('2d').putImageData(new ImageData(px, n, n), 0, 0);
+    const c = document.createElement('canvas'); c.width = e[2] - e[0]; c.height = e[3] - e[1];
+    c.getContext('2d').drawImage(full, -e[0], -e[1]);
+    return c;
+  } finally {
+    for (const o of hidden) o.visible = true;
+    scene.background = bg; scene.fog = fog; renderer.clippingPlanes = planes; renderer.setPixelRatio(ratio);
+    renderer.shadowMap.needsUpdate = true; resize(); needsRender = true;
+  }
+}
 
 // Diagnose (Entwicklung): Lack- und Folienschichten auflisten
 function debugInfo() {
@@ -435,6 +537,12 @@ function hookPicking() {
     for (const h of hits) {
       let o = h.object;
       while (o && o.userData.entityId === undefined) o = o.parent;
+      if (yard && o && yard.tap && (yard.any || o.userData.env)) {
+        const s = new THREE.Box3().setFromObject(o).getSize(new THREE.Vector3());
+        yard.tap({ id: o.userData.entityId, env: o.userData.env || null, pos: toGtaPos(h.point), size: Math.max(s.x, s.y, s.z), shift: e.shiftKey });
+        return;
+      }
+      if (o && o.userData.env) break;         // Umgebung verdeckt, was dahinter steht
       if (o && o.userData.locked) continue;   // z. B. das Fahrzeug beim Teile-Platzieren
       if (o && o.visible) {
         const id = o.userData.entityId, now = performance.now();
@@ -504,6 +612,7 @@ async function sceneLoad(items, entities, { keepCamera = false } = {}) {
 /** Kamera auf die Szene ausrichten – ohne Ausreißer (manche Interiors enthalten Objekte, die kilometerweit entfernt stehen). */
 function fitScene() {
   if (!sceneRoot) return;
+  if (yard) { yardFit(); return; }
   const objs = sceneRoot.children;
   const median = (a) => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1] || 0; };
   const mid = new THREE.Vector3(median(objs.map((o) => o.position.x)), median(objs.map((o) => o.position.y)), median(objs.map((o) => o.position.z)));
@@ -837,7 +946,7 @@ function plMove() {
     plSnap(o.position, e.ctrl);
     if (d.stick === 'floor') {
       const c = d.box.getCenter(new THREE.Vector3()).applyQuaternion(o.quaternion).add(o.position);
-      const up = plSupport(worldActive ? o.position.x : c.x, o.position.y + d.low + (worldActive ? 6 : 1.1), worldActive ? o.position.z : c.z);
+      const up = plSupport(worldActive ? o.position.x : c.x, o.position.y + d.low + (worldActive ? 6 : yard ? 2.2 : 1.1), worldActive ? o.position.z : c.z);
       if (up) o.position.y = up.point.y - d.low;
     }
   }
@@ -980,6 +1089,8 @@ function animDispose() {
   if (animMixer) { animMixer.stopAllAction(); animMixer = null; }
   animAction = null;
   if (animWrap) { disposeObject(animWrap); animWrap = null; }
+  if (holdCtrl) holdCtrl.detach();
+  held = null; holdSeq++;
   animRig = null; animBones.clear(); animBind.clear();
 }
 
@@ -990,6 +1101,7 @@ async function animLoadRig(buffer, { keepCamera = false } = {}) {
   disposeObject(main); disposeObject(overlay); disposeObject(extras); main = overlay = extras = null;
   animDispose();
   const root = await parse(buffer);
+  animDispose();   // inzwischen kann ein zweiter Aufruf fertig geworden sein, sonst stehen zwei Figuren da
   prepare(root);
   root.traverse((c) => {
     if (c.isSkinnedMesh) c.frustumCulled = false;
@@ -1118,10 +1230,153 @@ function animOn(fn) { animOnTick = fn; }
 function animHasRig() { return !!animRig; }
 function animFit() { if (animWrap) { fit(animWrap); } }
 
+// ---------------------------------------------------------------- Gegenstand in der Hand
+// Die Knochen des Körpers liegen in GTA-Achsen, das Objekt (GLB) in Three-Achsen – deshalb steckt es in einer um 90° gedrehten Hülle.
+// Winkel wie bei AttachEntityToEntity: Reihenfolge 2 = 'ZXY', Reihenfolge 1 (Emote-Scripts) = 'YZX'.
+let held = null, holdCtrl = null, holdSeq = 0;
+const turnQuat = (r, order) => new THREE.Quaternion().setFromEuler(new THREE.Euler(...r.map((a) => (a * Math.PI) / 180), order));
+const turnAngles = (q, order) => { const e = new THREE.Euler().setFromQuaternion(q, order); return [e.x, e.y, e.z].map((a) => (a * 180) / Math.PI); };
+const turnOrder = (r, from, to) => turnAngles(turnQuat(r, from), to);
+
+/** cfg: { key, glb, bone, pos, rot, tool: 'translate' | 'rotate' | null, onChange(pos, rot) } oder null = weg. */
+async function animHold(cfg) {
+  const my = ++holdSeq;
+  const bone = cfg && animBones.get(cfg.bone);
+  if (!bone) { if (held) { if (holdCtrl) holdCtrl.detach(); held.group.removeFromParent(); disposeObject(held.group); held = null; needsRender = true; } return false; }
+  if (!held || held.key !== cfg.key) {
+    const root = await parse(cfg.glb);
+    if (my !== holdSeq || !animRig) { disposeObject(root); return true; }
+    prepare(root);
+    if (held) { if (holdCtrl) holdCtrl.detach(); held.group.removeFromParent(); disposeObject(held.group); }
+    const inner = new THREE.Group(), group = new THREE.Group();
+    inner.rotation.x = Math.PI / 2; inner.add(root); group.add(inner);
+    held = { key: cfg.key, group };
+  }
+  held.onChange = cfg.onChange;
+  if (held.group.parent !== bone) bone.add(held.group);
+  if (!(holdCtrl && holdCtrl.dragging)) { held.group.position.set(...cfg.pos); held.group.quaternion.copy(turnQuat(cfg.rot, 'ZXY')); }
+  if (cfg.tool) {
+    if (!holdCtrl) {
+      holdCtrl = new TransformControls(camera, renderer.domElement);
+      holdCtrl.setSize(0.55); holdCtrl.setSpace('local');
+      scene.add(holdCtrl.getHelper ? holdCtrl.getHelper() : holdCtrl);
+      let resume = false;
+      holdCtrl.addEventListener('change', () => { needsRender = true; });
+      // Beim Ziehen anhalten, sonst läuft die Hand unter der Maus weg
+      holdCtrl.addEventListener('mouseDown', () => { resume = !!(animAction && !animAction.paused); if (resume) animPlay(false); });
+      holdCtrl.addEventListener('mouseUp', () => { if (resume) animPlay(true); });
+      holdCtrl.addEventListener('dragging-changed', (e) => { controls.enabled = !e.value; });
+      holdCtrl.addEventListener('objectChange', () => { if (held && held.onChange) held.onChange(held.group.position.toArray(), turnAngles(held.group.quaternion, 'ZXY')); needsRender = true; });
+    }
+    holdCtrl.setMode(cfg.tool); holdCtrl.attach(held.group);
+  } else if (holdCtrl) holdCtrl.detach();
+  needsRender = true;
+  return true;
+}
+
 // ================================================================ Kartenmodus
 // Radar-Karte von GTA (echte Weltkoordinaten, flach bei y = 0). Draufsicht, Norden oben, Klick wählt eine Position.
 
 let mapPinObj = null, mapPinList = [], mapPinPick = null, mapPinHover = null;
+// ================================================================ Karte draußen
+// Szenenmodus mitten in der GTA-Welt: eigene Objekte beweglich, die Umgebung gesperrt. Lagen sind relativ zum gewählten Ort (Genauigkeit).
+
+let yard = null;
+/** Leere Szene mit Himmel; danach yardAdd / yardEnv. */
+async function yardShow() {
+  await sceneLoad([], [], { keepCamera: true });
+  const sun = scene.children.find((o) => o.isDirectionalLight && o.castShadow);
+  yard = { bg: scene.background, near: camera.near, far: camera.far, minD: controls.minDistance, maxD: controls.maxDistance, maxPolar: controls.maxPolarAngle, sun, tap: null, any: false };
+  if (sun) sun.castShadow = false;
+  scene.background = new THREE.Color('#8fa9c4');
+  camera.near = 0.2; camera.far = 5000; camera.updateProjectionMatrix();
+  controls.minDistance = 0.5; controls.maxDistance = 1200; controls.maxPolarAngle = Math.PI * 0.495;
+  needsRender = true;
+}
+function yardHide() {
+  if (!yard) return;
+  const y = yard; yard = null;
+  if (y.sun) y.sun.castShadow = true;
+  scene.background = y.bg; camera.near = y.near; camera.far = y.far; camera.updateProjectionMatrix();
+  controls.minDistance = y.minD; controls.maxDistance = y.maxD; controls.maxPolarAngle = y.maxPolar;
+  renderer.domElement.style.cursor = '';
+  sceneClear();
+}
+const yardHas = (name) => templates.has(name);
+/** Eigene Objekte dazustellen; glb nur beim ersten Mal nötig, ohne Modell steht ein Platzhalter da. */
+async function yardAdd(name, glb, entities) {
+  const y = yard; if (!y) return;
+  if (!templates.has(name)) {
+    let t = null;
+    if (glb) try { t = await parse(glb); prepare(t); } catch { t = null; }
+    if (yard !== y) return;
+    if (!templates.has(name)) templates.set(name, t || placeholder());
+  }
+  for (const e of entities) {
+    if (plFind(e.id)) continue;
+    const o = templates.get(name).clone(true); o.userData.entityId = e.id; applyTransform(o, e); sceneRoot.add(o);
+  }
+  needsRender = true;
+}
+function yardRemove(ids) {
+  if (!yard || !sceneRoot) return;
+  const gone = new Set(ids);
+  if (gone.has(selectedId) || [...pl.ids].some((i) => gone.has(i))) sceneSelect(null);
+  for (const o of sceneRoot.children.filter((c) => gone.has(c.userData.entityId))) sceneRoot.remove(o);
+  needsRender = true;
+}
+/** GTA-Umgebung: Modell bleibt für alle Ansichten im Speicher (wie bei der Welt-Platzierung). */
+async function yardEnv(name, glb, entities) {
+  const y = yard; if (!y) return;
+  let t = worldTemplates.get(name);
+  if (!t && glb) {
+    try { t = await parse(glb); t.traverse((c) => { if (c.isMesh) { c.castShadow = false; c.receiveShadow = false; } }); worldTemplates.set(name, t); } catch { return; }
+  }
+  if (!t || yard !== y) return;
+  for (const e of entities) {
+    const o = t.clone(true); o.userData.entityId = e.id; o.userData.locked = true; o.userData.env = e; applyTransform(o, e); o.visible = !e.hidden; sceneRoot.add(o);
+  }
+  needsRender = true;
+}
+function yardVisible(id, on) { const o = plFind(id); if (o) { o.visible = on; needsRender = true; } }
+/** fn({ id, env, pos, size, shift }) bekommt den nächsten Klick; any: auch auf eigene Objekte. null = wieder auswählen. */
+function yardTap(fn, any = false) { if (!yard) return; yard.tap = fn; yard.any = any; renderer.domElement.style.cursor = fn ? 'crosshair' : ''; }
+/** Boden unter einem Punkt (GTA-Lage, Suche ab etwas darüber) oder null */
+function yardGround(pos, above = 3) {
+  if (!sceneRoot) return null;
+  sceneRoot.updateMatrixWorld();
+  const from = toThreePos(pos); from.y += above;
+  const keep = pl.ids, sel = selectedId; pl.ids = new Set(); selectedId = null;
+  try { const h = plSupport(from.x, from.y, from.z); return h ? toGtaPos(h.point) : null; } finally { pl.ids = keep; selectedId = sel; }
+}
+/** Unterkante eines Objekts unter seinem Ursprung (m) – damit Neues auf statt im Boden steht. */
+function yardLow(name, rot = [0, 0, 0, 1]) {
+  const t = templates.get(name); if (!t) return 0;
+  const o = t.clone(true); o.scale.set(1, 1, 1); return Math.min(...plCorners(plBox(o), toThreeQuat(rot)).map((c) => c.y));
+}
+function yardSize(name) { const t = templates.get(name); if (!t) return [1, 1, 1]; const s = plBox(t.clone(true)).getSize(new THREE.Vector3()); return [s.x, s.z, s.y]; }
+/** Kamera: auf Punkt (GTA-Lage) schauen, dist m entfernt – aus einer Richtung, in der kein Gebäude im Weg steht */
+function yardLook(pos, dist = 25) {
+  const c = toThreePos(pos), eye = c.clone(); eye.y += 1.2; let best = null;
+  if (sceneRoot) sceneRoot.updateMatrixWorld();
+  for (const up of [0.45, 0.8, 1.6]) for (let i = 0; i < 8 && !(best && best.free >= 1); i++) {
+    const a = 0.63 + (i * Math.PI) / 4, d = new THREE.Vector3(Math.sin(a), up, Math.cos(a)).normalize(), hit = yard && sceneRoot ? plCast(eye, d, dist * 1.3) : null, free = hit ? hit.distance / (dist * 1.3) : 1;
+    if (!best || free > best.free + 0.05) best = { d, free };
+  }
+  controls.target.copy(c); camera.position.copy(c).addScaledVector(best.d, best.free >= 1 ? dist : Math.max(3, Math.min(dist, dist * 1.3 * best.free * 0.9))); controls.update(); needsRender = true;
+  if (yard) yard.seen = camera.position.clone();
+}
+/** Hat der Nutzer die Kamera seit dem letzten yardLook bewegt? */
+const yardMoved = () => !!(yard && yard.seen && yard.seen.distanceTo(camera.position) > 0.5);
+const yardCenter = () => toGtaPos(controls.target);
+function yardFit() {
+  const own = sceneRoot.children.filter((o) => !o.userData.env), box = new THREE.Box3();
+  for (const o of own) box.expandByObject(o);
+  if (box.isEmpty()) { yardLook([0, 0, controls.target.y], 45); return; }
+  const c = box.getCenter(new THREE.Vector3()), r = Math.min(400, Math.max(4, box.getSize(new THREE.Vector3()).length() / 2));
+  yardLook(toGtaPos(c), r * 2.2);
+}
+
 let mapRoot = null, mapActive = false, mapMarker = null, mapOnPick = null, mapSaved = null, mapHooked = false;
 
 async function mapShow(buffer, { center = [0, 0], height = 9000 } = {}) {
@@ -1429,6 +1684,7 @@ function worldFocusObject() {
 }
 
 function worldHide() {
+  yardHide();
   if (!worldActive) return;
   worldActive = false;
   if (tctrl) { tctrl.detach(); tctrl.showX = tctrl.showY = tctrl.showZ = true; }
@@ -1554,7 +1810,8 @@ function pickPoint(cb) {
     const hits = ray.intersectObjects([main, extras].filter(Boolean), true).filter((h) => h.object.visible && h.object.isMesh && !h.object.userData.pointMarker);
     if (!hits.length) return;
     const local = main.worldToLocal(hits[0].point.clone());
-    pointPick([+local.x.toFixed(4), +(-local.z).toFixed(4), +local.y.toFixed(4)]);
+    const hit = hits[0].object, own = [hit, hit.parent].map((o) => o && (o.userData.ownMaterial || o.material)).find((m) => m && m.userData && m.userData.gta);
+    pointPick([+local.x.toFixed(4), +(-local.z).toFixed(4), +local.y.toFixed(4)], own ? own.userData.gta : null);
   });
 }
 /** Zeigt Punkte (GTA-Koordinaten) als kleine Kugeln auf dem Hauptmodell. */
@@ -1813,9 +2070,9 @@ function isleHide() {
 }
 const isleActive = () => !!isle;
 
-const api = { isleShow, isleHide, isleActive, lampShow, lampScreen, lampHide, lampMove, lampView, sceneEdit, sceneEditSet, sceneSelection: () => [...pl.ids], sceneNudge, sceneTurn, sceneDrop, sceneToWall, sceneView, sceneCut, sceneRange, sceneStack, sceneIds,  worldShow, worldAdd, worldSetObject, worldModeSet, worldSnap, worldSetValues, worldFocusObject, worldHide, worldOn, worldHas, worldPick, worldMark, worldView, mapPins, mapShow, mapHide, mapFocus, mapSetMarker, mapOn, mapIsActive, animLoadRig, animSetClip, animPlay, animSeek, animSpeed, animSetLoop, animSetFollow, animOn, animState, animHasRig, animFit, animDispose, renderNow: () => { controls.update(); if (live && live.before) live.before(); renderer.render(scene, camera); if (live && live.after) live.after(); },
+const api = { snapshot, thumb, yardShow, yardHas, yardAdd, yardRemove, yardEnv, yardVisible, yardTap, yardGround, yardLow, yardSize, yardLook, yardMoved, yardCenter, modelFrom, animHold, turnOrder, isleShow, isleHide, isleActive, lampShow, lampScreen, lampHide, lampMove, lampView, sceneEdit, sceneEditSet, sceneSelection: () => [...pl.ids], sceneNudge, sceneTurn, sceneDrop, sceneToWall, sceneView, sceneCut, sceneRange, sceneStack, sceneIds,  worldShow, worldAdd, worldSetObject, worldModeSet, worldSnap, worldSetValues, worldFocusObject, worldHide, worldOn, worldHas, worldPick, worldMark, worldView, mapPins, mapShow, mapHide, mapFocus, mapSetMarker, mapOn, mapIsActive, animLoadRig, animSetClip, animPlay, animSeek, animSpeed, animSetLoop, animSetFollow, animOn, animState, animHasRig, animFit, animDispose, renderNow: () => { controls.update(); if (live && live.before) live.before(); renderer.render(scene, camera); if (live && live.after) live.after(); },
   sceneLoad, sceneSelect, sceneFocus, sceneMode, sceneUpdate, sceneFilter, sceneSetCollision, sceneOn, sceneClear, fitObject: () => fitScene(),
-   setMainOffset, setMainUv, setGround, fitAll, mount, pickPoint, setPointMarkers, setMarks, lookAt, load, loadOverlay, clearOverlay, clear, loadObject, setExtras, setPaint, resetView, view, debugInfo };
+   setMainOffset, setMainUv, setGround, fitAll, mount, pickPoint, setPointMarkers, setMarks, lookAt, load, loadOverlay, clearOverlay, clear, loadObject, setExtras, setPaint, setAreas, resetView, view, debugInfo };
 const always = new Set(['renderNow', 'resetView', 'view', 'debugInfo']);
 window.Viewer3D = Object.fromEntries(Object.entries(api).map(([k, f]) => [k, always.has(k) ? f : (...a) => (live ? undefined : f(...a))]));
 /** Platz im Fenster und Kamera merken; die zurückgegebene Funktion stellt beides wieder her (falls der Platz noch da ist). */

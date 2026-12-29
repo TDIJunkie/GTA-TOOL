@@ -15,7 +15,7 @@ namespace GtaBackend;
 /// </summary>
 public static class Session
 {
-    static readonly HashSet<string> StreamExt = new(StringComparer.OrdinalIgnoreCase)
+    internal static readonly HashSet<string> StreamExt = new(StringComparer.OrdinalIgnoreCase)
         { ".yft", ".ytd", ".ydr", ".ydd", ".ybn", ".ytyp", ".ymap", ".ycd", ".ypt", ".ynv", ".yld" };
     static readonly HashSet<string> AudioExt = new(StringComparer.OrdinalIgnoreCase)
         { ".awc", ".rel", ".dat151", ".dat54", ".dat10", ".dat15", ".dat16", ".dat22", ".dat4", ".nametable" };
@@ -363,7 +363,7 @@ public static class Session
     /// je Fahrzeug einen Ordner (data/auto1/vehicles.meta, data/auto2/vehicles.meta …) – gleichnamige Dateien
     /// aus einem anderen Ordner kommen dann in einen eigenen Unterordner, statt sich zu überschreiben.
     /// </summary>
-    static string MetaTarget(string src, string lower, string origin, List<IndexEntry> index)
+    internal static string MetaTarget(string src, string lower, string origin, List<IndexEntry> index)
     {
         string Norm(string p) => p.Replace('\\', '/');
         var flat = Norm(Path.Combine("data", src, lower));
@@ -383,7 +383,7 @@ public static class Session
         }
     }
 
-    static int Take(string name, Func<byte[]> read, string origin, string src, string sessionDir, List<IndexEntry> index, List<string> warnings)
+    internal static int Take(string name, Func<byte[]> read, string origin, string src, string sessionDir, List<IndexEntry> index, List<string> warnings)
     {
         var ext = Path.GetExtension(name).ToLowerInvariant();
         var lower = name.ToLowerInvariant();
@@ -516,7 +516,12 @@ public static class Session
         public List<string> Kits { get; set; } = new();
     }
 
-    public static object Analyze(string sessionDir)
+    /// <summary>Erkannte Fahrzeuge mit ihren Dateien und Teilen.</summary>
+    internal static List<VehicleInfo> Vehicles(string sessionDir) { Analyze(sessionDir, out var v); return v; }
+
+    public static object Analyze(string sessionDir) => Analyze(sessionDir, out _);
+
+    static object Analyze(string sessionDir, out List<VehicleInfo> vehicles)
     {
         var stream = Path.Combine(sessionDir, "stream");
         var files = Directory.Exists(stream) ? Directory.GetFiles(stream).Select(Path.GetFileName).ToList() : new List<string>();
@@ -528,7 +533,7 @@ public static class Session
         var meta = MetaData.Read(sessionDir, warnings);
 
         // Fahrzeuge: aus vehicles.meta, sonst (Replace) alle YFT mit gleichnamiger YTD bzw. ohne Teil-Muster
-        var vehicles = new List<VehicleInfo>();
+        vehicles = new List<VehicleInfo>();
         foreach (var v in meta.Vehicles)
         {
             if (vehicles.Any(x => x.Model == v.Model)) continue;
@@ -641,7 +646,7 @@ public static class Session
         used.Add(f);
     }
 
-    static readonly Dictionary<string, string> ModTypeCategory = new(StringComparer.OrdinalIgnoreCase)
+    internal static readonly Dictionary<string, string> ModTypeCategory = new(StringComparer.OrdinalIgnoreCase)
     {
         ["VMT_SPOILER"] = "Spoiler", ["VMT_BUMPER_F"] = "Stoßstange vorne", ["VMT_BUMPER_R"] = "Stoßstange hinten",
         ["VMT_SKIRT"] = "Seitenschweller", ["VMT_EXHAUST"] = "Auspuff", ["VMT_CHASSIS"] = "Überrollkäfig / Chassis",
